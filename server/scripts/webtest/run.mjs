@@ -261,6 +261,19 @@ async function vocals(page, token) {
   const picks = await api('GET', '/tracks/random?n=50&kind=all&vocals=yes,maybe,', undefined, token);
   ok(picks.length > 0 && !picks.some((t) => t.title === 'Stairwell'), 'talk is not shuffled among sung songs: ' + picks.map((t) => t.title).join(', '));
   await api('PUT', `/tracks/${stairwell.id}/vocals`, { vocals: '' }, token);
+  // The album's menu says its songs together (v0.3.9): none is analyzed here, so all of them.
+  await page.evaluate(() => document.querySelector('.album-info .actions [aria-label="更多"]').click());
+  await sleep(300);
+  await page.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent.includes('人聲判定')).click());
+  await page.waitForSelector('[role=dialog] .choices', { timeout: 5000 });
+  const told = await page.evaluate(() => document.querySelector('[role=dialog]').textContent);
+  ok(told.includes('2 首歌') && told.includes('還沒分析 2') && !told.includes('只改目前不確定'), 'the album menu tells its songs: ' + told.slice(0, 80));
+  await page.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === '儲存').click());
+  await sleep(800);
+  const paper = (await api('GET', '/tracks?limit=50', undefined, token)).find((t) => t.title === 'Paper Window');
+  const both = await Promise.all([paper, stairwell].map((t) => api('GET', `/tracks/${t.id}/vocals`, undefined, token)));
+  ok(both.every((x) => x.set === 'no' && x.class === 'no'), 'the album marked instrumental: ' + JSON.stringify(both.map((x) => x.set)));
+  await api('POST', '/tracks/vocals', { tracks: [paper.id, stairwell.id], vocals: '' }, token);
 }
 
 // A page left open offers a new release when it is looked at again, and only a new one; a backup

@@ -9,6 +9,7 @@ import { Cover, Dialog, Empty, ErrorBox, Icon, Spinner, html, showDialog, toast,
 import { Field, KindPicker, changed, done, useRunner } from './organize.js';
 import { moveFiles } from './moves.js';
 import { linkAlbumsWorks } from './works.js';
+import { vocalsBatch } from './vocals.js';
 
 // Acting on several albums or songs at once (review #83): the selection bar's actions and their
 // dialogs. The server checks every album and song first and makes each change one edit, which the
@@ -191,6 +192,7 @@ export function SongActions({ sel, album }) {
     <${Btn} icon="album" label=${album ? '移到分區或專輯…' : '放進專輯…'}
       onClick=${() => showDialog((close) => html`<${PlaceSongs} items=${chosen} album=${album} close=${close} onDone=${sel.stop} />`)} />
     <${Btn} icon="edit" label="修改資訊…" onClick=${() => showDialog((close) => html`<${EditSongs} ids=${ids} close=${close} />`)} />
+    <${Btn} icon="mic" label="人聲判定…" onClick=${() => vocalsBatch(ids, `${ids.length} 首歌`)} />
     ${album && html`<${Btn} icon="close" label="從專輯移除" onClick=${removeFrom} />`}
     <${Btn} icon="delete" label="永久刪除…" danger onClick=${() => showDialog((close) => html`<${DeleteSongs} items=${chosen} close=${close} onDone=${sel.stop} />`)} />`;
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"github.com/HHim8826/kanade/server/internal/db"
@@ -13,7 +15,9 @@ import (
 // order: what the user said of it; instrumental when its title or version note says so (Variant);
 // as the models scored the file it plays: talk (a drama or a talk not marked as one) when enough of
 // it sounds like talk; else by its voice score (from 0 to 1): sung from the upper threshold up,
-// instrumental below the lower one, not sure between; or not known (not analyzed yet).
+// instrumental below the lower one; between them, where the model is not sure, sung when an album of
+// it has an instrumental of it (the same title, TitleKey) or it has lyrics; if set (Album), as most
+// of the songs of its albums told apart; else not sure. Or not known (not analyzed yet).
 const (
 	VocalsYes     = "yes"   // sung
 	VocalsNo      = "no"    // instrumental
@@ -22,12 +26,24 @@ const (
 	VocalsUnknown = ""      // not analyzed
 )
 
+// Why a song is what it is (TrackVocals.By).
+const (
+	VocalsByUser   = "user"   // the user said so
+	VocalsByTitle  = "title"  // its title or version note says it is an instrumental
+	VocalsByModel  = "model"  // the model's scores, by the thresholds
+	VocalsByTwin   = "twin"   // the model is not sure; an album of it has its instrumental
+	VocalsByLyrics = "lyrics" // the model is not sure; it has lyrics
+	VocalsByAlbum  = "album"  // the model is not sure; most songs of its albums are this
+)
+
 // VocalThresholds are the scores from which a song counts as sung (Hi) and below which as
-// instrumental (Lo), and the share of it sounding like talk from which it is talk (Talk).
+// instrumental (Lo), and the share of it sounding like talk from which it is talk (Talk); and
+// whether a song the model is not sure of goes with most of its album (Album).
 type VocalThresholds struct {
-	Lo   float64 `json:"lo"`
-	Hi   float64 `json:"hi"`
-	Talk float64 `json:"talk"`
+	Lo    float64 `json:"lo"`
+	Hi    float64 `json:"hi"`
+	Talk  float64 `json:"talk"`
+	Album bool    `json:"album"`
 }
 
 var DefaultVocalThresholds = VocalThresholds{Lo: 0.3, Hi: 0.6, Talk: 0.1}
@@ -48,19 +64,67 @@ func currentThresholds() VocalThresholds {
 	return DefaultVocalThresholds
 }
 
-// trackFileSQL is the file a song t plays: its first verified one, as trackFrom picks.
-const trackFileSQL = `(SELECT ta.asset_id FROM track_assets ta JOIN assets x ON x.id = ta.asset_id
-	WHERE ta.track_id = t.id AND x.state = 'verified' ORDER BY ta.asset_id LIMIT 1)`
+// fileSQL is the file song u plays: its first verified one, as trackFrom picks.
+func fileSQL(u string) string {
+	return `(SELECT ta.asset_id FROM track_assets ta JOIN assets x ON x.id = ta.asset_id
+	WHERE ta.track_id = ` + u + `.id AND x.state = 'verified' ORDER BY ta.asset_id LIMIT 1)`
+}
 
-// vocalsSQL is what song t is (VocalsYes...), taking the thresholds' Talk, Hi and Lo as arguments
-// (vocalArgs).
-const vocalsSQL = `(CASE WHEN t.vocals != '' THEN t.vocals WHEN t.variant = 'instrumental' THEN 'no'
-	ELSE coalesce((SELECT CASE WHEN v.talk >= ? THEN 'talk' WHEN v.voice >= ? THEN 'yes' WHEN v.voice < ? THEN 'no' ELSE 'maybe' END
-		FROM vocals v WHERE v.asset_id = ` + trackFileSQL + ` AND v.voice IS NOT NULL), '') END)`
+// trackFileSQL is the file song t plays.
+var trackFileSQL = fileSQL("t")
 
-func vocalArgs() []any {
+// AlbumMajority is how many songs of a song's albums must be told apart, and which share of them
+// alike, for a song the model is not sure of to go with them (VocalThresholds.Album).
+const (
+	albumMajorityFrom  = 4
+	albumMajorityShare = 0.8
+)
+
+// vocalsSQL is what song t is (VocalsYes...), with the arguments it takes; with by, also why, as
+// "class:reason" (VocalsByUser...).
+func vocalsSQL(by bool) (string, []any) {
 	t := currentThresholds()
-	return []any{t.Talk, t.Hi, t.Lo}
+	is := func(class, reason string) string {
+		if by {
+			return "'" + class + ":" + reason + "'"
+		}
+		return "'" + class + "'"
+	}
+	user, unknown := "t.vocals", "''"
+	if by {
+		user, unknown = "t.vocals || ':"+VocalsByUser+"'", "':'"
+	}
+	args := []any{t.Talk, t.Hi, t.Lo}
+	notSure := is(VocalsMaybe, VocalsByModel)
+	if t.Album {
+		// the songs of its albums but itself and instrumentals by their titles, told apart as the
+		// user said or the model's scores; a song with fewer, or none most alike, stays not sure
+		album := `(SELECT CASE WHEN count(*) >= ` + strconv.Itoa(albumMajorityFrom) + ` THEN CASE
+				WHEN sum(c = 'yes') >= ` + strconv.FormatFloat(albumMajorityShare, 'f', -1, 64) + ` * count(*) THEN 'yes'
+				WHEN sum(c = 'no') >= ` + strconv.FormatFloat(albumMajorityShare, 'f', -1, 64) + ` * count(*) THEN 'no' END END
+			FROM (SELECT DISTINCT u.id, CASE WHEN u.vocals != '' THEN u.vocals ELSE (SELECT CASE WHEN w.talk >= ? THEN 'talk'
+					WHEN w.voice >= ? THEN 'yes' WHEN w.voice < ? THEN 'no' END
+					FROM vocals w WHERE w.asset_id = ` + fileSQL("u") + ` AND w.voice IS NOT NULL) END AS c
+				FROM album_entries e JOIN album_entries f ON f.album_id = e.album_id AND f.track_id != e.track_id
+				JOIN tracks u ON u.id = f.track_id
+				WHERE e.track_id = t.id AND u.kind = 'music' AND u.variant != 'instrumental')
+			WHERE c IN ('yes', 'no'))`
+		if by {
+			album += ` || ':` + VocalsByAlbum + `'`
+		}
+		notSure = `coalesce(` + album + `, ` + notSure + `)`
+		args = append(args, t.Talk, t.Hi, t.Lo)
+	}
+	q := `(CASE WHEN t.vocals != '' THEN ` + user + ` WHEN t.variant = 'instrumental' THEN ` + is(VocalsNo, VocalsByTitle) + `
+	ELSE coalesce((SELECT CASE WHEN v.talk >= ? THEN ` + is(VocalsTalk, VocalsByModel) + `
+		WHEN v.voice >= ? THEN ` + is(VocalsYes, VocalsByModel) + ` WHEN v.voice < ? THEN ` + is(VocalsNo, VocalsByModel) + `
+		WHEN t.title_key != '' AND EXISTS (SELECT 1 FROM album_entries e
+			JOIN album_entries f ON f.album_id = e.album_id AND f.track_id != e.track_id JOIN tracks u ON u.id = f.track_id
+			WHERE e.track_id = t.id AND u.variant = 'instrumental' AND u.title_key = t.title_key) THEN ` + is(VocalsYes, VocalsByTwin) + `
+		WHEN EXISTS (SELECT 1 FROM lyrics l WHERE l.track_id = t.id) THEN ` + is(VocalsYes, VocalsByLyrics) + `
+		ELSE ` + notSure + ` END
+		FROM vocals v WHERE v.asset_id = ` + trackFileSQL + ` AND v.voice IS NOT NULL), ` + unknown + `) END)`
+	return q, args
 }
 
 // ValidVocals reports whether v names a class (VocalsYes, VocalsNo, VocalsMaybe, VocalsTalk,
@@ -147,9 +211,10 @@ type VocalCounts struct {
 
 func (s *Store) VocalCounts(ctx context.Context, model string) (VocalCounts, error) {
 	var c VocalCounts
-	rows, err := s.db.QueryContext(ctx, `SELECT `+vocalsSQL+`, count(*), sum(t.vocals != '') FROM tracks t
+	class, args := vocalsSQL(false)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+class+`, count(*), sum(t.vocals != '') FROM tracks t
 		WHERE t.kind = 'music' AND EXISTS (SELECT 1 FROM track_assets ta JOIN assets a ON a.id = ta.asset_id
-			WHERE ta.track_id = t.id AND a.state = 'verified') GROUP BY 1`, vocalArgs()...)
+			WHERE ta.track_id = t.id AND a.state = 'verified') GROUP BY 1`, args...)
 	if err != nil {
 		return c, err
 	}
@@ -184,6 +249,7 @@ func (s *Store) VocalCounts(ctx context.Context, model string) (VocalCounts, err
 // TrackVocals is what is known of a song's voice.
 type TrackVocals struct {
 	Class   string   `json:"class"`           // VocalsYes...: as it counts now
+	By      string   `json:"by"`              // why (VocalsByUser...); "" when not known
 	Set     string   `json:"set"`             // what the user said: '', yes, no or talk
 	Variant string   `json:"variant"`         // instrumental | short, from the title
 	Voice   *float64 `json:"voice,omitempty"` // the model's score of the file it plays
@@ -198,15 +264,18 @@ func (s *Store) TrackVocals(ctx context.Context, trackID int64) (*TrackVocals, e
 	var v TrackVocals
 	var voice, share, speech, talk sql.NullFloat64
 	var errText sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT `+vocalsSQL+`, t.vocals, t.variant, t.kind, v.voice, v.share, v.speech, v.talk, v.error
-		FROM tracks t LEFT JOIN vocals v ON v.asset_id = `+trackFileSQL+` WHERE t.id = ?`, append(vocalArgs(), trackID)...).
-		Scan(&v.Class, &v.Set, &v.Variant, &v.Kind, &voice, &share, &speech, &talk, &errText)
+	class, args := vocalsSQL(true)
+	var told string
+	err := s.db.QueryRowContext(ctx, `SELECT `+class+`, t.vocals, t.variant, t.kind, v.voice, v.share, v.speech, v.talk, v.error
+		FROM tracks t LEFT JOIN vocals v ON v.asset_id = `+trackFileSQL+` WHERE t.id = ?`, append(args, trackID)...).
+		Scan(&told, &v.Set, &v.Variant, &v.Kind, &voice, &share, &speech, &talk, &errText)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	v.Class, v.By, _ = strings.Cut(told, ":")
 	if voice.Valid {
 		v.Voice, v.Share = &voice.Float64, &share.Float64
 		if speech.Valid && talk.Valid {
@@ -229,4 +298,69 @@ func (s *Store) SetTrackVocals(ctx context.Context, trackID int64, v string) (bo
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// maxVocalsBatch is the most songs said sung or instrumental at once (an album, or those chosen).
+const maxVocalsBatch = 5000
+
+// TracksVocalCounts is how songs ids of music are told apart now (an album's, or those chosen).
+func (s *Store) TracksVocalCounts(ctx context.Context, ids []int64) (VocalCounts, error) {
+	var c VocalCounts
+	if len(ids) == 0 || len(ids) > maxVocalsBatch {
+		return c, invalid("from 1 to %d songs", maxVocalsBatch)
+	}
+	class, args := vocalsSQL(false)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+class+`, count(*), sum(t.vocals != '') FROM tracks t
+		WHERE t.kind = 'music' AND t.id IN (`+idList(ids)+`) GROUP BY 1`, args...)
+	if err != nil {
+		return c, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var class string
+		var n, set int
+		if err := rows.Scan(&class, &n, &set); err != nil {
+			return c, err
+		}
+		c.Set += set
+		switch class {
+		case VocalsYes:
+			c.Yes += n
+		case VocalsNo:
+			c.No += n
+		case VocalsMaybe:
+			c.Maybe += n
+		case VocalsTalk:
+			c.Talk += n
+		default:
+			c.Unknown += n
+		}
+	}
+	return c, rows.Err()
+}
+
+// SetTracksVocals says songs ids of music are sung, instrumental or talk, or leaves them to their
+// titles and the model again (as SetTrackVocals); with onlyNotSure, only those the model is not
+// sure of now. It reports how many it changed.
+func (s *Store) SetTracksVocals(ctx context.Context, ids []int64, v string, onlyNotSure bool) (int, error) {
+	if v != VocalsYes && v != VocalsNo && v != VocalsTalk && v != "" {
+		return 0, invalid("vocals is yes, no, talk or empty")
+	}
+	if len(ids) == 0 || len(ids) > maxVocalsBatch {
+		return 0, invalid("from 1 to %d songs", maxVocalsBatch)
+	}
+	list := `(` + idList(ids) + `)`
+	args := []any{v}
+	q := `UPDATE tracks SET vocals = ? WHERE kind = 'music' AND id IN ` + list
+	if onlyNotSure {
+		class, cargs := vocalsSQL(false)
+		q += ` AND id IN (SELECT t.id FROM tracks t WHERE t.id IN ` + list + ` AND ` + class + ` = 'maybe')`
+		args = append(args, cargs...)
+	}
+	res, err := s.db.ExecContext(ctx, q+` AND vocals != ?`, append(args, v)...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
 }

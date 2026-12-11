@@ -53,12 +53,20 @@ func TestVariantsKeptAndShuffled(t *testing.T) {
 	if variant(tv.TrackID) != VariantShort {
 		t.Fatalf("after the note: %q", variant(tv.TrackID))
 	}
-	g, err := s.ApplyChanges(ctx, SourceUser, "rename", []Change{{"track", inst.TrackID, "title", Str("Song (Live)")}})
-	if err != nil || variant(inst.TrackID) != "" {
-		t.Fatalf("after the rename: %q %v", variant(inst.TrackID), err)
+	key := func(id int64) string {
+		var k string
+		s.db.QueryRow(`SELECT title_key FROM tracks WHERE id = ?`, id).Scan(&k)
+		return k
 	}
-	if _, _, err := s.Undo(ctx, g); err != nil || variant(inst.TrackID) != VariantInstrumental {
-		t.Fatalf("after undoing it: %q %v", variant(inst.TrackID), err)
+	if key(vocal.TrackID) != "song" || key(inst.TrackID) != "song" {
+		t.Fatalf("title keys: %q %q", key(vocal.TrackID), key(inst.TrackID))
+	}
+	g, err := s.ApplyChanges(ctx, SourceUser, "rename", []Change{{"track", inst.TrackID, "title", Str("Song (Live)")}})
+	if err != nil || variant(inst.TrackID) != "" || key(inst.TrackID) != "songlive" {
+		t.Fatalf("after the rename: %q %q %v", variant(inst.TrackID), key(inst.TrackID), err)
+	}
+	if _, _, err := s.Undo(ctx, g); err != nil || variant(inst.TrackID) != VariantInstrumental || key(inst.TrackID) != "song" {
+		t.Fatalf("after undoing it: %q %q %v", variant(inst.TrackID), key(inst.TrackID), err)
 	}
 	for range 20 {
 		list, err := s.RandomTracks(ctx, 5, "music", true, nil)
@@ -75,13 +83,16 @@ func TestVariantsKeptAndShuffled(t *testing.T) {
 		t.Fatalf("all variants: %d", len(list))
 	}
 	// Songs from before variants are told at start.
-	s.db.Exec(`UPDATE tracks SET variant = ''`)
-	s.db.Exec(`DELETE FROM settings WHERE key = 'variants'`)
+	s.db.Exec(`UPDATE tracks SET variant = '', title_key = ''`)
+	s.db.Exec(`UPDATE settings SET value = '1' WHERE key = 'variants'`) // before title keys
 	if err := s.EnsureVariants(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if variant(vocal.TrackID) != "" || variant(inst.TrackID) != VariantInstrumental || variant(tv.TrackID) != VariantShort {
 		t.Fatalf("at start: %q %q %q", variant(vocal.TrackID), variant(inst.TrackID), variant(tv.TrackID))
+	}
+	if key(vocal.TrackID) != "song" || key(inst.TrackID) != "song" || key(tv.TrackID) != "song" {
+		t.Fatalf("title keys at start: %q %q %q", key(vocal.TrackID), key(inst.TrackID), key(tv.TrackID))
 	}
 	var albumID int64
 	s.db.QueryRow(`SELECT album_id FROM album_entries WHERE id = ?`, vocal.EntryID).Scan(&albumID)

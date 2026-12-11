@@ -280,9 +280,10 @@ func (s *Store) Publish(ctx context.Context, assetID int64, in EntryInput) (Publ
 		if kind == "" {
 			kind = "music"
 		}
-		r, err := tx.ExecContext(ctx, `INSERT INTO tracks (title, artist, composer, lyricist, arranger, kind, variant, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			in.Title, in.Artist, in.Composer, in.Lyricist, in.Arranger, kind, Variant(in.Title, ""), now, now)
+		variant := Variant(in.Title, "")
+		r, err := tx.ExecContext(ctx, `INSERT INTO tracks (title, artist, composer, lyricist, arranger, kind, variant, title_key, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			in.Title, in.Artist, in.Composer, in.Lyricist, in.Arranger, kind, variant, TitleKey(in.Title, variant), now, now)
 		if err != nil {
 			return res, err
 		}

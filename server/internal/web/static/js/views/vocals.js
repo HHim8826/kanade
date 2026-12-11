@@ -76,13 +76,18 @@ export function VocalSettings() {
       ${c.on && !scan.running && left > 0 && st.model && html`<p class="hint tight">還沒分析的歌會從${driveOnly() ? ' Google Drive ' : '歌曲所在的位置'}逐首讀取，只讀不存；播放時已完整快取的歌直接從快取分析。伺服器啟動一分鐘後與每六小時會自動繼續。</p>`}
       ${why && html`<p class="hint tight">${why}</p>`}
       ${n.talk > 0 && html`<p class="hint tight">「說話」的 ${n.talk} 首聽起來像廣播劇或談話，可能是匯入時沒標好的音檔；它們不會放進「只放有人聲的歌」，可以用智慧歌單的「人聲：說話」條件找出來。</p>`}
+      <label class="toggle-row">
+        <span class="grow"><span class="title">不確定的歌跟著同一張專輯判定</span>
+          <span class="sub">同一張專輯至少 4 首已判定、其中八成以上是同一類時，模型不確定的歌也算成那一類。原聲帶裡的主題曲可能因此被當成純伴奏。</span></span>
+        <input type="checkbox" role="switch" checked=${!!c.album} onChange=${(e) => act(api('PUT', '/vocals', { ...c, album: e.target.checked }))} />
+      </label>
       <div class="form-grid">
         ${field('threads', '同時使用的 CPU 核心', '個', 1, st.max_threads, `1 到 ${st.max_threads}；越多越快，但會佔用伺服器`)}
         ${field('hi', '判定為有人聲', '% 以上', 0, 100, '模型認為有人聲的機率')}
         ${field('lo', '判定為純伴奏', '% 以下', 0, 100, '介於兩者之間的算「不確定」')}
         ${field('talk', '判定為說話', '% 以上', 1, 100, '聽起來像說話的片段比例；歌曲很少超過 3%')}
       </div>
-      <p class="hint">門檻改了立即套用，不必重新分析。說話的判定先於人聲：背景音樂很大聲的廣播劇可能認不出來，可以把「判定為說話」調低，或逐首標記。標題寫著 Instrumental、Off Vocal、カラオケ 這類的歌一律算純伴奏；在歌曲的「⋯」選單選「人聲判定…」可以逐首更正，手動標記優先於模型。饒舌與很小聲的和聲容易被當成純伴奏。</p>
+      <p class="hint">門檻改了立即套用，不必重新分析。說話的判定先於人聲：背景音樂很大聲的廣播劇可能認不出來，可以把「判定為說話」調低，或逐首標記。標題寫著 Instrumental、Off Vocal、カラオケ 這類的歌一律算純伴奏。模型不確定的歌，如果同一張專輯有它的伴奏版（同一首歌，標題寫著 Instrumental 這類），或已經有歌詞，就算有人聲。在歌曲的「⋯」選單選「人聲判定…」可以逐首更正；專輯的「⋯」選單或選取多首歌後可以一次標記。手動標記優先於模型。饒舌與很小聲的和聲容易被當成純伴奏。</p>
       <div class="actions">
         <button class="btn filled" disabled=${!changed || !ok} onClick=${save}>儲存</button>
         ${st.model && !c.on && html`<button class="btn text" onClick=${() => act(api('DELETE', '/vocals/model'))}>刪除模型檔</button>`}
@@ -116,7 +121,12 @@ function VocalsDialog({ item, close }) {
     else if (v.variant === 'instrumental') why = '標題或版本說明表示這是伴奏版。';
     else if (v.voice != null) {
       why = `模型判斷有人聲的機率 ${pct(v.voice)}%（${pct(v.share)}% 的片段聽得到人聲）`
-        + (v.talk != null ? `，${pct(v.talk)}% 的片段聽起來像說話。` : '。');
+        + (v.talk != null ? `，${pct(v.talk)}% 的片段聽起來像說話。` : '。')
+        + ({
+          twin: '模型不確定；同一張專輯有這首歌的伴奏版，所以算有人聲。',
+          lyrics: '模型不確定；這首歌有歌詞，所以算有人聲。',
+          album: `模型不確定；同一張專輯已判定的歌大多${v.class === 'yes' ? '有人聲' : '是純伴奏'}，所以跟著算。`,
+        }[v.by] || '');
     }
     else if (v.error) why = `模型無法分析：${v.error}`;
     else why = '還沒分析。';
@@ -133,5 +143,49 @@ function VocalsDialog({ item, close }) {
           onClick=${() => setPick(k)}>${text}</button>`)}
       </div>
       <p class="hint tight">手動標記優先於標題與模型；隨機播放只放有人聲的歌和智慧歌單都照這裡。</p>`}
+  <//>`;
+}
+
+// vocalsBatch says songs (an album's, or those chosen) sung, instrumental or talk together, or
+// leaves them to their titles and the model again; at first only those the model is not sure of.
+export function vocalsBatch(ids, title) {
+  showDialog((close) => html`<${VocalsBatch} ids=${ids} title=${title} close=${close} />`);
+}
+
+function VocalsBatch({ ids, title, close }) {
+  const [n, setN] = useState(null);
+  const [error, setError] = useState(null);
+  const [pick, setPick] = useState('no');
+  const [onlyNotSure, setOnlyNotSure] = useState(true);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    post('/tracks/vocals/count', { tracks: ids }).then((c) => { setN(c); setOnlyNotSure(c.maybe > 0); }, setError);
+  }, []);
+  const songs = n ? n.yes + n.no + n.maybe + n.talk + n.unknown : 0;
+  const only = onlyNotSure && pick !== '' && n && n.maybe > 0;
+  const save = () => {
+    setBusy(true);
+    post('/tracks/vocals', { tracks: ids, vocals: pick, only_not_sure: only }).then((r) => {
+      toast(!r.changed ? '沒有需要改的歌' : pick ? `已把 ${r.changed} 首標記為${CLASSES[pick]}` : `已把 ${r.changed} 首改回自動判斷`);
+      close();
+    }, (err) => { setBusy(false); toast(err.message, 'error'); });
+  };
+  const options = [['yes', '有人聲'], ['no', '純伴奏'], ['talk', '說話'], ['', '改回自動判斷']];
+  const tab = rove(options.map(([k]) => k), pick);
+  return html`<${Dialog} title=${`人聲判定：${title}`} onClose=${close}
+    actions=${html`<button class="btn text" onClick=${close}>取消</button>
+      <button class="btn filled" disabled=${!n || !songs || busy} onClick=${save}>儲存</button>`}>
+    ${error ? html`<${ErrorBox} error=${error} />` : !n ? html`<${Spinner} />` : !songs ? html`<p>這些都不是音樂類的歌，不做人聲判定。</p>` : html`
+      <p>${songs} 首歌：有人聲 ${n.yes}、純伴奏 ${n.no}、不確定 ${n.maybe}、說話 ${n.talk}、還沒分析 ${n.unknown}${n.set ? `（其中 ${n.set} 首是手動標記）` : ''}。</p>
+      <div class="choices" role="radiogroup" aria-label="標記為" onKeyDown=${radioKeys}>
+        ${options.map(([k, text]) => html`<button key=${k} type="button" class="choice" role="radio" aria-checked=${pick === k} tabindex=${tab(k)}
+          onClick=${() => setPick(k)}>${text}</button>`)}
+      </div>
+      ${pick !== '' && n.maybe > 0 && html`<label class="toggle-row">
+        <span class="grow"><span class="title">只改目前不確定的 ${n.maybe} 首</span>
+          <span class="sub">關閉時 ${songs} 首都會標記為${CLASSES[pick]}，包括模型已經判定的歌。</span></span>
+        <input type="checkbox" role="switch" checked=${onlyNotSure} onChange=${(e) => setOnlyNotSure(e.target.checked)} />
+      </label>`}
+      <p class="hint tight">${pick === '' ? `清掉這 ${songs} 首的手動標記，改回依標題與模型判斷。` : '手動標記優先於標題與模型；之後可以在這裡或逐首改回自動判斷。'}</p>`}
   <//>`;
 }

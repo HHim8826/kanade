@@ -126,8 +126,9 @@ func (r *Rules) where(now int64) (string, []any, error) {
 			} else if v == VocalsUnknown || !ValidVocals(v) {
 				return "", nil, invalid("vocals is yes, no, maybe, talk or unknown")
 			}
-			q = vocalsSQL + ` = ?`
-			args = append(append(args, vocalArgs()...), v)
+			class, cargs := vocalsSQL(false)
+			q = class + ` = ?`
+			args = append(append(args, cargs...), v)
 		default:
 			return "", nil, invalid("unknown field %q", c.Field)
 		}

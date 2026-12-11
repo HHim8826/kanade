@@ -30,8 +30,8 @@ func TestVocalsEndpoints(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sha == "s1" {
-			s.lib.SetVocals(ctx, a.ID, library.VocalScore{Voice: 0.9, Share: 0.9}, vocals.ModelName)
+		if v := map[string]float64{"s1": 0.9, "s3": 0.45}[sha]; v > 0 {
+			s.lib.SetVocals(ctx, a.ID, library.VocalScore{Voice: v, Share: v}, vocals.ModelName)
 		}
 		return r.TrackID
 	}
@@ -116,5 +116,39 @@ func TestVocalsEndpoints(t *testing.T) {
 	}
 	if rec := do(t, h, "GET", "/api/v1/tracks/9999/vocals", tok, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("a song not there: %d", rec.Code)
+	}
+	if tv.By != library.VocalsByModel {
+		t.Errorf("told by %q", tv.By)
+	}
+	// Together (an album's, or those chosen): at first only those the model is not sure of.
+	if rec := do(t, h, "PUT", "/api/v1/vocals", tok, map[string]any{"album": true}); rec.Code != 200 || !vox.Config(ctx).Album {
+		t.Errorf("album majority: %d %+v", rec.Code, vox.Config(ctx))
+	}
+	do(t, h, "PUT", "/api/v1/vocals", tok, map[string]any{"album": false})
+	notSure := song("s3", "Not sure")
+	all := []int64{sung, other, notSure}
+	var counts library.VocalCounts
+	rec = do(t, h, "POST", "/api/v1/tracks/vocals/count", tok, map[string]any{"tracks": all})
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &counts) != nil || counts != (library.VocalCounts{Yes: 2, Maybe: 1, Set: 1}) {
+		t.Fatalf("counts: %d %s", rec.Code, rec.Body)
+	}
+	var res struct {
+		Changed int `json:"changed"`
+	}
+	rec = do(t, h, "POST", "/api/v1/tracks/vocals", tok, map[string]any{"tracks": all, "vocals": "no", "only_not_sure": true})
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &res) != nil || res.Changed != 1 {
+		t.Fatalf("only those not sure: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(t, h, "POST", "/api/v1/tracks/vocals", tok, map[string]any{"tracks": all, "vocals": ""})
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &res) != nil || res.Changed != 2 {
+		t.Fatalf("back to the model: %d %s", rec.Code, rec.Body)
+	}
+	for _, bad := range []map[string]any{{"tracks": all, "vocals": "maybe"}, {"tracks": []int64{}, "vocals": "no"}} {
+		if rec := do(t, h, "POST", "/api/v1/tracks/vocals", tok, bad); rec.Code != http.StatusBadRequest {
+			t.Errorf("%v: %d", bad, rec.Code)
+		}
+	}
+	if rec := do(t, h, "POST", "/api/v1/tracks/vocals/count", tok, map[string]any{"tracks": []int64{}}); rec.Code != http.StatusBadRequest {
+		t.Errorf("counting no songs: %d", rec.Code)
 	}
 }

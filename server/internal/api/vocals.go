@@ -142,3 +142,41 @@ func (s *Server) setTrackVocals(w http.ResponseWriter, r *http.Request) {
 	}
 	s.trackVocals(w, r)
 }
+
+// tracksVocalCounts is how songs ({"tracks": [ids]}: an album's, or those chosen) are told apart.
+func (s *Server) tracksVocalCounts(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Tracks []int64 `json:"tracks"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	c, err := s.lib.TracksVocalCounts(r.Context(), req.Tracks)
+	if err != nil {
+		s.libError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+// setTracksVocals says songs are sung, instrumental or talk, or leaves them to their titles and
+// the model again ({"tracks": [ids], "vocals": "no", "only_not_sure": true}: only those the model
+// is not sure of now).
+func (s *Server) setTracksVocals(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Tracks      []int64 `json:"tracks"`
+		Vocals      string  `json:"vocals"`
+		OnlyNotSure bool    `json:"only_not_sure"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	n, err := s.lib.SetTracksVocals(r.Context(), req.Tracks, req.Vocals, req.OnlyNotSure)
+	if err != nil {
+		s.libError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"changed": n})
+}

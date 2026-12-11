@@ -300,6 +300,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/vocals/model", s.authed(s.removeVocalModel))
 	mux.Handle("GET /api/v1/tracks/{id}/vocals", s.authed(s.trackVocals))
 	mux.Handle("PUT /api/v1/tracks/{id}/vocals", s.authed(s.setTrackVocals))
+	mux.Handle("POST /api/v1/tracks/vocals", s.authed(s.setTracksVocals))
+	mux.Handle("POST /api/v1/tracks/vocals/count", s.authed(s.tracksVocalCounts))
 	mux.Handle("GET /api/v1/loudness/scan", s.authed(s.loudnessScan))
 	mux.Handle("POST /api/v1/loudness/scan", s.authed(s.runLoudnessScan))
 	mux.Handle("GET /api/v1/backup", s.authed(s.backupState))

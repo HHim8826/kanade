@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"fmt"
 	"testing"
 )
 
@@ -21,7 +22,7 @@ func TestVocals(t *testing.T) {
 		return p.TrackID, a
 	}
 	sung, sungA := pub("s1", "Song", "")
-	inst, instA := pub("s2", "Song (Instrumental)", "")
+	inst, instA := pub("s2", "Another Song (Instrumental)", "") // not Song's: that would make Song sung (TestVocalsNotSure)
 	maybe, maybeA := pub("s3", "Interlude", "")
 	quiet, quietA := pub("s4", "BGM", "")
 	unknown, _ := pub("s5", "New", "")
@@ -150,5 +151,132 @@ func TestVocals(t *testing.T) {
 	}
 	if c != (VocalCounts{Yes: 1, No: 2, Maybe: 1, Talk: 1, Unknown: 1}) {
 		t.Errorf("counts %+v", c)
+	}
+}
+
+// A song the model is not sure of is sung when its album has its instrumental (the same title) or
+// it has lyrics; if set, it goes with most of its album's songs told apart. What the model is sure
+// of stays; songs can be said sung or instrumental together, only those not sure if asked.
+func TestVocalsNotSure(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	t.Cleanup(func() { SetVocalThresholds(DefaultVocalThresholds) })
+	n := 0
+	pub := func(album, title string, voice float64) int64 {
+		t.Helper()
+		n++
+		a := verifiedAsset(t, s, fmt.Sprintf("n%d", n))
+		p, err := s.Publish(ctx, a, EntryInput{Title: title, Artist: "A", Album: album})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if voice >= 0 {
+			if err := s.SetVocals(ctx, a, VocalScore{Voice: voice, Share: voice}, "m1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return p.TrackID
+	}
+	theme := pub("OST", "Theme", 0.45)
+	pub("OST", "Theme (Off Vocal)", 0.8)
+	piano := pub("OST", "Theme (Piano ver.)", 0.4) // not the instrumental's title: an arrangement
+	rap := pub("OST", "Rap", 0.2)
+	pub("OST", "Rap -Instrumental-", 0.1)
+	words := pub("OST", "Words", 0.5)
+	cue := pub("OST", "Cue", 0.4)
+	for i := 1; i <= 4; i++ {
+		pub("OST", fmt.Sprintf("BGM %d", i), 0.1)
+	}
+	elsewhere := pub("Single", "Cue", 0.4) // an instrumental on another album is not its own
+	pub("Other", "Cue (Instrumental)", 0.1)
+	mixed := pub("Mixed", "Track", 0.5)
+	for i, v := range []float64{0.9, 0.8, 0.1, 0.2} {
+		pub("Mixed", fmt.Sprintf("Track %d", i), v)
+	}
+	few := pub("Few", "Track", 0.5)
+	for i := range 3 {
+		pub("Few", fmt.Sprintf("Track %d", i), 0.1)
+	}
+	if ok, err := s.SetLyrics(ctx, words, LyricsManual, "la la la"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	told := func(id int64) string {
+		t.Helper()
+		v, err := s.TrackVocals(ctx, id)
+		if err != nil || v == nil {
+			t.Fatalf("track %d: %v %v", id, v, err)
+		}
+		return v.Class + ":" + v.By
+	}
+	want := map[int64]string{theme: "yes:twin", piano: "maybe:model", rap: "no:model", words: "yes:lyrics", cue: "maybe:model",
+		elsewhere: "maybe:model", mixed: "maybe:model", few: "maybe:model"}
+	for id, w := range want {
+		if got := told(id); got != w {
+			t.Errorf("track %d: %s, want %s", id, got, w)
+		}
+	}
+	// Most of the album's songs told apart: the instrumentals by their titles and the songs not
+	// told do not count.
+	SetVocalThresholds(VocalThresholds{Lo: 0.3, Hi: 0.6, Talk: 0.1, Album: true})
+	want[cue], want[piano] = "no:album", "no:album"
+	for id, w := range want {
+		if got := told(id); got != w {
+			t.Errorf("by the album, track %d: %s, want %s", id, got, w)
+		}
+	}
+	r := Rules{Match: "all", Conditions: []Condition{{Field: "vocals", Op: "is", Value: "maybe"}}, Sort: "album"}
+	if list, _, err := s.SmartTracks(ctx, r, nil, 0); err != nil || len(list) != 3 {
+		t.Errorf("not sure by the album: %d %v", len(list), err)
+	}
+	SetVocalThresholds(DefaultVocalThresholds)
+	ost := []int64{theme, piano, rap, words, cue}
+	c, err := s.TracksVocalCounts(ctx, ost)
+	if err != nil || c != (VocalCounts{Yes: 2, No: 1, Maybe: 2}) {
+		t.Errorf("counts of the OST's: %+v %v", c, err)
+	}
+	if got, err := s.SetTracksVocals(ctx, ost, VocalsNo, true); err != nil || got != 2 {
+		t.Errorf("only those not sure: %d changed, %v", got, err)
+	}
+	if told(cue) != "no:user" || told(piano) != "no:user" || told(theme) != "yes:twin" {
+		t.Errorf("after: %s %s %s", told(cue), told(piano), told(theme))
+	}
+	if got, _ := s.SetTracksVocals(ctx, ost, "", false); got != 2 {
+		t.Errorf("back to the model: %d changed", got)
+	}
+	if got, _ := s.SetTracksVocals(ctx, ost, VocalsYes, false); got != 5 || told(rap) != "yes:user" {
+		t.Errorf("all: %d changed, rap %s", got, told(rap))
+	}
+	if _, err := s.SetTracksVocals(ctx, ost, VocalsMaybe, false); err == nil {
+		t.Error("songs were said not sure")
+	}
+	if _, err := s.SetTracksVocals(ctx, nil, VocalsYes, false); err == nil {
+		t.Error("no songs were accepted")
+	}
+}
+
+func TestTitleKey(t *testing.T) {
+	for _, c := range []struct{ title, key string }{
+		{"Theme (Off Vocal)", "theme"}, {"Amefuri Hana -Instrumental-", "amefurihana"}, {"Song ～off vocal～", "song"},
+		{"Song - Instrumental", "song"}, {"Thanks (Off Vocal Version)", "thanks"}, {"Strive (Monorisick Remix) (Instrumental)", "strive"},
+		{"BLUE BLUE WAVE off vocal ver.", "bluebluewave"}, {"恋愛サーキュレーション（オリジナル・カラオケ）", "恋愛サーキュレーション"},
+		{"曲【インストゥルメンタル】", "曲"}, {"A-ha Song - Off Vocal", "ahasong"},
+		{"Blessing It (Instrumental) (feat. Someone & Other)", "blessingit"}, {"Don't Even Try It (Monorisick Remix) (Instrumental)", "donteventryit"},
+		{"Peoples Don't Stray (Remix Instrumental)", "peoplesdontstray"},
+		// the same song: a clean, street or original take, remixed, featuring someone, a TV size
+		{"Ain't No Mystery (Clean)", "aintnomystery"}, {"Lady Brown (Street Version) (feat. Cise Starr)", "ladybrown"},
+		{"Luv(sic) Part 2 (Original Version)", "luvsicpart2"}, {"Luv(sic) Part 2 (Acappela)", "luvsicpart2"},
+		{"Day By Day (Nujabes Remix)", "daybyday"}, {"Thank You feat. Someone", "thankyou"}, {"Theme (TV size)", "theme"},
+		{"曲 (TVサイズ)", "曲"}, {"Theme -Album Ver.-", "theme"},
+		// not: an arrangement, a TV version (the instrumental with the hook, in hip hop), other notes
+		{"Theme (Piano ver.)", "themepianover"}, {"Theme (Acoustic Version)", "themeacousticversion"},
+		{"Theme (Orchestra Arrange Mix)", "themeorchestraarrangemix"}, {"The Old Light (TV Version)", "theoldlighttvversion"},
+		{"Song (Live)", "songlive"}, {"Luv(sic)", "luvsic"},
+	} {
+		if got := TitleKey(c.title, Variant(c.title, "")); got != c.key {
+			t.Errorf("%q: %q, want %q", c.title, got, c.key)
+		}
+	}
+	if got := TitleKey("Song", VariantInstrumental); got != "song" { // its version note says so
+		t.Errorf("by the note: %q", got)
 	}
 }

@@ -80,10 +80,11 @@ type Config struct {
 	Lo      float64 `json:"lo"`      // below: instrumental
 	Hi      float64 `json:"hi"`      // from here: sung
 	Talk    float64 `json:"talk"`    // from this share sounding like talk: talk
+	Album   bool    `json:"album"`   // a song not told goes with most of its album
 }
 
 func (c Config) thresholds() library.VocalThresholds {
-	return library.VocalThresholds{Lo: c.Lo, Hi: c.Hi, Talk: c.Talk}
+	return library.VocalThresholds{Lo: c.Lo, Hi: c.Hi, Talk: c.Talk, Album: c.Album}
 }
 
 const (
@@ -92,6 +93,7 @@ const (
 	keyLo      = "vocals.lo"
 	keyHi      = "vocals.hi"
 	keyTalk    = "vocals.talk"
+	keyAlbum   = "vocals.album"
 )
 
 // MaxThreads is the most goroutines a song's patches are shared by: this machine's cores.
@@ -146,6 +148,7 @@ func (s *Service) Config(ctx context.Context) Config {
 	}
 	get := func(k string) string { v, _ := db.GetSetting(ctx, s.DB, k); return v }
 	c.On = get(keyOn) == "on"
+	c.Album = get(keyAlbum) == "on"
 	if n, err := strconv.Atoi(get(keyThreads)); err == nil && n >= 1 {
 		c.Threads = min(n, MaxThreads())
 	}
@@ -177,11 +180,13 @@ func (s *Service) SetConfig(ctx context.Context, c Config) error {
 	if c.On && !s.Available() {
 		return errors.New("FFmpeg is not installed, so songs cannot be analyzed")
 	}
-	on := "off"
-	if c.On {
-		on = "on"
+	onOff := func(b bool) string {
+		if b {
+			return "on"
+		}
+		return "off"
 	}
-	for k, v := range map[string]string{keyOn: on, keyThreads: strconv.Itoa(c.Threads),
+	for k, v := range map[string]string{keyOn: onOff(c.On), keyAlbum: onOff(c.Album), keyThreads: strconv.Itoa(c.Threads),
 		keyLo: strconv.FormatFloat(c.Lo, 'f', -1, 64), keyHi: strconv.FormatFloat(c.Hi, 'f', -1, 64),
 		keyTalk: strconv.FormatFloat(c.Talk, 'f', -1, 64)} {
 		if err := db.SetSetting(ctx, s.DB, k, v); err != nil {

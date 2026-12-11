@@ -738,8 +738,9 @@ func (s *Store) Random(ctx context.Context, rq RandomQuery) ([]TrackItem, error)
 		q := `SELECT t.id FROM tracks t WHERE (? = '' OR t.kind = ?) AND (NOT ? OR t.variant = '') AND EXISTS (SELECT 1 FROM track_assets ta
 			JOIN assets a ON a.id = ta.asset_id WHERE ta.track_id = t.id AND a.state = 'verified')`
 		if len(rq.Vocals) > 0 {
-			q += ` AND ` + vocalsSQL + ` IN (?` + strings.Repeat(", ?", len(rq.Vocals)-1) + `)`
-			args = append(args, vocalArgs()...)
+			class, cargs := vocalsSQL(false)
+			q += ` AND ` + class + ` IN (?` + strings.Repeat(", ?", len(rq.Vocals)-1) + `)`
+			args = append(args, cargs...)
 			for _, v := range rq.Vocals {
 				args = append(args, v)
 			}

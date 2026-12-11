@@ -17,6 +17,7 @@ import { AlbumGrid, TrackList, playInAlbum } from './common.js';
 import { addDownload } from './tasks.js';
 import { viewCover } from './coverview.js';
 import { moveFiles } from './moves.js';
+import { vocalsBatch } from './vocals.js';
 import { AlbumGallery, openGallery, uploadImages } from './gallery.js';
 import { changeCover, editAlbum, editArtistAliases, folderAlbums, mergeArtist, identifyAlbum, mergeAlbum, removeAlbum, removeFromAlbum, renameArtist,
   restoreAlbum, splitAlbum, useLibRev, vgmdbAlbum } from './organize.js';
@@ -378,6 +379,7 @@ export function Album({ id }) {
     { icon: 'identify', label: '從 MusicBrainz 辨識…', onClick: () => identifyAlbum(a) },
     { icon: 'identify', label: '從 VGMdb 匯入…', onClick: () => vgmdbAlbum(a) },
     a.original && { icon: 'restore', label: '恢復原標籤…', onClick: () => restoreAlbum(a) },
+    { icon: 'mic', label: '人聲判定…', onClick: () => vocalsBatch([...new Set(items.map((i) => i.trackId))], a.title) },
     '-',
     a.cover_id && { icon: 'image', label: '檢視封面', onClick: () => viewCover(a.cover_id, a.title) },
     { icon: 'image', label: a.cover_id ? '更換封面…' : '加上封面…', onClick: () => changeCover(a) },
