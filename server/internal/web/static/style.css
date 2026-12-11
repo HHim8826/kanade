@@ -413,6 +413,16 @@ code { font-family: ui-monospace, monospace; font-size: .92em; }
 .np-title-row { display: flex; align-items: flex-start; gap: 8px; }
 .np-main { display: flex; flex-direction: column; align-items: center; gap: 24px; max-width: 960px; margin: 0 auto; }
 .np-cover { width: min(420px, 82vw); aspect-ratio: 1; border-radius: var(--radius-l); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
+/* the cover turns over to the song's info card (its ⓘ), the same size */
+.np-face { position: relative; flex: none; }
+.np-flip { position: absolute; right: 10px; bottom: 10px; background: rgb(0 0 0 / .5); color: #fff; }
+.np-flip:hover { background: rgb(0 0 0 / .65); }
+.np-info-card { display: block; overflow: auto; overscroll-behavior: contain; box-sizing: border-box; padding: 16px 16px 56px;
+  background: var(--surface-container-high); text-align: left; }
+.song-info section + section { margin-top: 14px; }
+.song-info h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; color: var(--primary); }
+.song-info .facts { grid-template-columns: 7em minmax(0, 1fr); margin: 4px 0; font-size: 13px; } /* the labels in one column across the sections */
+.song-info .btn.text { margin-left: -12px; }
 .np-info { width: min(420px, 100%); display: flex; flex-direction: column; gap: 4px; }
 /* A long title (drama CDs, soundtracks) takes three lines at most, so the controls stay on the first
    screen; the whole title is its tooltip (review #165). */
@@ -846,6 +856,7 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .facts dt { color: var(--on-surface-variant); }
 .facts dd { margin: 0; min-width: 0; }
 .facts dd.break { overflow-wrap: anywhere; }
+.facts dd.mono { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 12px; }
 .card > .hint.tight { margin-bottom: 12px; }
 
 /* ---- selecting several albums or songs (review #83) ---- */

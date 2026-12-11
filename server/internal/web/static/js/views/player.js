@@ -11,6 +11,7 @@ import { createStore, useStore } from '../store.js';
 import { Cover, Dialog, Empty, ErrorBox, Icon, IconButton, Spinner, fmtQuality, fmtTime, html, openMenu, showDialog, toast, useLayer, useLoad } from '../ui.js';
 import { BookmarkDialog, BookmarkList } from './bookmarks.js';
 import { viewCover } from './coverview.js';
+import { SongInfo, songInfo } from './songinfo.js';
 import { showEffects } from './effects.js';
 import { Field } from './organize.js';
 import { DevicesButton, Elsewhere, RemoteBar } from './remote.js';
@@ -143,6 +144,7 @@ function NowPlayingView() {
   const { tab } = useStore(panel);
   const item = current();
   const root = useRef(null), panelEl = useRef(null), top = useRef(0);
+  const [turned, setTurned] = useState(0); // the song whose info the cover shows: another song turns it back
   useLayer(root, () => open(false));
   // Switching between the queue and the lyrics keeps where the page is (review #132): the panel
   // keeps at least the height the place needs, whatever the new tab shows (waiting, short lyrics,
@@ -167,11 +169,13 @@ function NowPlayingView() {
     }
   };
   if (!item) return null;
+  const info = !!item.trackId && turned === item.trackId;
   const menu = (e) => openMenu(e, [
     item.trackId && { icon: 'playlistAdd', label: '加入歌單…', onClick: () => addToPlaylist([item]) },
     item.albumId && { icon: 'album', label: '前往專輯', onClick: () => go('album/' + item.albumId) },
     item.trackId && { icon: 'lyrics', label: '編輯歌詞', onClick: () => editLyrics(item) },
     item.coverId && { icon: 'image', label: '檢視封面', onClick: () => viewCover(item.coverId, item.album || item.title) },
+    item.trackId && { icon: 'info', label: '歌曲資訊…', onClick: () => songInfo(item) },
     !(s.radio && s.radio.chosen) && { icon: 'shuffle', label: '全曲庫隨機播放', onClick: () => playLibraryShuffle(kindOf(item)) },
     { icon: 'equalizer', label: '音效…', onClick: showEffects },
     { icon: 'dataSaver', label: s.lite ? '關閉省流模式' : '開啟省流模式', onClick: () => toggleLite(s) },
@@ -182,10 +186,16 @@ function NowPlayingView() {
       <span class="np-top-end"><${IconButton} icon="queue" label="播放佇列" onClick=${showQueue} /><${DevicesButton} /><${IconButton} icon="more" label="更多" onClick=${menu} /></span>
     </div>
     <div class="np-main">
-      ${item.coverId
-        ? html`<button class="cover-open" onClick=${() => viewCover(item.coverId, item.album || item.title)} aria-label="檢視封面" title="檢視封面">
-            <${Cover} id=${item.coverId} size=${600} alt=${item.album || item.title} className="np-cover" /></button>`
-        : html`<${Cover} id=${item.coverId} size=${600} alt=${item.album || item.title} className="np-cover" />`}
+      <div class="np-face">
+        ${info ? html`<div class="np-cover np-info-card" role="region" aria-label="歌曲資訊" tabindex="0">
+            <${SongInfo} trackId=${item.trackId} onAway=${() => open(false)} /></div>`
+          : item.coverId
+          ? html`<button class="cover-open" onClick=${() => viewCover(item.coverId, item.album || item.title)} aria-label="檢視封面" title="檢視封面">
+              <${Cover} id=${item.coverId} size=${600} alt=${item.album || item.title} className="np-cover" /></button>`
+          : html`<${Cover} id=${item.coverId} size=${600} alt=${item.album || item.title} className="np-cover" />`}
+        ${item.trackId && html`<${IconButton} icon=${info ? 'image' : 'info'} label=${info ? '翻回封面' : '歌曲資訊'} className="np-flip"
+          onClick=${() => setTurned(info ? 0 : item.trackId)} />`}
+      </div>
       <div class="np-info">
         <div class="np-title-row">
           <div class="grow">

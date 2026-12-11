@@ -100,11 +100,12 @@ export function VocalSettings() {
 const CLASSES = { yes: '有人聲', no: '純伴奏', maybe: '不確定', talk: '說話（廣播劇、談話）', '': '還沒分析' };
 
 // vocalsDialog shows what a song counts as and why, and lets it be said sung, instrumental or talk.
-export function vocalsDialog(item) {
-  showDialog((close) => html`<${VocalsDialog} item=${item} close=${close} />`);
+// onDone, if given, is called once it is saved.
+export function vocalsDialog(item, onDone) {
+  showDialog((close) => html`<${VocalsDialog} item=${item} close=${close} onDone=${onDone} />`);
 }
 
-function VocalsDialog({ item, close }) {
+function VocalsDialog({ item, close, onDone }) {
   const [v, setV] = useState(null);
   const [error, setError] = useState(null);
   const [pick, setPick] = useState(null);
@@ -114,6 +115,7 @@ function VocalsDialog({ item, close }) {
   const save = () => api('PUT', `/tracks/${item.trackId}/vocals`, { vocals: pick }).then(() => {
     toast(pick ? `已標記為${CLASSES[pick]}` : '已改回自動判斷');
     close();
+    if (onDone) onDone();
   }, (err) => toast(err.message, 'error'));
   let why = '';
   if (v) {

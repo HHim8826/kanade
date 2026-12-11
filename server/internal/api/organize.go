@@ -760,3 +760,47 @@ func (s *Server) vgmdbApply(w http.ResponseWriter, r *http.Request) {
 	}
 	writeGroup(w, g)
 }
+
+// trackInfo is a song's info card (library.TrackInfo), with where each file is and what of it is
+// kept here: whole in the playing cache (or on this machine), its start (stream.Heads), and its
+// re-encoded lite file.
+func (s *Server) trackInfo(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx := r.Context()
+	in, err := s.lib.TrackInfo(ctx, id)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if in == nil {
+		writeError(w, http.StatusNotFound, library.ErrNotFound)
+		return
+	}
+	type file struct {
+		library.TrackFile
+		Place  *storage.Place `json:"place,omitempty"`
+		Cached bool           `json:"cached"` // whole, in the playing cache or on this machine
+		Start  bool           `json:"start"`  // its start kept, to begin at once
+		Lite   bool           `json:"lite"`   // re-encoded for lite mode
+	}
+	files := make([]file, len(in.Files))
+	for i, f := range in.Files {
+		x := file{TrackFile: f, Place: s.files.Place(ctx, f.Ref), Lite: s.lite.Has(f.SHA256)}
+		if s.cache != nil && f.Ref != "" && f.State == library.AssetVerified {
+			if _, release, ok := s.cache.Hold(f.Ref, f.SHA256); ok {
+				release()
+				x.Cached = true
+			}
+			x.Start = s.cache.Heads != nil && s.cache.Heads.Has(f.SHA256)
+		}
+		files[i] = x
+	}
+	writeJSON(w, http.StatusOK, struct {
+		*library.TrackInfo
+		Files []file `json:"files"`
+	}{in, files})
+}

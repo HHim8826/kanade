@@ -344,6 +344,10 @@ export function nextGain(item) {
   return held && held.item === item ? held.gain : gainOf(item).gain;
 }
 
+// balanceDb is how far the balance moves a song (or album) of loudness l, in dB: to the target,
+// its peaks staying under −1 dBFS.
+export const balanceDb = (l, target) => Math.min(target - l.lufs, -1 - l.peak);
+
 function gainOf(item) {
   const { balance, target } = effects.get();
   const album = balance === 'album' && item.albumId ? known.albums.get(item.albumId) : null;
@@ -351,8 +355,7 @@ function gainOf(item) {
   const l = (album && album.v) || (own && own.v);
   const lufs = l ? l.lufs : known.median;
   if (lufs === null || lufs === undefined) return { gain: 1, measured: false };
-  let db = target - lufs;
-  if (l) db = Math.min(db, -1 - l.peak); // its peaks stay under −1 dBFS
+  const db = l ? balanceDb(l, target) : target - lufs;
   return { gain: 10 ** (db / 20), measured: !!l };
 }
 

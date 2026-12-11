@@ -313,6 +313,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/history/top", s.authed(s.topTracks))
 
 	mux.Handle("GET /api/v1/tracks/{id}", s.authed(s.track))
+	mux.Handle("GET /api/v1/tracks/{id}/info", s.authed(s.trackInfo))
 	mux.Handle("PATCH /api/v1/tracks/{id}", s.authed(s.editTrack))
 	mux.Handle("DELETE /api/v1/tracks/{id}", s.authed(s.deleteTrack))
 	mux.Handle("POST /api/v1/tracks/{id}/restore", s.authed(s.restoreTrack))
