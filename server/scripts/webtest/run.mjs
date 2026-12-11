@@ -296,6 +296,9 @@ async function songInfo(page, token) {
   await sleep(1200);
   await page.evaluate(() => document.querySelector('.player-bar .now')?.click());
   await page.waitForSelector('.now-playing .np-flip', { timeout: 5000 });
+  // paused: the demo songs last 4 s, and the next one turns the card back to its cover
+  await page.evaluate(() => document.querySelector('.now-playing [aria-label="暫停"]')?.click());
+  await sleep(300);
   const size = (sel) => page.evaluate((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }, sel);
   const cover = await size('.now-playing .np-cover');
   await page.click('.now-playing .np-flip');
@@ -305,11 +308,12 @@ async function songInfo(page, token) {
   ok(card[0] === cover[0] && card[1] === cover[1] && text.includes('SHA-256'), `the cover turns over to the info, the same size: ${cover} ${card}`);
   await page.evaluate(axeSrc);
   const res = await page.evaluate(async () => (await axe.run(document.querySelector('.now-playing'), { runOnly: { type: 'tag',
-    values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })).violations.map((v) => `${v.id} (${v.nodes[0].target.join(' ')})`));
+    values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })).violations.map((v) => `${v.id} (${v.nodes[0].target.join(' ')}: ${v.nodes[0].any.map((a) => a.message).join(' ')})`));
   ok(res.length === 0, 'axe-core on the info card: ' + res.join('; '));
+  const still = await page.$('.now-playing .np-info-card');
   await page.click('.now-playing .np-flip');
   await sleep(300);
-  ok(!(await page.$('.now-playing .np-info-card')) && !!(await page.$('.now-playing .np-cover')), 'and back to the cover');
+  ok(still && !(await page.$('.now-playing .np-info-card')) && !!(await page.$('.now-playing .np-cover')), 'it stays turned over, and turns back to the cover');
 }
 
 // A page left open offers a new release when it is looked at again, and only a new one; a backup

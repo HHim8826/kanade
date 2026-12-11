@@ -354,7 +354,11 @@ func TestCachedIsAnalyzed(t *testing.T) {
 	if err := s.SetConfig(ctx, c); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "download", func() bool { return s.Have() && !s.State().Running })
+	// the download done, then its scan: in between, nothing runs (as TestScan waits)
+	waitFor(t, "download and scan", func() bool {
+		st := s.State()
+		return s.Have() && !st.Running && st.Done+st.Failed > 0
+	})
 	if got := s.Config(ctx); got != c {
 		t.Errorf("settings %+v, want %+v", got, c)
 	}
