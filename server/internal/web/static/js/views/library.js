@@ -427,7 +427,7 @@ export function Album({ id }) {
     </header>
     ${discs.map((d) => html`<div key=${d}>
       ${(discs.length > 1 || named) && html`<h2 class="section-title">${(a.sections && a.sections[d]) || `Disc ${d}`}</h2>`}
-      <${TrackList} items=${items.filter((i) => i.disc === d)} queue=${items} showNumber sel=${sel} selKey=${(it) => it.entryId}
+      <${TrackList} items=${items.filter((i) => i.disc === d)} queue=${items} showNumber warm sel=${sel} selKey=${(it) => it.entryId}
         menuExtra=${(it) => ['-', { icon: 'work', label: '作品用途…', onClick: () => trackWorks(it, a) },
           { icon: 'delete', label: '從專輯移除', onClick: () => removeFromAlbum(a, it), danger: true }]} />
     </div>`)}

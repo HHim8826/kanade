@@ -817,6 +817,8 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .card.settings-form { border-top: 0; padding-top: 16px; margin-top: 0; }
 .toggle-row { display: flex; align-items: center; gap: 16px; padding: 8px 0 16px; cursor: pointer; }
 .toggle-row:not(label) { cursor: auto; } /* a row with a button, not a switch */
+/* Switches that refine the one above them (shuffling only sung songs: which others too). */
+.sub-toggles { margin: -8px 0 8px 4px; padding-left: 16px; border-left: 2px solid var(--outline-variant); }
 /* Storage locations (#99): a card each. */
 .store-head { display: flex; align-items: center; gap: 12px; width: 100%; }
 .store-row:not(.open) { padding-top: 12px; padding-bottom: 12px; }

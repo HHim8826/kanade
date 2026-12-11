@@ -6,25 +6,29 @@ import { Dialog, ErrorBox, Icon, IconButton, Spinner, fmtTime, html, showDialog,
 import { Field, changed, useRunner } from './organize.js';
 
 // Smart playlists (review #96): rules that pick songs from the library whenever the playlist is
-// opened or played — categories, albums, artists, kind, favorites, plays and when — in an order and
+// opened or played — categories, albums, artists, kind, favorites, plays and when, whether sung — in an order and
 // within limits. Played as they are now, or on and on: every pick asks the rules again.
 
 export const fields = [
   ['category', '分類'], ['album', '專輯'], ['artist', '歌手'], ['composer', '作曲'], ['lyricist', '作詞'], ['arranger', '編曲'],
   ['kind', '類型'], ['favorite', '收藏'], ['plays', '播放次數'], ['played_within', '最近播放'], ['never_played', '播放紀錄'], ['finished', '播完紀錄'],
+  ['vocals', '人聲'],
 ];
+// What a song is, by vocal detection, its title and what was said of it (views/vocals.js).
+const vocalClasses = [['yes', '有人聲'], ['no', '純伴奏'], ['maybe', '不確定'], ['talk', '說話（廣播劇、談話）'], ['unknown', '還沒分析']];
 const ops = {
   category: [['is', '在其中之一'], ['not', '不在']], album: [['is', '是其中之一'], ['not', '不是']],
   artist: [['contains', '包含'], ['not', '不包含']], composer: [['contains', '包含'], ['not', '不包含']],
   lyricist: [['contains', '包含'], ['not', '不包含']], arranger: [['contains', '包含'], ['not', '不包含']], kind: [['is', '是']], favorite: [['is', '已收藏'], ['not', '沒收藏']],
   plays: [['gte', '至少'], ['lte', '至多']], played_within: [['is', '最近幾天聽過'], ['not', '最近幾天沒聽過']],
   never_played: [['is', '從未播放'], ['not', '播放過']], finished: [['is', '播完過'], ['not', '從沒播完']],
+  vocals: [['is', '是'], ['not', '不是']],
 };
 // The fields of names, matched by what they contain.
 const nameFields = { artist: '歌手', composer: '作曲', lyricist: '作詞', arranger: '編曲' };
 export const sorts = [['random', '隨機'], ['least_recent', '最久沒聽的先'], ['recent_added', '最近入庫的先'], ['most_played', '播放最多的先'],
   ['album', '依專輯曲序']];
-const blank = (field) => ({ field, op: ops[field][0][0], ids: [], value: field === 'kind' ? 'music' : '', n: field === 'plays' ? 3 : 30 });
+const blank = (field) => ({ field, op: ops[field][0][0], ids: [], value: field === 'kind' ? 'music' : field === 'vocals' ? 'yes' : '', n: field === 'plays' ? 3 : 30 });
 
 // describe says what rules pick, in a line.
 export function describe(r, names = {}) {
@@ -37,6 +41,7 @@ export function describe(r, names = {}) {
       }
       case 'artist': case 'composer': case 'lyricist': case 'arranger': return `${nameFields[c.field]}${op}「${c.value}」`;
       case 'kind': return c.value === 'spoken' ? '廣播劇／談話' : '音樂';
+      case 'vocals': return `${c.op === 'not' ? '不是' : ''}${Object.fromEntries(vocalClasses)[c.value] || c.value}`;
       case 'plays': return `播放${op} ${c.n} 次`;
       case 'played_within': return c.op === 'not' ? `${c.n} 天內沒聽過` : `${c.n} 天內聽過`;
       default: return op;
@@ -106,6 +111,8 @@ export function SmartEditor({ playlist, close }) {
       ${nameFields[c.field] && html`<input value=${c.value} placeholder="名稱" aria-label=${nameFields[c.field]} onInput=${(e) => set(i, { value: e.target.value })} />`}
       ${c.field === 'kind' && html`<select value=${c.value} aria-label="類型" onChange=${(e) => set(i, { value: e.target.value })}>
         <option value="music">音樂</option><option value="spoken">廣播劇／談話</option></select>`}
+      ${c.field === 'vocals' && html`<select value=${c.value} aria-label="人聲" onChange=${(e) => set(i, { value: e.target.value })}>
+        ${vocalClasses.map(([k, label]) => html`<option key=${k} value=${k}>${label}</option>`)}</select>`}
       ${(c.field === 'plays' || c.field === 'played_within') && html`<span class="rule-n"><input type="number" min="0" max="3650" value=${c.n}
         aria-label=${c.field === 'plays' ? '次數' : '天數'} onInput=${(e) => set(i, { n: e.target.value })} />${c.field === 'plays' ? '次' : '天'}</span>`}
       <${IconButton} icon="close" label="移除條件" onClick=${() => setR({ ...r, conditions: r.conditions.filter((_, j) => j !== i) })} />

@@ -1,0 +1,144 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/HHim8826/kanade/server/internal/vocals"
+)
+
+// Vocal detection: whether songs are sung, for shuffling and smart playlists (package vocals).
+
+// vocalsState is the detection's settings, its model files, its scan and how the songs are told
+// apart now.
+func (s *Server) vocalsState(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	out := map[string]any{"available": s.vocals.Available(), "max_threads": vocals.MaxThreads()}
+	if s.vocals != nil {
+		out["config"] = s.vocals.Config(ctx)
+		out["model"] = s.vocals.Have()
+		out["download"] = s.vocals.DownloadState()
+		out["scan"] = s.vocals.State()
+		var size int64
+		for _, f := range vocals.Files {
+			size += f.Size
+		}
+		out["model_bytes"] = size
+	}
+	counts, err := s.lib.VocalCounts(ctx, vocals.ModelName)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	out["counts"] = counts
+	writeJSON(w, http.StatusOK, out)
+}
+
+// setVocals keeps the settings: turned on, the model files are downloaded if need be and the
+// library is scanned.
+func (s *Server) setVocals(w http.ResponseWriter, r *http.Request) {
+	if s.vocals == nil {
+		writeError(w, http.StatusServiceUnavailable, errors.New("vocal detection is not available"))
+		return
+	}
+	c := s.vocals.Config(r.Context())
+	if err := readJSON(r, &c); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.vocals.SetConfig(r.Context(), c); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	s.vocalsState(w, r)
+}
+
+// runVocalsScan starts a scan ({"run": true}; with "failed": true, also the songs that could not be
+// analyzed) or stops it ({"run": false}).
+func (s *Server) runVocalsScan(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Run    bool `json:"run"`
+		Failed bool `json:"failed"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if s.vocals == nil {
+		writeError(w, http.StatusServiceUnavailable, errors.New("vocal detection is not available"))
+		return
+	}
+	if !req.Run {
+		s.vocals.Stop()
+	} else if err := s.vocals.Scan(req.Failed); err != nil {
+		writeError(w, http.StatusConflict, err)
+		return
+	}
+	s.vocalsState(w, r)
+}
+
+// removeVocalModel turns the detection off and deletes the model files; what was found is kept.
+func (s *Server) removeVocalModel(w http.ResponseWriter, r *http.Request) {
+	if s.vocals == nil {
+		writeError(w, http.StatusServiceUnavailable, errors.New("vocal detection is not available"))
+		return
+	}
+	c := s.vocals.Config(r.Context())
+	c.On = false
+	if err := s.vocals.SetConfig(r.Context(), c); err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if err := s.vocals.Remove(); err != nil {
+		writeError(w, http.StatusConflict, err)
+		return
+	}
+	s.vocalsState(w, r)
+}
+
+// trackVocals is what is known of a song's voice: what it counts as, what the user said, the
+// model's score.
+func (s *Server) trackVocals(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	v, err := s.lib.TrackVocals(r.Context(), id)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if v == nil {
+		writeError(w, http.StatusNotFound, errors.New("no such track"))
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// setTrackVocals says a song is sung ("yes"), instrumental ("no") or talk ("talk"), or leaves it to
+// its title and the model again ("").
+func (s *Server) setTrackVocals(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	var req struct {
+		Vocals string `json:"vocals"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	found, err := s.lib.SetTrackVocals(r.Context(), id, req.Vocals)
+	if err != nil {
+		s.libError(w, r, err)
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, errors.New("no such track"))
+		return
+	}
+	s.trackVocals(w, r)
+}

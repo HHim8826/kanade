@@ -223,6 +223,46 @@ async function shuffle(page, token) {
   ok(on === true, 'settings: shuffling skips instrumentals, on by default');
 }
 
+// Vocal detection (v0.3.7): its card in the settings, off; a song said to be talk from its menu
+// is not shuffled among the sung ones.
+async function vocals(page, token) {
+  await at(page, 'settings?s=playback');
+  const card = await page.evaluate(() => {
+    const h = [...document.querySelectorAll('.section-title')].find((x) => x.textContent.trim() === '人聲偵測');
+    const c = h && h.nextElementSibling;
+    return c && { text: c.textContent, on: c.querySelector('input[role=switch]').checked, fields: c.querySelectorAll('input[type=number]').length };
+  });
+  ok(card && !card.on && card.fields === 4 && card.text.includes('說話 0'), 'settings: vocal detection, off, with its thresholds: ' + JSON.stringify(card && { ...card, text: card.text.slice(0, 80) }));
+  const sungOnly = await page.evaluate(() => {
+    const l = [...document.querySelectorAll('label')].find((x) => x.textContent.includes('全曲庫隨機播放只放有人聲的歌'));
+    return l && l.querySelector('input').checked;
+  });
+  ok(sungOnly === false, 'settings: shuffling only sung songs, off by default');
+  const album = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
+  await at(page, 'album/' + album.id);
+  const rows = await page.$$('main .tracks .track-main');
+  const box = await rows.at(-1).boundingBox();
+  await page.mouse.click(box.x + 60, box.y + 10, { button: 'right' });
+  await sleep(300);
+  await page.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent.includes('人聲判定')).click());
+  await page.waitForSelector('[role=dialog] .choices', { timeout: 5000 });
+  const said = await page.evaluate(() => document.querySelector('[role=dialog]').textContent);
+  ok(said.includes('還沒分析') && said.includes('說話'), 'the song menu tells what a song is: ' + said.slice(0, 60));
+  await page.evaluate(() => {
+    const d = document.querySelector('[role=dialog]');
+    [...d.querySelectorAll('[role=radio]')].find((b) => b.textContent.trim() === '說話').click();
+  });
+  await sleep(100);
+  await page.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === '儲存').click());
+  await sleep(800);
+  const stairwell = (await api('GET', '/tracks?limit=50', undefined, token)).find((t) => t.title === 'Stairwell');
+  const v = await api('GET', `/tracks/${stairwell.id}/vocals`, undefined, token);
+  ok(v.set === 'talk' && v.class === 'talk', 'marked as talk: ' + JSON.stringify(v));
+  const picks = await api('GET', '/tracks/random?n=50&kind=all&vocals=yes,maybe,', undefined, token);
+  ok(picks.length > 0 && !picks.some((t) => t.title === 'Stairwell'), 'talk is not shuffled among sung songs: ' + picks.map((t) => t.title).join(', '));
+  await api('PUT', `/tracks/${stairwell.id}/vocals`, { vocals: '' }, token);
+}
+
 // A page left open offers a new release when it is looked at again, and only a new one; a backup
 // place the server refuses is not shown as chosen.
 async function leftOpen(page) {
@@ -673,6 +713,7 @@ try {
   browser = o.browser;
   await credits(o.page, token);
   await shuffle(o.page, token);
+  await vocals(o.page, token);
   await leftOpen(o.page);
   await flows(o.page, token);
   await second(o.page, token);

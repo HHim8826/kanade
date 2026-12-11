@@ -36,7 +36,7 @@ func (s *Server) serviceSettings(w http.ResponseWriter, r *http.Request) {
 	now := map[string]int64{}
 	usage := map[string]int64{}
 	if s.cache != nil {
-		now["cache_mib"], usage["cache_bytes"] = s.cache.Budget()>>20, s.cache.Used()
+		now["cache_mib"], usage["cache_bytes"] = s.cache.Budget()>>20, s.cache.Used()+s.cache.Heads.Used() // the starts read ahead too
 	}
 	if s.lite != nil {
 		usage["lite_bytes"] = s.lite.Used()
@@ -109,8 +109,8 @@ func (s *Server) trimCache(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, errors.New("no stream cache"))
 		return
 	}
-	freed, kept := s.cache.Trim(), s.cache.Used()
-	if s.lite != nil { // the songs re-encoded for lite mode too, but for the one playing and the next
+	freed, kept := s.cache.Trim(), s.cache.Used() // Trim empties the starts read ahead too
+	if s.lite != nil {                            // the songs re-encoded for lite mode too, but for the one playing and the next
 		freed, kept = freed+s.lite.Trim(), kept+s.lite.Used()
 	}
 	writeJSON(w, http.StatusOK, map[string]int64{"freed_bytes": freed, "cache_bytes": kept})

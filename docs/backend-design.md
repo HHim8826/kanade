@@ -16,9 +16,10 @@ DIR/
   db.sqlite           曲庫、任務、設定、憑證（檔案權限 600）
   staging/            匯入暫存（上傳中的分塊、整理副本）
   downloads/          aria2 下載與做種資料
-  cache/              串流快取（D7）
+  cache/              串流快取（D7）；cache/heads/ 是預先讀好的歌曲開頭（上限 128 MB，以內容的 SHA-256 命名）
   thumbs/             封面縮圖
   lite/               省流模式的 Opus 檔（上限 2 GB，以原檔的 SHA-256 命名，重啟後保留）
+  models/             人聲偵測的模型檔（開啟時下載，約 18.5 MB）
   aria2/              aria2 設定、session 檔、日誌
   logs/               服務日誌 kanade.log（10 MB 輪替、保留 5 份，P2-6）
 ```
@@ -51,8 +52,9 @@ DIR/
 | `bangumi` | Bangumi（bgm.tv）作品與音樂條目查詢、帳號連結與收藏（#94） |
 | `rss` | RSS／Atom 解析、輪詢、規則、自動下載（P2-5） |
 | `netguard` | 外來網址（RSS、其中的連結、貼上的下載連結）不連到本機與區網：檢查解析出的每個位址並直接連那個位址（防 DNS rebinding）；區網位址可在下載設定開放，本機與 link-local 一律不行。aria2 自己的連線（直接下載的檔案與轉址、種子的 HTTP tracker 與 web seed）經它在本機開的 HTTP proxy（只聽 loopback、要密碼），照樣檢查；環境變數設了 proxy 時 aria2 走那個，轉址不檢查 |
-| `stream` | D7 播放快取（硬性容量上限，放不下時直接轉送） |
-| `lite` | 省流模式：播放時把原檔轉成 Opus 128k 存起來，預載下一首時先轉好 |
+| `stream` | D7 播放快取（硬性容量上限，放不下時直接轉送）；預先讀好歌曲開頭（`Heads`），點歌時先送這段、同時接著讀後面 |
+| `lite` | 省流模式：播放時把原檔轉成 Opus 128k 存起來，預載下一首時先轉好；邊轉邊送（`Grow`） |
+| `vocals` | 人聲偵測：Essentia 的 Discogs-EffNet 與 voice/instrumental 模型，以純 Go 讀 ONNX 並執行；mel 前處理照 Essentia 的 TensorflowInputMusiCNN；說話聲取 Discogs-EffNet 自己的 400 種風格裡 Non-Music 的說話類（有聲書、廣播劇、對話等 12 種）；掃描與快取時分析，同 `loudness` |
 | `drivesync` | Drive 變更與完整對帳、基準對帳、收件匣排程（P2-6） |
 | `storage` | Drive 以外的儲存位置：資料夾與 NAS、S3／R2（自己做 SigV4）、OneDrive（Graph）；讀、寫、垃圾桶、用量（D12） |
 | `storesync` | 和儲存位置對帳：只讀來源的掃描與自動匯入、存放位置的檢查 |
@@ -117,6 +119,7 @@ DIR/
 | `works`、`album_works`、`track_works` | 作品（動畫、遊戲、書，資料來自 Bangumi）與專輯、歌曲的關聯（#94） |
 | `album_subjects`、`bangumi_links` | 專輯在 Bangumi 的音樂條目；連結的 Bangumi 帳號（#94） |
 | `loudness` | 每個音檔的響度與峰值（#136） |
+| `vocals`、`tracks.vocals` | 每個音檔的人聲分數（`voice` 為各片段有人聲機率的平均，`share` 為機率超過一半的片段比例；`speech` 為各片段像說話的機率的平均，`talk` 為這個機率達 0.2 的片段比例；`model` 換模型時重做）；`tracks.vocals` 為使用者的標記（`yes`／`no`／`talk`，空字串為自動）。一首歌算作：標記 → 標題為伴奏版時為 `no` → 播放的那個檔案的分數對照門檻（`talk` 達 0.1 為 `talk`，否則 `voice` 0.6 以上 `yes`、0.3 以下 `no`，其間 `maybe`）→ 沒分數為未知 |
 | `devices`、`discord_links` | 瀏覽器的名稱（#138）；連結的 Discord 帳號與要顯示的狀態（#135） |
 | `moves`、`move_items` | 檔案搬移的工作與逐檔進度 |
 
@@ -145,8 +148,9 @@ DIR/
 | `POST /drive/auth`、`POST /drive/auth/paste` | 產生授權網址（回呼 `GET /oauth/google/callback`，公開但只接受本服務產生的 state）；貼上回呼網址完成授權 |
 | `GET /albums`、`GET /albums/{id}` | 專輯清單（`limit`、`offset`）與收錄 |
 | `GET /tracks`、`GET /artists`、`GET /search?q=` | 歌曲、歌手（只列有歌曲的）、搜尋；`/tracks?filter=no_album`／`no_artist` 只列沒有專輯／沒有歌手的歌曲 |
-| `GET`／`HEAD /stream/{asset_id}` | 播放（Range、D7 快取）。驗證：`Authorization` header，或 `POST /stream/{id}/url` 取得的 12 小時簽名網址。`?q=opus128`：省流模式，會轉檔的歌送轉好的 Ogg Opus（`audio/ogg`，ETag 為原檔 SHA-256 加 `-opus128`），其餘照原檔送 |
+| `GET`／`HEAD /stream/{asset_id}` | 播放（Range、D7 快取）。驗證：`Authorization` header，或 `POST /stream/{id}/url` 取得的 12 小時簽名網址。`?q=opus128`：省流模式，會轉檔的歌送轉好的 Ogg Opus（`audio/ogg`，ETag 為原檔 SHA-256 加 `-opus128`），其餘照原檔送；加 `grow=1`（從頭播放時）還沒轉好的歌邊轉邊送：200、沒有長度、`Accept-Ranges: none`、`Cache-Control: no-store`，同一個 `play` 之後的請求等轉好再送整個檔案；轉到一半失敗時中斷回應 |
 | `GET /stream/{asset_id}/lite` | 省流模式下這首實際怎麼送：`{"lite": true}` 為轉好的 Opus（省流檔在這裡），`false` 為照原檔送（低碼率、轉了沒變小、轉檔失敗，或伺服器不能轉）；`later: true` 為這次照原檔送、省流版在背景轉，下次播放就是省流（10 分鐘以上或從中間開始播放、還沒轉好的歌，#226）。播放器在串流回應後才問（#209） |
+| `POST /stream/warm` | `{"ids": [...]}`：預先讀好這些歌的開頭（約 6 秒，最多 2 MB），點歌時不必等 Drive 或儲存位置第一次回應；網頁端在打開專輯、歌單時，以及佇列接下來的 5 首時呼叫。資料夾類的儲存位置、已在快取的、磁碟空間低時略過；回 204 |
 | `POST /stream/{asset_id}/prefetch` | 預載下一首：記成快取的下一首並開始下載，不算播放；下載多或磁碟低時略過，回 204（#175）。`?q=opus128`：改成先轉好省流檔，並放掉原檔的預載 |
 | `DELETE /stream/prefetch` | 放掉預載：已經沒有下一首（或關閉預載、停止並清空），原本預載的那首若沒有請求在讀就停止下載，回 204（#193、#198） |
 | `GET /players`、`GET /players/{pid}/events` | 這個帳號的播放裝置（#138）；分頁的事件流（SSE：`hello` 伺服器時間、`players` 裝置清單、`command`、`ack`），參數 `device`、`name` |
@@ -214,7 +218,9 @@ DIR/
 | `GET /site`、`PUT /site`、`PUT`／`DELETE /site/icon` | 站名與圖示：`{"name","default","icon"}`（icon 是上傳圖示的版本，空字串為內建圖示）；改名送 `{"name"}`（空字串恢復預設）；圖示以請求本文上傳 PNG、JPEG 或 WebP。錯誤回 400 與 `reason`：`name`、`format`、`small`、`large` |
 | `GET /settings`、`PUT /settings/resources`、`/settings/downloads`、`/settings/drive` | 服務設定：播放快取與暫存容量、磁碟保留空間；下載與上傳限速、同時下載數、每個種子的連線數、是否做種與分享率、時數；收件匣自動匯入、檢查間隔、資料夾靜置時間。儲存時檢查並立即套用 |
 | `POST /cache/trim` | 清空播放快取與省流檔（播放中的檔案、省流的目前與下一首保留） |
-| `GET /tracks/random?n&kind&not&plain` | 從全曲庫隨機挑歌（以歌曲為單位、只挑可播放的；`kind` 為 `music`、`spoken` 或 `all`；`plain=1` 略過伴奏與短版，沒有別的歌時才挑它們）；`not` 由新到舊列出不要再挑的歌，全部挑過時從最久以前的再繞一輪（#72、#105） |
+| `GET /tracks/random?n&kind&not&plain&vocals` | 從全曲庫隨機挑歌（以歌曲為單位、只挑可播放的；`kind` 為 `music`、`spoken` 或 `all`；`plain=1` 略過伴奏與短版，沒有別的歌時才挑它們；`vocals` 只挑這些人聲類別的歌，逗號分隔 `yes`、`no`、`maybe`、`talk`，空字串為未知，沒有符合的歌時不看這個條件）；`not` 由新到舊列出不要再挑的歌，全部挑過時從最久以前的再繞一輪（#72、#105） |
+| `GET`／`PUT /tracks/{id}/vocals` | 一首歌的人聲判定：算作哪一類、使用者的標記、模型分數或無法分析的原因；`PUT {"vocals": "yes"|"no"|"talk"|""}` 標記或改回自動 |
+| `GET`／`PUT /vocals`、`POST /vocals/scan`、`DELETE /vocals/model` | 人聲偵測：設定（`on`、`threads`、門檻 `lo`／`hi`／`talk`）、模型是否已下載與下載進度、掃描狀態、各類歌曲數；開啟時下載模型並掃描；`scan` 開始（`{"run": true, "failed": true}` 也重試失敗的）或停止；刪除模型檔（結果保留） |
 | `GET /tasks/older?kind&before` | 更早的已結束任務，一次一頁（#68） |
 | `POST /albums/merge` | 合併多張專輯到 `into` 或新專輯（`title`、`album_artist`），`sections` 讓每張成為一個區段；`"preview": true` 只回傳計畫 |
 | `POST /albums/edit`、`/albums/remove`、`/tracks/edit`、`/tracks/place`、`/tracks/delete`、`/favorites/batch` | 批次操作（#83）：先檢查所有 ID，一次一筆修改紀錄 |

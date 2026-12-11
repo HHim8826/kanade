@@ -48,7 +48,7 @@ func (m *memDrive) OpenRange(ctx context.Context, id string, start, end int64) (
 const pad = "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
 
 // prefixer "re-encodes" by prefixing what it reads, less the padding; it fails for originals
-// starting with "bad", and keeps the padding of those starting with "big" (no smaller). One starting
+// starting with "bad" or empty, and keeps the padding of those starting with "big" (no smaller). One starting
 // with "slow" waits for its gate first (or the end of its making, counted in stopped).
 type prefixer struct {
 	gate    chan struct{}
@@ -68,7 +68,7 @@ func (p prefixer) Opus(ctx context.Context, src string, in io.Reader, dst string
 			return ctx.Err()
 		}
 	}
-	if bytes.HasPrefix(data, []byte("bad")) {
+	if bytes.HasPrefix(data, []byte("bad")) || len(data) == 0 { // FFmpeg writes nothing of no input
 		return errors.New("cannot decode")
 	}
 	if !bytes.HasPrefix(data, []byte("big")) {
@@ -513,5 +513,125 @@ func TestStreamLitePlaybackKept(t *testing.T) {
 	}
 	if _, said := get(fmt.Sprintf("/api/v1/stream/%d/lite?play=C", long), ""); strings.TrimSpace(said) != `{"later":false,"lite":true}` {
 		t.Fatalf("another playback said %s", said)
+	}
+}
+
+// A player that takes songs as they are made (?grow=1) gets a song not made yet without a length or
+// ranges, as it is made, a long one too; its playback's later requests get the made file, ranges and
+// all. A song made already comes as usual; one that cannot be made comes as it is, and Drive failing
+// is a 503, as without grow.
+func TestStreamLiteGrows(t *testing.T) {
+	drive := &memDrive{files: map[string][]byte{}, down: map[string]bool{}}
+	s, h := newTestServer(t, func(d *Deps) {
+		log := slog.New(slog.NewTextHandler(io.Discard, nil))
+		cache, err := stream.NewCache(drive, d.Config.Path(config.DirCache), 64<<20, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Cache = cache
+		if d.Lite, err = lite.New(d.Config.Path(config.DirLite), LiteBudget, prefixer{}, cache, log); err != nil {
+			t.Fatal(err)
+		}
+	})
+	token := loginToken(t, s, h)
+	get := func(id int64, query, rng string) (*http.Response, string) {
+		req, _ := http.NewRequest("GET", fmt.Sprintf("/api/v1/stream/%d?q=%s%s", id, lite.Quality, query), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		if rng != "" {
+			req.Header.Set("Range", rng)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		body, _ := io.ReadAll(rec.Result().Body)
+		return rec.Result(), string(body)
+	}
+	growing := func(res *http.Response) bool {
+		return res.StatusCode == 200 && res.ContentLength == -1 && res.Header.Get("Accept-Ranges") == "none" &&
+			res.Header.Get("Content-Type") == "audio/ogg" && res.Header.Get("Cache-Control") == "no-store"
+	}
+	song := addSong(t, s, drive, "g1", "flac", 900_000, "fLaC song"+pad)
+	if res, body := get(song, "&grow=1&play=p1", "bytes=0-"); !growing(res) || body != "OggS lite of fLaC song" {
+		t.Fatalf("grown: %d %q %v", res.StatusCode, body, res.Header)
+	}
+	if res, body := get(song, "&grow=1&play=p1", "bytes=5-8"); res.StatusCode != 206 || body != "lite" {
+		t.Fatalf("its range, made: %d %q", res.StatusCode, body)
+	}
+	if res, body := get(song, "&grow=1&play=p2", ""); res.StatusCode != 200 || res.Header.Get("Accept-Ranges") != "bytes" || body != "OggS lite of fLaC song" {
+		t.Fatalf("made already: %d %q %v", res.StatusCode, body, res.Header)
+	}
+	long := addSong(t, s, drive, "l1", "flac", 900_000, "fLaC drama"+pad)
+	s.db.Exec(`UPDATE assets SET duration_ms = 1800000 WHERE sha256 = 'l1'`)
+	if res, body := get(long, "&grow=1&play=p3", ""); !growing(res) || body != "OggS lite of fLaC drama" {
+		t.Fatalf("a long song: %d %q %v", res.StatusCode, body, res.Header)
+	}
+	bad := addSong(t, s, drive, "b1", "flac", 900_000, "bad flac"+pad)
+	if res, body := get(bad, "&grow=1&play=p4", ""); res.StatusCode != 200 || res.Header.Get("Content-Type") != "audio/flac" || body != "bad flac"+pad {
+		t.Fatalf("not made: %d %q %v", res.StatusCode, body, res.Header)
+	}
+	gone := addSong(t, s, drive, "x1", "flac", 900_000, "fLaC gone"+pad)
+	drive.down["d-x1"] = true
+	if res, body := get(gone, "&grow=1&play=p5", ""); res.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "drive is down") {
+		t.Fatalf("drive down: %d %q", res.StatusCode, body)
+	}
+	// Asked for from the middle, grow is no matter: as before.
+	mid := addSong(t, s, drive, "m1", "flac", 900_000, "fLaC from the middle"+pad)
+	if res, body := get(mid, "&grow=1&play=p6", "bytes=5-"); res.StatusCode != 206 || body != "from the middle"+pad {
+		t.Fatalf("from the middle: %d %q", res.StatusCode, body)
+	}
+}
+
+// The starts of songs about to be chosen are read ahead (warm), and a song played then starts from
+// what was kept: Drive is not asked for it again.
+func TestStreamWarm(t *testing.T) {
+	drive := &memDrive{files: map[string][]byte{}, down: map[string]bool{}}
+	var heads *stream.Heads
+	s, h := newTestServer(t, func(d *Deps) {
+		log := slog.New(slog.NewTextHandler(io.Discard, nil))
+		cache, err := stream.NewCache(drive, d.Config.Path(config.DirCache), 64<<20, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if heads, err = stream.NewHeads(d.Config.Path(config.DirCache, "heads"), 16<<20, drive, log); err != nil {
+			t.Fatal(err)
+		}
+		cache.Heads = heads
+		d.Cache = cache
+	})
+	token := loginToken(t, s, h)
+	data := strings.Repeat("fLaC warm ", 100_000) // a megabyte: the start is part of it
+	song := addSong(t, s, drive, "w1", "flac", 1_000_000, data)
+	other := addSong(t, s, drive, "w2", "flac", 1_000_000, "fLaC small")
+	call := func(method, path, body string, hdr ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call("POST", "/api/v1/stream/warm", fmt.Sprintf(`{"ids":[%d,%d,999999]}`, song, other)); rec.Code != http.StatusNoContent {
+		t.Fatalf("warm: %d %s", rec.Code, rec.Body)
+	}
+	for deadline := time.Now().Add(5 * time.Second); !heads.Has("w1") || !heads.Has("w2"); {
+		if time.Now().After(deadline) {
+			t.Fatal("starts not kept")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := heads.Head("w1"); int64(len(got)) != stream.HeadBytes(1_000_000, int64(len(data))) || string(got) != data[:len(got)] {
+		t.Fatalf("start of w1: %d bytes", len(got))
+	}
+	drive.mu.Lock()
+	drive.down["d-w1"] = true // only what was kept can answer now
+	drive.mu.Unlock()
+	rec := call("GET", fmt.Sprintf("/api/v1/stream/%d", song), "", "Range", "bytes=0-99")
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != data[:100] {
+		t.Fatalf("start of a warmed song: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := call("POST", "/api/v1/stream/warm", `{"ids":"x"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad body: %d", rec.Code)
 	}
 }

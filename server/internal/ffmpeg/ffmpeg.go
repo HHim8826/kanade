@@ -341,7 +341,9 @@ func (t *Tool) Opus(ctx context.Context, src string, in io.Reader, dst string, k
 	if downmix {
 		args = append(args, "-ac", "2")
 	}
-	return t.runIn(ctx, in, append(args, "-fflags", "+bitexact", "-flags:a", "+bitexact", "-f", "ogg", dst)...)
+	// Each page written as it is made (the same bytes): a player taking the song as it is made gets
+	// its start a quarter of a second sooner.
+	return t.runIn(ctx, in, append(args, "-flush_packets", "1", "-fflags", "+bitexact", "-flags:a", "+bitexact", "-f", "ogg", dst)...)
 }
 
 var (
@@ -376,6 +378,29 @@ func (t *Tool) Loudness(ctx context.Context, path string, in io.Reader) (lufs, p
 		return 0, 0, fmt.Errorf("measuring loudness: %v: %s", err, lastLine(stderr.String()))
 	}
 	return parseLoudness(stderr.String())
+}
+
+// PCM decodes the first audio stream of the file at path or, when in is given, of in (a format that
+// can be read without seeking), to one channel at rate samples a second, written to out as float32
+// little-endian samples (the voice detector's input).
+func (t *Tool) PCM(ctx context.Context, path string, in io.Reader, out io.Writer, rate int) error {
+	src := path
+	if in != nil {
+		src = "pipe:0"
+	}
+	var stderr bytes.Buffer
+	cmd := t.command(ctx, t.ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-threads", "1", "-i", src, "-map", "0:a:0",
+		"-ac", "1", "-ar", strconv.Itoa(rate), "-f", "f32le", "pipe:1")
+	cmd.Stdin = in
+	cmd.Stdout = out
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("decoding: %v: %s", err, lastLine(stderr.String()))
+	}
+	return nil
 }
 
 func parseLoudness(log string) (lufs, peak float64, err error) {

@@ -14,8 +14,8 @@ import (
 )
 
 // Smart playlists (review #96): rules that pick songs from the library whenever they are asked —
-// the user's categories, albums, artists, kind, favorites, how often and when songs were played —
-// in an order, up to a number of songs or minutes. Played as they are, or on and on: every pick
+// the user's categories, albums, artists, kind, favorites, how often and when songs were played,
+// whether they are sung — in an order, up to a number of songs or minutes. Played as they are, or on and on: every pick
 // asks the rules again. Plays count as the listening statistics count them (D9).
 
 // Rules is what a smart playlist picks and in what order.
@@ -41,6 +41,7 @@ type Rules struct {
 //	played_within     is / not   N       a play in the last N days (not: none, or never played)
 //	never_played      is / not
 //	finished          is / not           played to the end at least once
+//	vocals            is / not   Value   yes (sung), no (instrumental), maybe (not sure) or unknown (Vocals)
 type Condition struct {
 	Field string  `json:"field"`
 	Op    string  `json:"op"`
@@ -118,6 +119,15 @@ func (r *Rules) where(now int64) (string, []any, error) {
 			q = `NOT EXISTS (SELECT 1 FROM plays p WHERE p.track_id = t.id)`
 		case "finished":
 			q = `EXISTS (SELECT 1 FROM plays p WHERE p.track_id = t.id AND p.finished = 1)`
+		case "vocals":
+			v := c.Value
+			if v == "unknown" {
+				v = VocalsUnknown
+			} else if v == VocalsUnknown || !ValidVocals(v) {
+				return "", nil, invalid("vocals is yes, no, maybe, talk or unknown")
+			}
+			q = vocalsSQL + ` = ?`
+			args = append(append(args, vocalArgs()...), v)
 		default:
 			return "", nil, invalid("unknown field %q", c.Field)
 		}

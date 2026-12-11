@@ -37,10 +37,15 @@ export function modeFrom(p) {
 //   autoContinue: when the queue's songs run out, go on with songs from the library (#73);
 //   plain: shuffling leaves out instrumentals and shortened versions (TV size), unless they are all
 //     there is to shuffle;
+//   sung: shuffling the library picks only songs with a singing voice (vocal detection), and with
+//     sungMaybe those the model is not sure of, with sungUnknown those not analyzed yet; unless
+//     none is left;
 //   resume: per kind, whether choosing a song starts it over or where it was left;
 //   preload: warm the next song's stream ahead;
+//   warm: have the server read ahead the starts of songs about to be chosen (warmStarts);
 //   gapless: start the next song the moment this one ends (gapless playback, below);
-//   lite: lite mode, songs re-encoded to use less data (below).
+//   lite: lite mode, songs re-encoded to use less data (below);
+//   liteGrow: in lite mode, a song not re-encoded yet starts as it is made rather than once it is.
 function loadPrefs() {
   let p = {};
   try {
@@ -52,9 +57,12 @@ function loadPrefs() {
     ...modeState(modeFrom(p)),
     autoContinue: !!p.autoContinue,
     plain: p.plain !== false,
+    sung: !!p.sung, sungMaybe: !!p.sungMaybe, sungUnknown: p.sungUnknown !== false,
     preload: p.preload !== false,
+    warm: p.warm !== false,
     gapless: p.gapless !== false,
     lite: !!p.lite,
+    liteGrow: p.liteGrow !== false,
     resume: { music: r.music === 'resume' ? 'resume' : 'start', spoken: r.spoken === 'start' ? 'start' : 'resume' },
   };
 }
@@ -101,9 +109,9 @@ const routed = (op, args) => remote !== null && remote(op, args);
 export const now = () => clock.get().time;
 
 function savePrefs() {
-  const { volume, muted, mode, autoContinue, plain, preload, gapless, lite, resume } = player.get();
+  const { volume, muted, mode, autoContinue, plain, sung, sungMaybe, sungUnknown, preload, warm: warmOn, gapless, lite, liteGrow, resume } = player.get();
   try {
-    localStorage.setItem(PREFS, JSON.stringify({ volume, muted, mode, autoContinue, plain, preload, gapless, lite, resume }));
+    localStorage.setItem(PREFS, JSON.stringify({ volume, muted, mode, autoContinue, plain, sung, sungMaybe, sungUnknown, preload, warm: warmOn, gapless, lite, liteGrow, resume }));
   } catch { /* private mode: the choice lasts for this page */ }
 }
 
@@ -341,7 +349,19 @@ let loadedURL = ''; // the song loaded's stream as it was asked for, lite or not
 // A song loaded in lite mode names its playback (play): every request of it gets the file its first
 // got, the original or re-encoded, whatever other players play meanwhile (review #242).
 let loadedPlay = '';
-const playURL = (assetId, q, play) => streamURL(assetId, q) + (play ? '&play=' + play : '');
+// A song not re-encoded yet can come as it is made (grow): it starts in about a second instead of
+// once the whole is made, without a length (the library's is shown) or ranges until it is made. Not
+// where Safari plays (it asks for ranges first, and every browser on an iPhone is Safari), nor for a
+// song started a minute or more in (a drama picked up where it was left), which would wait for the
+// making to get there.
+const ranged = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) ||
+  (/Safari\//.test(navigator.userAgent) && !/Chrome\/|Chromium\/|Android/.test(navigator.userAgent)));
+export const canGrow = !ranged;
+const growing = (q, fromMs) => !!q && player.get().liteGrow && !ranged && !(fromMs >= 60_000);
+const playURL = (assetId, q, play, grow = false) => streamURL(assetId, q) + (play ? '&play=' + play : '') + (grow ? '&grow=1' : '');
+// lengthOf is how long the song in element el lasts: as the library says when the element cannot
+// tell (a song coming as it is made).
+const lengthOf = (el, item) => (isFinite(el.duration) && el.duration > 0 ? el.duration : ((item && item.durationMs) || 0) / 1000);
 
 let pendingSeek = null; // ms to jump to once the new track can seek
 let loads = 0; // counts songs loaded: a wait begun for one song controls nothing once another began (review #125)
@@ -374,7 +394,8 @@ function load(index, autoplay = true, again = false, lazy = false, ready = null)
   // Otherwise as the settings say for its kind: drama and radio pick up where they stopped, music
   // starts over (review #78). A loop coming round always starts over.
   // The answer counts only for this load, and only while no place was asked for since (review #142).
-  if (!again && pendingSeek === null && s.resume[item.kind === 'spoken' ? 'spoken' : 'music'] === 'resume') {
+  const resumes = !again && pendingSeek === null && s.resume[item.kind === 'spoken' ? 'spoken' : 'music'] === 'resume';
+  if (resumes) {
     const loaded = loads, sought = seeks;
     get(`/assets/${item.assetId}/resume`).then((r) => {
       if (loads === loaded && seeks === sought && r.position_ms && audio.currentTime < 5) seekWhenReady(r.position_ms);
@@ -383,7 +404,7 @@ function load(index, autoplay = true, again = false, lazy = false, ready = null)
   const q = ready ? ready.q : liteQ();
   if (q) askLite();
   loadedPlay = ready ? ready.play : q ? uuid() : '';
-  loadedURL = playURL(item.assetId, q, loadedPlay);
+  loadedURL = playURL(item.assetId, q, loadedPlay, growing(q, resumes ? Infinity : pendingSeek)); // where it resumes is not known yet
   const d = ready && isFinite(audio.duration) ? audio.duration : (item.durationMs || 0) / 1000;
   player.set({ index, scrub: null, duration: d, buffering: autoplay && !ready, liteLoaded: !!q, liteGot: null, liteLater: false });
   clock.set({ time: (pendingSeek || 0) / 1000 });
@@ -516,12 +537,24 @@ const kindOf = (item) => (item && item.kind === 'spoken' ? 'spoken' : 'music');
 // song as likely as any other; the queue goes on with more as it plays. kind: music (drama and
 // radio left out) or spoken. It is whether it began: false when there was nothing to play, or another
 // queue was played meanwhile (said here); a device controlled is asked to do it (review #204).
+// pickQ is what a pick at random from the library leaves out, as the settings say.
+function pickQ(s, kind) {
+  let q = s.plain ? '&plain=1' : '';
+  if (s.sung && kind === 'music') {
+    const classes = ['yes'];
+    if (s.sungMaybe) classes.push('maybe');
+    if (s.sungUnknown) classes.push(''); // not known
+    q += '&vocals=' + classes.join(',');
+  }
+  return q;
+}
+
 export async function playLibraryShuffle(kind = 'music') {
   if (routed('shuffle', { kind })) return true;
   const my = ++gen;
   const s = player.get();
   try {
-    const list = await get(`/tracks/random?n=3&kind=${kind}${s.plain ? '&plain=1' : ''}&not=${recentIds(s).join(',')}`);
+    const list = await get(`/tracks/random?n=3&kind=${kind}${pickQ(s, kind)}&not=${recentIds(s).join(',')}`);
     if (my !== gen) return false;
     if (!list.length) {
       toast(kind === 'spoken' ? '曲庫沒有可以播放的廣播劇或談話' : '曲庫沒有可以播放的歌', 'error');
@@ -596,7 +629,7 @@ async function fetchMore(s, n) {
   try {
     const list = await get(s.radio.playlist // a smart playlist played on: its rules pick (review #96)
       ? `/playlists/${s.radio.playlist}/next?n=${n}&not=${recentIds(s).join(',')}`
-      : `/tracks/random?n=${n}&kind=${s.radio.kind}${s.plain ? '&plain=1' : ''}&not=${recentIds(s).join(',')}`);
+      : `/tracks/random?n=${n}&kind=${s.radio.kind}${pickQ(s, s.radio.kind)}&not=${recentIds(s).join(',')}`);
     if (my !== gen || !player.get().radio) return 'stale'; // another queue began, or it was turned off
     if (!list.length) throw new Error(s.radio.playlist ? '沒有其他符合條件的歌' : '曲庫沒有可以接續的歌');
     const q = player.get();
@@ -1195,6 +1228,38 @@ function prefetchNext() {
   }
   tell();
 }
+// ---- starts read ahead ----
+// warmStarts has the server read ahead the starts of songs that may be chosen soon (the album or
+// playlist on screen, the songs coming up): one chosen then starts without waiting for Drive or the
+// bucket to answer first. Talks and dramas are left out (they mostly pick up in the middle), and
+// songs asked for in the last ten minutes; the asks of a moment go together.
+const warmed = new Map(); // asset → when asked
+let warmWanted = [], warmTimer = 0;
+export function warmStarts(items) {
+  if (!player.get().warm) return;
+  const now = Date.now();
+  for (const it of items) {
+    if (!it || !it.assetId || it.kind === 'spoken' || now - (warmed.get(it.assetId) || -Infinity) < 600_000) continue;
+    warmed.set(it.assetId, now);
+    warmWanted.push(it.assetId);
+  }
+  if (!warmWanted.length || warmTimer) return;
+  warmTimer = setTimeout(() => {
+    const ids = warmWanted.slice(0, 40);
+    warmWanted = [];
+    warmTimer = 0;
+    post('/stream/warm', { ids }).catch(() => ids.forEach((id) => warmed.delete(id)));
+  }, 300);
+}
+// The songs coming up in the queue, as it changes.
+let warmedFrom = '';
+player.subscribe((s) => {
+  const cur = s.queue[s.index], key = cur ? cur.qid + ':' + s.queue.length : '';
+  if (key === warmedFrom) return;
+  warmedFrom = key;
+  if (cur) warmStarts(s.queue.slice(s.index + 1, s.index + 6));
+});
+
 const preloadPath = (item, q) => `/stream/${item.assetId}/prefetch${q ? '?q=' + q : ''}`;
 function tell() {
   if (sending || retry || target === told || tries > 4) return;
@@ -1475,7 +1540,7 @@ const still = (a, w) => !!w && a.item.qid === w.item.qid && a.again === w.again 
 function considerAhead() {
   const w = wantAhead();
   if (ahead && !still(ahead, w)) dropAhead();
-  if (!w || ahead || retiring || audio.paused || w.item.qid === aheadFailed || !(audio.duration - audio.currentTime <= AHEAD_S)) return;
+  if (!w || ahead || retiring || audio.paused || w.item.qid === aheadFailed || !(lengthOf(audio, current()) - audio.currentTime <= AHEAD_S)) return;
   const q = liteQ();
   const a = ahead = { item: w.item, again: w.again, q, play: q ? uuid() : '', armed: false, timer: 0 };
   spare.oncanplay = () => ahead === a && arm();
@@ -1485,7 +1550,7 @@ function considerAhead() {
     dropAhead();
   };
   applyVolume(); // its own balance
-  spare.src = playURL(w.item.assetId, q, a.play) + (q ? '&' : '?') + 'pre=1';
+  spare.src = playURL(w.item.assetId, q, a.play, growing(q, 0)) + (q ? '&' : '?') + 'pre=1';
   if (q) askLite();
   told = preloadPath(w.item, q); // its stream made it the server's preload
   prefetchNext();
@@ -1497,12 +1562,12 @@ function considerAhead() {
 function arm() {
   const a = ahead;
   if (!a || a.armed || spare.readyState < 3 || audio.paused) return;
-  const left = audio.duration - audio.currentTime;
+  const left = lengthOf(audio, current()) - audio.currentTime;
   if (!(left < 1.5)) return;
   a.armed = true;
   a.timer = setTimeout(() => {
     if (ahead !== a || audio.paused) return;
-    const rest = audio.duration - audio.currentTime;
+    const rest = lengthOf(audio, current()) - audio.currentTime;
     a.timer = setTimeout(() => ahead === a && !audio.paused && handoff(false, true), Math.max(0, (rest - lead) * 1000));
   }, Math.max(0, (left - 0.3) * 1000));
 }
@@ -1526,13 +1591,13 @@ function handoff(cut = false, timed = false) {
   }
   ahead = null;
   clearTimeout(a.timer);
-  const old = audio, next = spare;
-  const endAt = performance.now() + Math.max(0, old.duration - old.currentTime) * 1000;
+  const old = audio, next = spare, oldLength = lengthOf(old, current());
+  const endAt = performance.now() + Math.max(0, oldLength - old.currentTime) * 1000;
   wake();
   next.play().catch(refused);
   // The song leaving: at its end, or skipped. Its last moments are heard time too, as the updates
   // up to its end would have counted them.
-  if (session && !old.paused) heard(cut ? old.currentTime : old.duration);
+  if (session && !old.paused) heard(cut ? old.currentTime : oldLength);
   report(!cut);
   session = null;
   next.oncanplay = next.onerror = null;
@@ -1541,7 +1606,7 @@ function handoff(cut = false, timed = false) {
   audio = next;
   spare = old;
   attach(audio, elements, applyVolume, near, fresh);
-  retire(old, cut);
+  retire(old, cut, oldLength);
   load(w.again ? 0 : player.get().index + 1, true, w.again, false, a);
   post(`/stream/${a.item.assetId}/play`).catch(() => {});
   if (timed) learnLead(next, endAt);
@@ -1563,8 +1628,8 @@ function learnLead(el, endAt) {
 }
 
 // retire lets the element that played the song before sound its last samples (or stops it: cut),
-// then empties it for the next song to load ahead in.
-function retire(el, cut) {
+// then empties it for the next song to load ahead in. length is how long that song lasts.
+function retire(el, cut, length) {
   retiring = el;
   let timer = 0;
   const done = () => {
@@ -1579,7 +1644,7 @@ function retire(el, cut) {
   };
   if (cut || el.paused || el.ended) return done();
   el.onended = done;
-  timer = setTimeout(done, Math.max(0, el.duration - el.currentTime) * 1000 + 1000);
+  timer = setTimeout(done, Math.max(0, length - el.currentTime) * 1000 + 1000);
 }
 
 // dropAhead lets go of the song loaded ahead: its download stops.
@@ -1630,8 +1695,8 @@ function playbackState(state) {
 }
 function positionState() {
   const ms = 'mediaSession' in navigator && navigator.mediaSession;
-  const d = audio.duration;
-  if (!ms || !ms.setPositionState || !isFinite(d) || d <= 0) return;
+  const d = lengthOf(audio, current());
+  if (!ms || !ms.setPositionState || !(d > 0)) return;
   try {
     ms.setPositionState({ duration: d, playbackRate: audio.playbackRate || 1, position: Math.min(Math.max(audio.currentTime, 0), d) });
   } catch { /* a value the platform refuses */ }

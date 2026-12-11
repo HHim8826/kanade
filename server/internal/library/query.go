@@ -692,11 +692,34 @@ func (s *Store) TrackBySameAudio(ctx context.Context, audioMD5 string) (string, 
 // leaves nothing to play. Plain leaves out instrumentals and shortened versions (Variant) as well,
 // unless they are all there is.
 func (s *Store) RandomTracks(ctx context.Context, n int, kind string, plain bool, not []int64) ([]TrackItem, error) {
+	return s.Random(ctx, RandomQuery{N: n, Kind: kind, Plain: plain, Not: not})
+}
+
+// RandomQuery is what songs to pick at random: N of kind (” any), without instrumentals and
+// shortened versions (Plain), not those of Not, and with Vocals, only songs of those classes
+// (VocalsYes...). Plain and Vocals are let go of, Vocals first, when nothing is left.
+type RandomQuery struct {
+	N      int
+	Kind   string
+	Plain  bool
+	Not    []int64
+	Vocals []string
+}
+
+func (s *Store) Random(ctx context.Context, rq RandomQuery) ([]TrackItem, error) {
+	n, kind, plain, not := rq.N, rq.Kind, rq.Plain, rq.Not
 	// pick picks songs at random, leaving out those of not, or only among those of only.
 	pick := func(not, only []int64) ([]any, error) {
 		args := []any{kind, kind, plain}
 		q := `SELECT t.id FROM tracks t WHERE (? = '' OR t.kind = ?) AND (NOT ? OR t.variant = '') AND EXISTS (SELECT 1 FROM track_assets ta
 			JOIN assets a ON a.id = ta.asset_id WHERE ta.track_id = t.id AND a.state = 'verified')`
+		if len(rq.Vocals) > 0 {
+			q += ` AND ` + vocalsSQL + ` IN (?` + strings.Repeat(", ?", len(rq.Vocals)-1) + `)`
+			args = append(args, vocalArgs()...)
+			for _, v := range rq.Vocals {
+				args = append(args, v)
+			}
+		}
 		for _, set := range []struct {
 			op  string
 			ids []int64
@@ -735,8 +758,13 @@ func (s *Store) RandomTracks(ctx context.Context, n int, kind string, plain bool
 			ids = ids[:min(len(ids), n)]
 		}
 	}
+	if err == nil && len(ids) == 0 && len(rq.Vocals) > 0 {
+		rq.Vocals = nil
+		return s.Random(ctx, rq)
+	}
 	if err == nil && len(ids) == 0 && plain {
-		return s.RandomTracks(ctx, n, kind, false, not)
+		rq.Plain = false
+		return s.Random(ctx, rq)
 	}
 	if err != nil || len(ids) == 0 {
 		return []TrackItem{}, err

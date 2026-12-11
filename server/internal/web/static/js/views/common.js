@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { get } from '../api.js';
 import { favs, trackMenu } from '../actions.js';
-import { fromEntry, fromTrack, playQueue, player } from '../player.js';
+import { fromEntry, fromTrack, playQueue, player, warmStarts } from '../player.js';
 import { href } from '../router.js';
 import { useStore } from '../store.js';
 import { Cover, Empty, Icon, IconButton, fmtQuality, fmtTime, html } from '../ui.js';
@@ -168,8 +168,12 @@ export const DragHandle = ({ onStart, label = '拖曳排序' }) => html`<span cl
 // entry's on an album page), and a click checks a row instead of playing it (review #83). A right
 // click opens a row's menu. hideArtist: the artist whose page this is, not said again on each row
 // it is the artist of (review 2.7).
-export function TrackList({ items, queue, showNumber, showAlbum, menuExtra, onReorder, meta, sel, selKey = (it) => it.trackId, hideArtist }) {
+// warm: the songs are likely to be played from here (an album, a playlist): the server reads ahead
+// the starts of the first ones (warmStarts).
+export function TrackList({ items, queue, showNumber, showAlbum, menuExtra, onReorder, meta, sel, selKey = (it) => it.trackId, hideArtist, warm }) {
   const playingId = useStore(player, (s) => s.queue[s.index]?.assetId);
+  const warmKey = warm ? items.slice(0, 24).map((it) => it.assetId).join(',') : '';
+  useEffect(() => { if (warmKey) warmStarts(items.slice(0, 24)); }, [warmKey]);
   const favTracks = useStore(favs, (s) => s.tracks);
   const key = (it, i) => it.key || it.assetId + '-' + i;
   const { drag, start, press, lift } = useReorder(items.map(key), onReorder);

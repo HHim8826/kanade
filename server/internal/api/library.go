@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/library"
 	"github.com/HHim8826/kanade/server/internal/lite"
 	"github.com/HHim8826/kanade/server/internal/storage"
+	"github.com/HHim8826/kanade/server/internal/stream"
 	"github.com/HHim8826/kanade/server/internal/thumbs"
 )
 
@@ -133,7 +135,18 @@ func (s *Server) randomTracks(w http.ResponseWriter, r *http.Request) {
 			not = append(not, id)
 		}
 	}
-	list, err := s.lib.RandomTracks(r.Context(), n, kind, q.Get("plain") == "1", not)
+	// vocals: only songs of these classes (yes, no, maybe and "" for not known, by commas).
+	var vocals []string
+	if q.Has("vocals") {
+		for _, v := range strings.Split(q.Get("vocals"), ",") {
+			if v = strings.TrimSpace(v); !library.ValidVocals(v) {
+				writeError(w, http.StatusBadRequest, errors.New("vocals: yes, no, maybe or empty, by commas"))
+				return
+			}
+			vocals = append(vocals, v)
+		}
+	}
+	list, err := s.lib.Random(r.Context(), library.RandomQuery{N: n, Kind: kind, Plain: q.Get("plain") == "1", Not: not, Vocals: vocals})
 	if err != nil {
 		s.internal(w, r, err)
 		return
@@ -286,10 +299,11 @@ func liteSong(a *library.Asset) lite.Song {
 }
 
 // serveLite answers with the song re-encoded for lite mode, made first if need be (the answer waits
-// for it). It reports false when the original is to be sent instead: the song could not be
-// re-encoded, now or a short while ago (lite.ErrFailed), or is not smaller re-encoded
-// (lite.ErrNotSmaller), so every request of one playing gets the same file; or, long or played from
-// the middle, it is made for the next time (lite.ErrLater, review #226).
+// for it), or, for a player that takes it so (?grow=1, from the start), sent as it is made. It
+// reports false when the original is to be sent instead: the song could not be re-encoded, now or a
+// short while ago (lite.ErrFailed), or is not smaller re-encoded (lite.ErrNotSmaller), so every
+// request of one playing gets the same file; or, long or played from the middle, it is made for the
+// next time (lite.ErrLater, review #226).
 func (s *Server) serveLite(w http.ResponseWriter, r *http.Request, a *library.Asset, ahead bool) bool {
 	var from int64 // where the request starts: from the end ("bytes=-500") is not the start either
 	if v, ok := strings.CutPrefix(r.Header.Get("Range"), "bytes="); ok {
@@ -298,13 +312,20 @@ func (s *Server) serveLite(w http.ResponseWriter, r *http.Request, a *library.As
 			from = 1
 		}
 	}
-	get := s.lite.Get
-	if ahead {
-		get = s.lite.GetAhead
-	}
 	o := liteSong(a)
 	o.Play = r.URL.Query().Get("play") // its requests all get what the first got (review #242)
-	f, err := get(r.Context(), o, from)
+	var f *os.File
+	var err error
+	if r.URL.Query().Get("grow") == "1" && from == 0 {
+		var g *lite.Growing
+		if f, g, err = s.lite.Grow(r.Context(), o, ahead); g != nil {
+			return s.serveGrowing(w, r, a, g)
+		}
+	} else if ahead {
+		f, err = s.lite.GetAhead(r.Context(), o, from)
+	} else {
+		f, err = s.lite.Get(r.Context(), o, from)
+	}
 	var se *lite.SourceError
 	switch {
 	case err == nil:
@@ -323,6 +344,50 @@ func (s *Server) serveLite(w http.ResponseWriter, r *http.Request, a *library.As
 	h.Set("Cache-Control", "private, max-age=86400")
 	h.Set("ETag", `"`+a.SHA256+"-"+lite.Quality+`"`)
 	http.ServeContent(w, r, "", time.Time{}, f)
+	return true
+}
+
+// serveGrowing sends a song's lite file as FFmpeg makes it: its first bytes waited for (the original
+// not arriving is a 503, the song not made the original), then the rest as it comes, without a
+// length or ranges. A file cut short ends the connection, so the player sees it fail rather than end.
+func (s *Server) serveGrowing(w http.ResponseWriter, r *http.Request, a *library.Asset, g *lite.Growing) bool {
+	defer g.Close()
+	buf := make([]byte, 32<<10)
+	n, err := g.Read(buf)
+	var se *lite.SourceError
+	switch {
+	case n > 0:
+	case r.Context().Err() != nil:
+		return true
+	case errors.As(err, &se):
+		s.log.Warn("stream", "file", a.Ref, "lite", true, "err", se.Err)
+		s.cache.Unavailable(w, se.Err)
+		return true
+	default: // not made (or made empty): the original, as when it fails before
+		return false
+	}
+	h := w.Header()
+	h.Set("Content-Type", "audio/ogg")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Accept-Ranges", "none")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return true
+	}
+	rc := http.NewResponseController(w)
+	for n > 0 {
+		if _, err := w.Write(buf[:n]); err != nil {
+			return true
+		}
+		rc.Flush()
+		if n, err = g.Read(buf); err != nil && n == 0 {
+			break
+		}
+	}
+	if err != nil && !errors.Is(err, io.EOF) && r.Context().Err() == nil {
+		s.log.Warn("stream", "file", a.Ref, "lite", true, "cut", err)
+		panic(http.ErrAbortHandler)
+	}
 	return true
 }
 
@@ -352,6 +417,31 @@ func (s *Server) prefetchStream(w http.ResponseWriter, r *http.Request) {
 		if err := s.cache.Prefetch(a.Ref, a.SHA256, a.Size); err != nil {
 			s.log.Info("prefetch", "asset", id, "err", err)
 		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// warmStreams reads ahead the starts of songs a player may play soon, the first the most wanted: the
+// tracks on screen, those coming up in the queue. One chosen then starts without waiting for Drive
+// or the bucket to answer. At most 40 are taken.
+func (s *Server) warmStreams(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []int64 `json:"ids"` // assets
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	jobs := make([]stream.HeadJob, 0, min(len(req.IDs), 40))
+	for _, id := range req.IDs[:min(len(req.IDs), 40)] {
+		a, err := s.lib.StreamTarget(r.Context(), id)
+		if err != nil || a == nil || a.Ref == "" {
+			continue
+		}
+		jobs = append(jobs, stream.HeadJob{ID: a.Ref, Version: a.SHA256, Bytes: stream.HeadBytes(a.Bitrate, a.Size)})
+	}
+	if s.cache != nil {
+		s.cache.Warm(jobs)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -71,7 +71,7 @@ export function FavoritesTab({ data }) {
         <${IconButton} icon="shuffle" label="隨機播放" onClick=${() => playQueue(shuffled(items), 0)} />
         <${SelectToggle} sel=${songs} />
       </div></div>
-      <${TrackList} items=${items} showAlbum sel=${songs} />`}
+      <${TrackList} items=${items} showAlbum sel=${songs} warm />`}
     <${SelectBar} sel=${albums} noun="張" loaded=${data.albums.map((a) => a.id)} items=${data.albums}><${AlbumActions} sel=${albums} /><//>
     <${SelectBar} sel=${songs} noun="首" loaded=${items.map((it) => it.trackId)} items=${items}><${SongActions} sel=${songs} /><//>`;
 }
@@ -158,7 +158,7 @@ export function Playlist({ id }) {
     </header>
     ${items.length === 0
       ? html`<${Empty} icon="queue">歌單是空的。在歌曲的「更多」選單選「加入歌單」。<//>`
-      : html`<${TrackList} items=${items} showAlbum onReorder=${reorder} menuExtra=${(it, i) => [
+      : html`<${TrackList} items=${items} showAlbum warm onReorder=${reorder} menuExtra=${(it, i) => [
           i > 0 && { icon: 'up', label: '上移', onClick: () => reorder(i, i - 1) },
           i < items.length - 1 && { icon: 'down', label: '下移', onClick: () => reorder(i, i + 1) },
           { icon: 'delete', label: '從歌單移除', onClick: () => remove(it) },
@@ -208,7 +208,7 @@ function SmartPlaylist({ p, names }) {
       </div>
     </header>
     <p class="hint">內容依條件即時挑選：曲庫、分類、收藏或聆聽紀錄改變後，重新開啟就會更新。「依條件一直播」每次接歌都重新挑，不重複最近播過的歌。</p>
-    ${items.length === 0 ? html`<${Empty} icon="queue">目前沒有符合條件的歌。<//>` : html`<${TrackList} items=${items} showAlbum />`}
+    ${items.length === 0 ? html`<${Empty} icon="queue">目前沒有符合條件的歌。<//>` : html`<${TrackList} items=${items} showAlbum warm />`}
   </section>`;
 }
 

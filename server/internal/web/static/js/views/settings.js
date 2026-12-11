@@ -4,9 +4,10 @@ import { addPasskey, passkeyMessage, passkeysSupported } from '../passkey.js';
 import { EffectsPanel } from './effects.js';
 import { confirmDialog, textDialog } from './organize.js';
 import { showShortcuts } from '../shortcuts.js';
-import { askLite, canOpus, modeOf, player, preloadLetGo, resetPlayer, setMode, setPrefs } from '../player.js';
+import { askLite, canGrow, canOpus, modeOf, player, preloadLetGo, resetPlayer, setMode, setPrefs } from '../player.js';
 import { fromAgent } from '../presence.js';
 import { DiscordSettings } from './discord.js';
+import { VocalSettings } from './vocals.js';
 import { DevicesSettings } from './remote.js';
 import { BangumiAccount } from './bangumi.js';
 import { StorageLocations } from './storage.js';
@@ -301,7 +302,7 @@ function StorageSettings({ conf, status }) {
       <div class="form-grid">
         <div>
           <${NumberField} label="播放快取上限" unit="MB" min="64" value=${v.cache_mib} onInput=${(x) => set({ cache_mib: x })}
-            hint=${`目前用了 ${fmtBytes(r.usage.cache_bytes || 0)}。串流時從 Google Drive 或雲端儲存讀到的部分暫存在這裡，重播較快；伺服器上的資料夾直接讀取，不佔快取。`} />${pinned('cache_mib')}
+            hint=${`目前用了 ${fmtBytes(r.usage.cache_bytes || 0)}。串流時從 Google Drive 或雲端儲存讀到的部分暫存在這裡，重播較快；伺服器上的資料夾直接讀取，不佔快取。「預先讀取歌曲開頭」另外最多用 128 MB，也算在這裡。`} />${pinned('cache_mib')}
         </div>
         <div>
           <${NumberField} label="暫存空間上限" unit="MB" min="256" value=${v.staging_mib} onInput=${(x) => set({ staging_mib: x })}
@@ -338,8 +339,9 @@ function PlaybackSettings() {
   const s = {
     shuffle: useStore(player, (p) => p.shuffle), repeat: useStore(player, (p) => p.repeat), autoContinue: useStore(player, (p) => p.autoContinue),
     plain: useStore(player, (p) => p.plain),
-    preload: useStore(player, (p) => p.preload), gapless: useStore(player, (p) => p.gapless), resume: useStore(player, (p) => p.resume),
-    lite: useStore(player, (p) => p.lite), liteServer: useStore(player, (p) => p.liteServer),
+    sung: useStore(player, (p) => p.sung), sungMaybe: useStore(player, (p) => p.sungMaybe), sungUnknown: useStore(player, (p) => p.sungUnknown),
+    preload: useStore(player, (p) => p.preload), warm: useStore(player, (p) => p.warm), gapless: useStore(player, (p) => p.gapless), resume: useStore(player, (p) => p.resume),
+    lite: useStore(player, (p) => p.lite), liteServer: useStore(player, (p) => p.liteServer), liteGrow: useStore(player, (p) => p.liteGrow),
   };
   useEffect(askLite, []);
   const choices = (label, list, value, pick) => {
@@ -358,6 +360,12 @@ function PlaybackSettings() {
       ${choices('循環（與播放列的按鈕相同）', [['off', '不循環'], ['all', '列表循環'], ['one', '單曲循環']], s.repeat, (k) => setMode(modeOf(s.shuffle, k)))}
       <${Toggle} label="隨機播放時略過伴奏與短版" sub="標題或版本說明寫著 Instrumental、Off Vocal、カラオケ、TV size、Short ver. 這類的歌不會被抽到；整個佇列都是這種歌時照常播放。從下一次隨機播放開始生效。"
         checked=${s.plain} onChange=${(on) => setPrefs({ plain: on })} />
+      <${Toggle} label="全曲庫隨機播放只放有人聲的歌" sub="依下面「人聲偵測」的結果，加上標題與你在歌曲「⋯」選單的標記；聽起來像廣播劇或談話的不放。也用在播完後自動接續。沒有符合的歌時照常播放。從下一次隨機播放開始生效。"
+        checked=${s.sung} onChange=${(on) => setPrefs({ sung: on })} />
+      ${s.sung && html`<div class="sub-toggles">
+        <${Toggle} label="也放不確定的歌" sub="模型判斷介於兩個門檻之間的歌。" checked=${s.sungMaybe} onChange=${(on) => setPrefs({ sungMaybe: on })} />
+        <${Toggle} label="也放還沒分析的歌" sub="人聲偵測還沒分析到，或沒有開啟時，這些歌照常會被抽到。" checked=${s.sungUnknown} onChange=${(on) => setPrefs({ sungUnknown: on })} />
+      </div>`}
       <${Toggle} label="播完後自動接續" sub="佇列（專輯、歌單）播完後，從曲庫隨機挑歌接著播；自己加入的歌先播。列表循環時照常從頭再播。"
         checked=${s.autoContinue} onChange=${(on) => setPrefs({ autoContinue: on })} />
       ${choices('音樂：點一首歌時', [['start', '從頭播放'], ['resume', '從上次停下的地方']], s.resume.music, (k) => resume('music', k))}
@@ -365,11 +373,16 @@ function PlaybackSettings() {
       <p class="hint tight">首頁的「繼續播放／繼續收聽」一定從記錄的位置開始；單曲與列表循環再播一次時一定從頭開始。</p>
       <${Toggle} label="預先載入下一首" sub="播放時先讓伺服器從 Google Drive 或雲端儲存讀好下一首的開頭，切歌較快；網路流量有限時可以關閉。"
         checked=${s.preload} onChange=${(on) => setPrefs({ preload: on })} />
+      <${Toggle} label="預先讀取歌曲開頭" sub="打開專輯或歌單時，以及佇列接下來的幾首，先讓伺服器讀好每首歌開頭幾秒，點歌、跳歌時少等雲端回應（約快半秒）。只影響伺服器讀取的資料，不會用到這台裝置的流量。"
+        checked=${s.warm} onChange=${(on) => setPrefs({ warm: on })} />
       <${Toggle} label="無縫播放" sub="每首歌最後半分鐘先載入下一首，在結束的瞬間接上，現場錄音、組曲這類連續的專輯中間不會斷。單曲循環、睡眠定時「這首播完停」、從上次停下的地方繼續的歌，照一般方式換歌。"
         checked=${s.gapless} onChange=${(on) => setPrefs({ gapless: on })} />
       <${Toggle} label="省流模式" sub=${`歌曲轉成 Opus 128k 串流，每小時約 58 MB（FLAC 約 350 MB），一般聆聽很難聽出差別。從下一首開始生效；128k 這類較小的 MP3 照原檔播放。也可以在播放頁的「⋯」選單切換。${
           !canOpus ? '這個瀏覽器不能播放 Opus，開了也會播放原檔。' : s.liteServer === false ? '伺服器的 FFmpeg 不支援 Opus，開了也會播放原檔。' : ''}`}
         checked=${s.lite} onChange=${(on) => setPrefs({ lite: on })} />
+      <${Toggle} label="省流模式：邊轉檔邊播放" sub=${`還沒轉好的歌不用等整首轉完，大約一秒就開始播；轉好之前，進度列用曲庫記錄的長度。關閉時等整首轉好才播（約 3 到 4 秒）。${
+          canGrow ? '' : '這個瀏覽器（Safari，或 iPhone、iPad 上的瀏覽器）需要整首轉好才能播，開了也照舊等候。'}`}
+        checked=${s.liteGrow} disabled=${!s.lite} onChange=${(on) => setPrefs({ liteGrow: on })} />
       <div class="toggle-row">
         <span class="grow"><span class="title">鍵盤快捷鍵</span><span class="sub">空白鍵播放／暫停、← → 倒退快轉、↑ ↓ 調音量、/ 搜尋；隨時按 ? 查看全部。</span></span>
         <button class="btn tonal" onClick=${showShortcuts}>查看</button>
@@ -802,7 +815,7 @@ function PasteConnect({ close, onDone }) {
 // Settings are two levels (review 2.11): a list of the sections, one's own preferences apart from
 // running the server, and a page for each. #/settings?s=<id> is a section's page.
 const groups = [
-  ['playback', '播放', '隨機與循環、播完自動接續、無縫播放、省流模式、其他裝置、音效、統計時區', 'play'],
+  ['playback', '播放', '隨機與循環、播完自動接續、無縫播放、省流模式、人聲偵測、其他裝置、音效、統計時區', 'play'],
   ['look', '外觀', '配色、明暗、網站名稱與圖示', 'contrast'],
   ['linked', '連結的帳號', 'Discord 狀態、Bangumi 帳號', 'link'],
   ['account', '帳號', '登入中的裝置、通行金鑰、登出', 'key'],
@@ -872,6 +885,7 @@ function SettingsPage({ first, onLogout, section }) {
       <${Backups} />`,
     playback: () => html`
       <${PlaybackSettings} />
+      <${VocalSettings} />
       <${DevicesSettings} />
       <h2 class="section-title">音效</h2>
       <div class="card pad"><${EffectsPanel} /></div>

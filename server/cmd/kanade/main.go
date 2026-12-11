@@ -53,6 +53,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/stream"
 	"github.com/HHim8826/kanade/server/internal/thumbs"
 	"github.com/HHim8826/kanade/server/internal/uploads"
+	"github.com/HHim8826/kanade/server/internal/vocals"
 )
 
 // version is set at build time (-ldflags "-X main.version=v1.2.3"); releases are tagged so.
@@ -224,12 +225,24 @@ func serve(ctx context.Context, cfg config.Config, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The starts of songs a player may play soon, read ahead (the album on screen, the queue).
+	if cache.Heads, err = stream.NewHeads(cfg.Path(config.DirCache, "heads"), HeadsBudget, files, log); err != nil {
+		return err
+	}
 	// Songs' loudness for the volume balance (review #136): measured as they are imported, once
 	// playing has cached them whole, and the rest by a scan of the library when asked, or by itself
 	// (a minute after starting, then every six hours) once the balance was turned on (review #155).
 	loud := &loudness.Service{Lib: lib, DB: d, FF: imp.FFmpeg, Source: files, Hold: cache.Hold, Temp: cfg.Path(config.DirStaging, "loudness"),
 		Every: 6 * time.Hour, Log: log}
-	cache.OnWhole = loud.Cached
+	// Whether songs are sung (vocal detection), once turned on in the settings: scored from the cache
+	// as playing caches them whole, and by a scan of the library at start and every six hours.
+	vox := &vocals.Service{Lib: lib, DB: d, FF: imp.FFmpeg, Source: files, Hold: cache.Hold, Temp: cfg.Path(config.DirStaging, "vocals"),
+		Dir: cfg.Path(config.DirModels), Client: netguard.Client(0), Every: 6 * time.Hour, Log: log}
+	vox.Apply(ctx)
+	cache.OnWhole = func(ref string) {
+		loud.Cached(ref)
+		vox.Cached(ref)
+	}
 	cache.Explain = storage.Explain
 	imp.Measure = loud.File
 	// Songs re-encoded for players in lite mode (Ogg Opus), from originals read through the cache.
@@ -292,6 +305,7 @@ func serve(ctx context.Context, cfg config.Config, args []string) error {
 	// folder, with the free-space reserve; checks and reservations are atomic across them (review #4).
 	budget := &staging.Budget{Limit: *stagingMiB << 20, Reserve: *reserveGiB << 30, Dir: cfg.DataDir, Free: downloader.FreeSpace}
 	loud.Budget = budget
+	vox.Budget = budget
 	files.Reserve = func() int64 { _, reserve := budget.Limits(); return reserve }
 	// A copy of the database every day, in Drive or a managed storage location, the 14 latest kept
 	// (review #161).
@@ -373,7 +387,7 @@ func serve(ctx context.Context, cfg config.Config, args []string) error {
 	srv := api.New(api.Deps{Config: cfg, DB: d, Auth: authSvc, Drive: drive, Files: files, Library: lib, Importer: imp,
 		Cache: cache, Downloads: downloads, Aria2: aria, Uploads: ups, StreamKey: streamKey, Log: log, Version: version,
 		Identify: mb, Lyrics: lrclib.New(strings.TrimRight(cfg.PublicURL, "/") + "/"), RSS: feeds, Disk: guard, Sync: syncer, StoreSync: stores,
-		Settings: store, Site: named, Staging: budget, Pinned: pinned, Loudness: loud, Thumbs: covers, Lite: lites, Backup: backups, Presence: players, Discord: status, Mover: moves})
+		Settings: store, Site: named, Staging: budget, Pinned: pinned, Loudness: loud, Vocals: vox, Thumbs: covers, Lite: lites, Backup: backups, Presence: players, Discord: status, Mover: moves})
 	go imp.Run(ctx)
 	go stores.Run(ctx)
 	ariaDone := make(chan struct{})
@@ -383,6 +397,7 @@ func serve(ctx context.Context, cfg config.Config, args []string) error {
 	go guard.Run(ctx)
 	go syncer.Run(ctx)
 	go loud.Run(ctx)
+	go vox.Run(ctx)
 	go backups.Run(ctx)
 	go moves.Run(ctx)
 
@@ -433,6 +448,9 @@ func serve(ctx context.Context, cfg config.Config, args []string) error {
 	}
 	return nil
 }
+
+// HeadsBudget is the most the starts of songs read ahead take: about 120 songs at CD quality.
+const HeadsBudget = 128 << 20
 
 // trimmed is what the disk guard empties when space runs low: the stream cache, the covers made
 // for the web client (review #157) and the songs re-encoded for lite mode.

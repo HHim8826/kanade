@@ -92,6 +92,9 @@ type Cache struct {
 	// Explain, when set, names why the source failed, for a player to say (review #167): a short
 	// code, and whether trying again later can help.
 	Explain func(err error) (reason string, lasting bool)
+	// Heads, when set, keeps the starts of songs read ahead (Warm): a file begins from its start
+	// kept there, the rest fetched at once.
+	Heads *Heads
 
 	mu      sync.Mutex
 	files   map[string]*file
@@ -183,7 +186,85 @@ func (c *Cache) acquire(id, version string, size int64) (*file, error) {
 	cf := &file{c: c, id: id, version: version, size: size, f: f, have: make([]bool, blocks), missing: blocks, lastUse: time.Now(), readers: 1}
 	cf.cond = sync.NewCond(&cf.mu)
 	c.files[id] = cf
+	if c.Heads != nil {
+		if head := c.Heads.Head(version); len(head) > 0 {
+			cf.seed(head)
+		}
+	}
 	return cf, nil
+}
+
+// seed puts the start of the file kept apart (Heads) in place, in whole blocks, and starts fetching
+// what follows at once: a request reading on finds it on its way rather than waiting for the
+// source's first answer then.
+func (cf *file) seed(head []byte) {
+	n := int64(len(head))
+	if n > cf.size {
+		return // not this file's
+	}
+	if n < cf.size {
+		n = n / blockSize * blockSize
+	}
+	if n == 0 {
+		return
+	}
+	if _, err := cf.f.WriteAt(head[:n], 0); err != nil {
+		return
+	}
+	cf.mu.Lock()
+	defer cf.mu.Unlock()
+	blocks := (n + blockSize - 1) / blockSize
+	for b := range blocks {
+		if !cf.have[b] {
+			cf.have[b] = true
+			cf.missing--
+		}
+	}
+	if cf.missing == 0 {
+		if cf.c.OnWhole != nil {
+			go cf.c.OnWhole(cf.id)
+		}
+		return
+	}
+	if !cf.coveredLocked(blocks) {
+		cf.startFillerLocked(blocks)
+	}
+}
+
+// Warm asks Heads for the starts of files a player may play soon (the songs on screen, those coming
+// up): not those read where they are (a folder store), nor those whose start is cached, nor any while
+// the disk is low.
+func (c *Cache) Warm(jobs []HeadJob) {
+	if c.Heads == nil || c.lean.Load() {
+		return
+	}
+	l, _ := c.src.(Local)
+	var want []HeadJob
+	for _, j := range jobs {
+		if l != nil {
+			if _, local, _ := l.LocalPath(context.Background(), j.ID); local {
+				continue
+			}
+		}
+		if c.begun(j.ID, j.Version) {
+			continue
+		}
+		want = append(want, j)
+	}
+	c.Heads.Warm(want)
+}
+
+// begun reports whether the cache holds the start of file id of content version.
+func (c *Cache) begun(id, version string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cf, ok := c.files[id]
+	if !ok {
+		return false
+	}
+	cf.mu.Lock()
+	defer cf.mu.Unlock()
+	return cf.version == version && !cf.stale && len(cf.have) > 0 && cf.have[0]
 }
 
 // Hold returns the path of id's cached copy of content version when the whole file is there, kept
@@ -332,14 +413,18 @@ func (c *Cache) Used() int64 {
 	return c.usedLocked()
 }
 
-// Trim drops every file nobody is using and returns how many bytes of cache that freed (the disk
-// guard).
+// Trim drops every file nobody is using, and the starts kept (Heads), and returns how many bytes
+// that freed (the disk guard).
 func (c *Cache) Trim() int64 {
+	var heads int64
+	if c.Heads != nil {
+		heads = c.Heads.Trim()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	before := c.usedLocked()
 	c.evictLocked(0, true)
-	return before - c.usedLocked()
+	return heads + before - c.usedLocked()
 }
 
 // Forget drops what is cached of a Drive file whose content changed or that is gone: at once, or

@@ -51,6 +51,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/stream"
 	"github.com/HHim8826/kanade/server/internal/thumbs"
 	"github.com/HHim8826/kanade/server/internal/uploads"
+	"github.com/HHim8826/kanade/server/internal/vocals"
 	"github.com/HHim8826/kanade/server/internal/web"
 )
 
@@ -77,6 +78,7 @@ type Deps struct {
 	Sync      *drivesync.Syncer
 	StoreSync *storesync.Syncer // storage locations' checks (#99); nil: only on request, no managed checks
 	Loudness  *loudness.Service
+	Vocals    *vocals.Service  // nil: songs are not told sung or instrumental by a model
 	Thumbs    *thumbs.Store    // covers made for the web client; nil: one in the data directory
 	Lite      *lite.Store      // songs re-encoded for lite mode; nil: players get the originals
 	Backup    *backup.Service  // copies of the database in Drive; nil: none
@@ -118,6 +120,7 @@ type Server struct {
 	storeMu      sync.Mutex
 	storeRunning map[int64]bool // stores being scanned or checked
 	loudness     *loudness.Service
+	vocals       *vocals.Service
 	mover        *mover.Mover
 	thumbs       *thumbs.Store
 	lite         *lite.Store
@@ -189,7 +192,7 @@ func New(d Deps) *Server {
 	}
 	srv := &Server{proxy: proxy, mover: d.Mover, bgm: d.Bangumi, bgmAccounts: bangumi.NewAccounts(d.DB, d.Bangumi, d.Config.PublicURL), presence: d.Presence, discord: d.Discord, thumbs: d.Thumbs, lite: d.Lite, backup: d.Backup, cfg: d.Config, db: d.DB, auth: d.Auth, drive: d.Drive, files: d.Files, lib: d.Library, importer: d.Importer,
 		cache: d.Cache, downloads: d.Downloads, aria2: d.Aria2, uploads: d.Uploads, mb: d.Identify, lrclib: d.Lyrics, rss: d.RSS, disk: d.Disk, sync: d.Sync, storeSync: d.StoreSync, storeRunning: map[int64]bool{}, streamKey: d.StreamKey, log: d.Log, version: d.Version, started: time.Now(),
-		settings: d.Settings, site: d.Site, staging: d.Staging, pinned: d.Pinned, loudness: d.Loudness}
+		settings: d.Settings, site: d.Site, staging: d.Staging, pinned: d.Pinned, loudness: d.Loudness, vocals: d.Vocals}
 	d.Discord.CoverURL = srv.publicCoverURL
 	d.Discord.Name = srv.site.Name
 	return srv
@@ -291,6 +294,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/tracks/{id}/lyrics", s.authed(s.setLyrics))
 	mux.Handle("DELETE /api/v1/tracks/{id}/lyrics", s.authed(s.setLyrics))
 	mux.Handle("GET /api/v1/loudness", s.authed(s.getLoudness))
+	mux.Handle("GET /api/v1/vocals", s.authed(s.vocalsState))
+	mux.Handle("PUT /api/v1/vocals", s.authed(s.setVocals))
+	mux.Handle("POST /api/v1/vocals/scan", s.authed(s.runVocalsScan))
+	mux.Handle("DELETE /api/v1/vocals/model", s.authed(s.removeVocalModel))
+	mux.Handle("GET /api/v1/tracks/{id}/vocals", s.authed(s.trackVocals))
+	mux.Handle("PUT /api/v1/tracks/{id}/vocals", s.authed(s.setTrackVocals))
 	mux.Handle("GET /api/v1/loudness/scan", s.authed(s.loudnessScan))
 	mux.Handle("POST /api/v1/loudness/scan", s.authed(s.runLoudnessScan))
 	mux.Handle("GET /api/v1/backup", s.authed(s.backupState))
@@ -399,6 +408,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/stream/{id}/play", s.authed(s.playingStream))
 	mux.Handle("GET /api/v1/stream/{id}/lite", s.authed(s.streamLite))
 	mux.Handle("DELETE /api/v1/stream/prefetch", s.authed(s.unprefetch))
+	mux.Handle("POST /api/v1/stream/warm", s.authed(s.warmStreams))
 	mux.HandleFunc("GET /api/v1/stream/{id}", s.stream) // header token or signed URL, checked inside
 	mux.HandleFunc("HEAD /api/v1/stream/{id}", s.stream)
 

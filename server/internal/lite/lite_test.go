@@ -745,3 +745,212 @@ func TestPlaybackKeepsWhatItGot(t *testing.T) {
 		t.Fatalf("the first playback, after another: %v", err)
 	}
 }
+
+// streamer "encodes" as it reads, a byte of each two of the original to dst (so what it makes is
+// smaller), the way FFmpeg writes as it goes: what is read so far is in dst before the end.
+type streamer struct{}
+
+func (streamer) Opus(ctx context.Context, src string, in io.Reader, dst string, kbps int, downmix bool) error {
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	buf := make([]byte, 64)
+	odd := false
+	for {
+		n, err := in.Read(buf)
+		var half []byte
+		for _, b := range buf[:n] {
+			if !odd {
+				half = append(half, b)
+			}
+			odd = !odd
+		}
+		if _, werr := out.Write(half); werr != nil {
+			return werr
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+}
+
+func halved(b []byte) string {
+	var out []byte
+	for i := 0; i < len(b); i += 2 {
+		out = append(out, b[i])
+	}
+	return string(out)
+}
+
+// readSome reads from g until it has n bytes (or fails).
+func readSome(t *testing.T, g *Growing, n int) string {
+	t.Helper()
+	var got []byte
+	buf := make([]byte, 7)
+	for len(got) < n {
+		k, err := g.Read(buf)
+		got = append(got, buf[:k]...)
+		if err != nil {
+			t.Fatalf("after %q: %v", got, err)
+		}
+	}
+	return string(got)
+}
+
+// A song taken as it is made is read while FFmpeg writes it: what arrived of the original is there
+// before the rest does, the rest follows, and the whole is kept as if it had been waited for. The
+// playback's later requests get the made file; it was lite all along.
+func TestGrowSentAsMade(t *testing.T) {
+	src := newSource(t)
+	s := store(t, 1<<20, streamer{}, src)
+	data := []byte(strings.Repeat("0123456789", 20))
+	o := src.raw("g", data)
+	o.Play = "p1"
+	gate := src.gate("g")
+	f, g, err := s.Grow(context.Background(), o, false)
+	if err != nil || f != nil || g == nil {
+		t.Fatalf("grow: %v %v %v", f, g, err)
+	}
+	first := readSome(t, g, 30) // the original's first half is there, half of it made
+	if want := halved(data)[:len(first)]; first != want {
+		t.Fatalf("first part: %q, want %q", first, want)
+	}
+	if lite, later := s.How(o.SHA256, "p1"); !lite || later {
+		t.Fatalf("how, while made: %v %v", lite, later)
+	}
+	close(gate)
+	rest, err := io.ReadAll(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := first + string(rest); got != halved(data) {
+		t.Fatalf("whole: %q", got)
+	}
+	g.Close()
+	g.Close() // twice is nothing
+	eventually(t, "kept", func() bool { return s.Has(o.SHA256) })
+	f, err = s.Get(context.Background(), o, 50)
+	if read(t, f, err) != halved(data) {
+		t.Fatal("the made file is another")
+	}
+}
+
+// A long song taken as it is made is made now, not sent as it is (ErrLater); and the playback's
+// request from the middle, the making not done, waits for it rather than getting the original.
+func TestGrowLongSong(t *testing.T) {
+	src := newSource(t)
+	s := store(t, 1<<20, streamer{}, src)
+	data := []byte(strings.Repeat("abcdefghij", 20))
+	o := src.raw("long", data)
+	o.Duration, o.Play = longMS+1, "p1"
+	gate := src.gate("long")
+	_, g, err := s.Grow(context.Background(), o, false)
+	if err != nil || g == nil {
+		t.Fatalf("grow: %v %v", g, err)
+	}
+	readSome(t, g, 10)
+	g.Close()
+	done := make(chan string, 1)
+	go func() {
+		f, err := s.Get(context.Background(), o, 40)
+		if err != nil {
+			done <- err.Error()
+			return
+		}
+		done <- read(t, f, nil)
+	}()
+	select {
+	case got := <-done:
+		t.Fatalf("answered before the song was made: %q", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(gate)
+	if got := <-done; got != halved(data) {
+		t.Fatalf("from the middle: %q", got)
+	}
+	if s.Later(o.SHA256) {
+		t.Fatal("made for the next time")
+	}
+}
+
+// The original failing halfway cuts what is read short with why; failing before anything is
+// written, Grow says so as Get would.
+func TestGrowCutShort(t *testing.T) {
+	src := newSource(t)
+	s := store(t, 1<<20, streamer{}, src)
+	data := []byte(strings.Repeat("xy", 50))
+	o := src.raw("cut", data)
+	src.fail["cut"] = errors.New("drive went away")
+	_, g, err := s.Grow(context.Background(), o, false)
+	if err != nil || g == nil {
+		t.Fatalf("grow: %v %v", g, err)
+	}
+	defer g.Close()
+	got, err := io.ReadAll(g)
+	var se *SourceError
+	if !errors.As(err, &se) || len(got) == 0 || len(got) > len(data)/4+1 {
+		t.Fatalf("cut: %d bytes, %v", len(got), err)
+	}
+	if s.Has(o.SHA256) {
+		t.Fatal("kept cut short")
+	}
+}
+
+// A song read as it is made is held by its reader: another song played meanwhile does not stop it.
+// Let go of, and neither played nor preloaded, it stops.
+func TestGrowingHoldsTheSong(t *testing.T) {
+	src := newSource(t)
+	enc := &encoderCounting{streamer: streamer{}}
+	s := store(t, 1<<20, enc, src)
+	o := src.raw("held", []byte(strings.Repeat("hold", 40)))
+	gate := src.gate("held")
+	_, g, err := s.Grow(context.Background(), o, false)
+	if err != nil || g == nil {
+		t.Fatalf("grow: %v %v", g, err)
+	}
+	readSome(t, g, 4)
+	s.Played("sha-other")
+	time.Sleep(30 * time.Millisecond)
+	if enc.cancelled.Load() != 0 {
+		t.Fatal("stopped while read")
+	}
+	g.Close()
+	eventually(t, "not stopped once let go of", func() bool { return enc.cancelled.Load() == 1 })
+	close(gate)
+}
+
+type encoderCounting struct {
+	streamer
+	cancelled atomic.Int32
+}
+
+func (e *encoderCounting) Opus(ctx context.Context, src string, in io.Reader, dst string, kbps int, downmix bool) error {
+	err := e.streamer.Opus(ctx, src, in, dst, kbps, downmix)
+	if ctx.Err() != nil {
+		e.cancelled.Add(1)
+	}
+	return err
+}
+
+// Grow for a song made already gives the file, as Get does.
+func TestGrowMadeAlready(t *testing.T) {
+	src := newSource(t)
+	s := store(t, 1<<20, streamer{}, src)
+	data := []byte(strings.Repeat("made", 30))
+	o := src.raw("m", data)
+	if got(t, s, context.Background(), o) != halved(data) {
+		t.Fatal("made")
+	}
+	f, g, err := s.Grow(context.Background(), o, false)
+	if g != nil || read(t, f, err) != halved(data) {
+		t.Fatalf("grow: %v %v", g, err)
+	}
+}

@@ -2,7 +2,9 @@
 // Opus at 128 kbit/s, about a sixth of a CD-quality FLAC. A song is made as it is played, or ahead
 // as the song preloaded next, from its original read through the stream cache into FFmpeg as it
 // arrives, and is served whole like an original (ranges, seeking, a known length): written aside,
-// then renamed in place, so a request never gets one half made. One that does not come out smaller
+// then renamed in place, so a request never gets one half made. A player that takes a song as it is
+// made (Grow) gets what FFmpeg wrote so far and the rest as it comes instead of waiting for the
+// whole: a song not made yet starts in about a second rather than three or four. One that does not come out smaller
 // is not kept: the original is sent instead. The same song asked for at once is made once; two are
 // made at a time; one that nobody waits for, plays or preloads any more stops; and the folder is
 // held to a budget, the songs played longest ago going first. Files are named after their original's
@@ -135,8 +137,11 @@ const (
 type call struct {
 	done    chan struct{}
 	err     error
-	waiting int // requests waiting for it
+	waiting int // requests waiting for it, or reading it as it is made
 	stop    context.CancelFunc
+	// begun is closed once FFmpeg writes to tmp (its turn came): what is there so far can be read.
+	begun chan struct{}
+	tmp   string
 }
 
 // New keeps lite files in dir, at most budget bytes. enc nil: there is no lite mode (no FFmpeg
@@ -166,18 +171,28 @@ func (s *Store) path(sha string) string { return filepath.Join(s.dir, sha+ext) }
 // ErrFailed: it could not be made a short while ago; ErrNotSmaller: it is not worth it; ErrLater:
 // it is made for the next time, sent as it is this time; a *SourceError: the original did not arrive.
 func (s *Store) Get(ctx context.Context, o Song, from int64) (*os.File, error) {
-	return s.get(ctx, o, from, false)
+	f, _, err := s.get(ctx, o, from, false, false)
+	return f, err
 }
 
 // GetAhead is Get for the song a player loads ahead, to start it the moment the one playing ends
 // (gapless playback): it is the song preloaded, not the one played, until Played says it plays.
 func (s *Store) GetAhead(ctx context.Context, o Song, from int64) (*os.File, error) {
-	return s.get(ctx, o, from, true)
+	f, _, err := s.get(ctx, o, from, true, false)
+	return f, err
 }
 
-func (s *Store) get(ctx context.Context, o Song, from int64, ahead bool) (*os.File, error) {
+// Grow is Get from the start for a player that takes the song as it is made: the file when it is
+// here (f), or else the file being made (g), read as FFmpeg writes it, which holds the song in the
+// making until it is closed. A long song is made so too, rather than sent as it is (ErrLater), and
+// the playback's later requests wait for the file. ahead: the song loaded ahead (GetAhead).
+func (s *Store) Grow(ctx context.Context, o Song, ahead bool) (f *os.File, g *Growing, err error) {
+	return s.get(ctx, o, 0, ahead, true)
+}
+
+func (s *Store) get(ctx context.Context, o Song, from int64, ahead, grow bool) (*os.File, *Growing, error) {
 	if !s.Available() {
-		return nil, ErrFailed
+		return nil, nil, ErrFailed
 	}
 	key := o.SHA256
 	pin := ""
@@ -192,58 +207,149 @@ func (s *Store) get(ctx context.Context, o Song, from int64, ahead bool) (*os.Fi
 		s.playLocked(key)
 	}
 	// Every request of one playing gets the same file: a playback sent the original once is sent it
-	// again (review #242); with none named, the song played last is.
+	// again (review #242); with none named, the song played last is. One that got the song as it was
+	// made waits for it to be made.
+	grown := false
 	if p, ok := s.plays[pin]; ok && pin != "" {
-		s.mu.Unlock()
-		return nil, p.err
+		if p.err != nil {
+			s.mu.Unlock()
+			return nil, nil, p.err
+		}
+		grown = true
 	}
-	if pin == "" && s.later[key] {
+	if pin == "" && s.later[key] && !grow {
 		s.mu.Unlock()
-		return nil, ErrLater
+		return nil, nil, ErrLater
 	}
 	if f, err := s.openLocked(key); err == nil {
 		s.mu.Unlock()
-		return f, nil
+		return f, nil, nil
 	}
 	if s.plain[key] {
 		s.mu.Unlock()
-		return nil, s.pinLocked(pin, ErrNotSmaller)
+		return nil, nil, s.pinLocked(pin, ErrNotSmaller)
 	}
 	if until, ok := s.bad[key]; ok {
 		if time.Now().Before(until) {
 			s.mu.Unlock()
-			return nil, s.pinLocked(pin, ErrFailed)
+			return nil, nil, s.pinLocked(pin, ErrFailed)
 		}
 		delete(s.bad, key)
 	}
 	c := s.startLocked(o)
-	if c.waiting == 0 && (o.Duration >= longMS || from > 0) { // no request of this playing waits for it
+	// No request of this playing waits for it: a long song, or one played from the middle, is sent as
+	// it is this time.
+	if !grow && !grown && c.waiting == 0 && (o.Duration >= longMS || from > 0) {
 		if pin == "" {
 			s.later[key] = true
 		}
 		s.mu.Unlock()
-		return nil, s.pinLocked(pin, ErrLater)
+		return nil, nil, s.pinLocked(pin, ErrLater)
 	}
 	c.waiting++
+	if grow {
+		delete(s.later, key) // made as it is played now
+		s.pinLocked(pin, nil)
+	}
 	s.mu.Unlock()
-	select {
-	case <-c.done:
-	case <-ctx.Done():
+	if grow {
+		select {
+		case <-c.begun:
+			if f, err := os.Open(c.tmp); err == nil {
+				return nil, &Growing{s: s, c: c, f: f, ctx: ctx}, nil
+			}
+			<-c.done // put in place meanwhile, or gone with the end: as the whole is
+		case <-c.done:
+		case <-ctx.Done():
+		}
+	} else {
+		select {
+		case <-c.done:
+		case <-ctx.Done():
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c.waiting--
 	s.settleLocked()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if c.err != nil {
 		if se := (*SourceError)(nil); !errors.As(c.err, &se) { // sent as it is
 			s.pinLocked(pin, c.err)
 		}
-		return nil, c.err
+		return nil, nil, c.err
 	}
-	return s.openLocked(key)
+	f, err := s.openLocked(key)
+	return f, nil, err
+}
+
+// growPoll is how often a song being made is looked at for more, once all of it so far was read.
+var growPoll = 25 * time.Millisecond
+
+// Growing is a song's lite file read as it is made (Grow). Its reads wait for FFmpeg to write more,
+// and end with the file: io.EOF when it was made whole (whether it is kept or, not smaller, sent as
+// it is from then on), the error that cut it short otherwise (a *SourceError, ErrFailed's cause).
+type Growing struct {
+	s      *Store
+	c      *call
+	f      *os.File
+	ctx    context.Context
+	timer  *time.Timer
+	closed bool
+}
+
+func (g *Growing) Read(p []byte) (int, error) {
+	for {
+		n, err := g.f.Read(p)
+		if n > 0 {
+			return n, nil
+		}
+		if err != nil && err != io.EOF {
+			return 0, err
+		}
+		select {
+		case <-g.c.done:
+			if n, _ := g.f.Read(p); n > 0 { // written last
+				return n, nil
+			}
+			if g.c.err == nil || errors.Is(g.c.err, ErrNotSmaller) {
+				return 0, io.EOF
+			}
+			return 0, g.c.err
+		default:
+		}
+		if g.timer == nil {
+			g.timer = time.NewTimer(growPoll)
+		} else {
+			g.timer.Reset(growPoll)
+		}
+		select {
+		case <-g.c.done:
+		case <-g.ctx.Done():
+			return 0, g.ctx.Err()
+		case <-g.timer.C:
+		}
+	}
+}
+
+// Close lets go of the song: it stops being made if nothing else holds it (the song played, the one
+// preloaded, another request).
+func (g *Growing) Close() error {
+	if g.closed {
+		return nil
+	}
+	g.closed = true
+	if g.timer != nil {
+		g.timer.Stop()
+	}
+	s := g.s
+	s.mu.Lock()
+	g.c.waiting--
+	s.settleLocked()
+	s.mu.Unlock()
+	return g.f.Close()
 }
 
 // pinLocked records that playback pin (Song.Play/checksum) is sent the original, err saying why, and
@@ -271,8 +377,8 @@ func (s *Store) pinLocked(pin string, err error) error {
 }
 
 // How says how playback play of song sha gets it (play "": the song played last): re-encoded, its
-// lite file here and the original not sent to it; or as it is while it is made for the next time
-// (ErrLater).
+// lite file here and the original not sent to it, or the file it got as it was made being made
+// still; or as it is while it is made for the next time (ErrLater).
 func (s *Store) How(sha, play string) (lite, later bool) {
 	if !s.Available() {
 		return false, false
@@ -281,10 +387,14 @@ func (s *Store) How(sha, play string) (lite, later bool) {
 		return s.Has(sha), s.Later(sha)
 	}
 	s.mu.Lock()
-	p, sent := s.plays[play+"/"+sha]
+	p, pinned := s.plays[play+"/"+sha]
+	_, making := s.calls[sha]
 	s.mu.Unlock()
+	if pinned && p.err != nil {
+		return false, errors.Is(p.err, ErrLater)
+	}
 	_, err := os.Stat(s.path(sha))
-	return err == nil && !sent, sent && errors.Is(p.err, ErrLater)
+	return err == nil || pinned && making, false
 }
 
 // Played tells the store that song sha (a checksum) is played as it is: lite mode is off, or sends
@@ -385,11 +495,11 @@ func (s *Store) startLocked(o Song) *call {
 		return c
 	}
 	ctx, stop := context.WithTimeout(context.Background(), timeout)
-	c := &call{done: make(chan struct{}), stop: stop}
+	c := &call{done: make(chan struct{}), stop: stop, begun: make(chan struct{})}
 	s.calls[key] = c
 	go func() {
 		defer stop()
-		err := s.make(ctx, o)
+		err := s.make(ctx, o, c)
 		s.mu.Lock()
 		if s.calls[key] == c {
 			delete(s.calls, key)
@@ -422,8 +532,9 @@ func (s *Store) settleLocked() {
 	}
 }
 
-// make re-encodes o in its turn, then puts the file in place and holds the folder to its budget.
-func (s *Store) make(ctx context.Context, o Song) error {
+// make re-encodes o in its turn into a file c names as it is written (c.begun), then puts the file
+// in place and holds the folder to its budget.
+func (s *Store) make(ctx context.Context, o Song, c *call) error {
 	select {
 	case s.turns <- struct{}{}:
 		defer func() { <-s.turns }()
@@ -438,7 +549,11 @@ func (s *Store) make(ctx context.Context, o Song) error {
 		return err
 	}
 	tmp.Close()
-	defer os.Remove(tmp.Name()) // nothing once renamed
+	defer os.Remove(tmp.Name()) // nothing once renamed; read to its end all the same once opened
+	s.mu.Lock()
+	c.tmp = tmp.Name()
+	close(c.begun)
+	s.mu.Unlock()
 	if err := s.encode(ctx, o, tmp.Name()); err != nil {
 		return err
 	}
