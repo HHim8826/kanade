@@ -76,7 +76,8 @@ type ScanState struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// Drive failing this many files in a row ends a scan: it is not going to work now.
+// A location failing this many files in a row is given up for the rest of a scan: it is not going to
+// work now (review #285).
 const maxDriveFailures = 5
 
 // firstScan is when the scan by itself first runs, once the server has settled (a variable for the
@@ -327,7 +328,8 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 	var after int64
 	tried := map[int64]bool{}
 	var firstErr error
-	inARow := 0 // Drive failures
+	places := &storage.Places{Max: maxDriveFailures}
+	gaveUp := false // a location: what the scan says
 	finish := func(msg, reason string) {
 		s.mu.Lock()
 		sc.Running = false
@@ -365,6 +367,9 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 				continue
 			}
 			tried[u.AssetID] = true
+			if places.Down(u.Ref) {
+				continue // measured on another scan
+			}
 			err := s.fromCache(ctx, u.AssetID, u.Ref, u.SHA256)
 			if errors.Is(err, errNotCached) {
 				err = s.fromDrive(ctx, u)
@@ -380,11 +385,12 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 				continue
 			}
 			var t errTransient
+			down, reason := false, ""
 			transient := errors.As(err, &t)
 			if transient {
-				inARow++
+				down, reason = places.Failed(u.Ref, err)
 			} else {
-				inARow = 0
+				places.Read(u.Ref)
 			}
 			s.mu.Lock()
 			if err != nil {
@@ -393,21 +399,18 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 					firstErr = err
 				}
 				s.Log.Debug("measure loudness", "asset", u.AssetID, "err", err)
-				if transient {
-					sc.Error, sc.Reason = "some files could not be read; they are measured on another scan", "drive"
+				// Drive not connected, a store offline, or failing file after file: the rest of its
+				// files would fail too, and are skipped; those elsewhere are measured (review #285).
+				switch {
+				case down:
+					sc.Error, sc.Reason, gaveUp = "files could not be read: "+err.Error(), reason, true
+				case transient && !gaveUp:
+					sc.Error, sc.Reason = "some files could not be read; they are measured on another scan", reason
 				}
 			} else {
 				sc.Done++
 			}
 			s.mu.Unlock()
-			// Drive not connected, a store offline, or failing file after file: the rest would fail too.
-			if reason, lasting := storage.Explain(err); transient && (lasting || inARow >= maxDriveFailures) {
-				if !lasting && reason != "offline" {
-					reason = "drive"
-				}
-				finish("files could not be read: "+err.Error(), reason)
-				return
-			}
 		}
 	}
 }

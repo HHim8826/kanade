@@ -31,6 +31,7 @@ func testdata(t *testing.T, name string) []byte {
 type drive struct {
 	files  map[string][]byte
 	broken map[string]bool
+	errs   map[string]error // what opening the file fails with
 }
 
 type halfway struct{ r io.Reader }
@@ -44,6 +45,9 @@ func (h halfway) Read(p []byte) (int, error) {
 }
 
 func (d *drive) OpenRange(_ context.Context, id string, _, _ int64) (*http.Response, error) {
+	if err := d.errs[id]; err != nil {
+		return nil, err
+	}
 	b, ok := d.files[id]
 	if !ok {
 		return nil, errors.New("no such file")
@@ -68,7 +72,7 @@ func setup(t *testing.T) (*Service, *library.Store, *drive, func(name, driveID s
 	}
 	t.Cleanup(func() { d.Close() })
 	lib := library.New(d)
-	src := &drive{files: map[string][]byte{}, broken: map[string]bool{}}
+	src := &drive{files: map[string][]byte{}, broken: map[string]bool{}, errs: map[string]error{}}
 	add := func(name, driveID string, data []byte) int64 {
 		t.Helper()
 		ctx := context.Background()

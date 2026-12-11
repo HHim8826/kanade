@@ -66,3 +66,28 @@ func TestRelocate(t *testing.T) {
 		t.Fatal("a file not moved owed to the trash")
 	}
 }
+
+// A source's file says the version its scan saw with the library's content, so a start read ahead
+// can be checked to be of it (review #284); a file elsewhere says none.
+func TestSourceVersion(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	s.db.Exec(`INSERT INTO stores (id, kind, name, mode, config, created_at) VALUES (3, 's3', 'B', 'source', '{}', 0)`)
+	s.db.Exec(`INSERT INTO source_files (store_id, key, path, size, version, sha256, state, seen_at) VALUES
+		(3, 'a.flac', 'a.flac', 10, 'etag-a', 'sha-a', 'imported', 0), (3, 'b.flac', 'b.flac', 10, 'etag-b2', '', 'queued', 0)`)
+	for _, c := range []struct {
+		ref, sha, version string
+		changed           bool
+	}{
+		{"s3:3:a.flac", "sha-a", "etag-a", false},
+		{"s3:3:b.flac", "sha-b", "", true}, // other content seen there, not read yet
+		{"s3:3:c.flac", "sha-c", "", false},
+		{"driveid", "sha-d", "", false},
+		{"s3:9:a.flac", "sha-a", "", false}, // a managed location's
+	} {
+		v, changed, err := s.SourceVersion(ctx, c.ref, c.sha)
+		if err != nil || v != c.version || changed != c.changed {
+			t.Errorf("%s: %q, changed %v, %v", c.ref, v, changed, err)
+		}
+	}
+}

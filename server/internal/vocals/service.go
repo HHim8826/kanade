@@ -603,13 +603,15 @@ func (s *Service) State() ScanState {
 	return s.last
 }
 
-// maxFailures in a row from the source end a scan: it is not going to work now.
+// maxFailures in a row from a location give it up for the rest of a scan: it is not going to work
+// now. The files of the others are still analyzed (review #285).
 const maxFailures = 5
 
 func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 	var after int64
 	var firstErr error
-	inARow := 0
+	places := &storage.Places{Max: maxFailures}
+	gaveUp := false // a location: what the scan says
 	finish := func(msg, reason string) {
 		s.mu.Lock()
 		sc.Running = false
@@ -642,6 +644,9 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 		}
 		for _, u := range list {
 			after = u.AssetID
+			if places.Down(u.Ref) {
+				continue // analyzed on another scan
+			}
 			err := s.fromCache(ctx, u, u.SHA256)
 			if errors.Is(err, errNotCached) {
 				err = s.fromSource(ctx, u)
@@ -661,11 +666,12 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 				continue
 			}
 			var t errTransient
+			down, reason := false, ""
 			transient := errors.As(err, &t)
 			if transient {
-				inARow++
+				down, reason = places.Failed(u.Ref, err)
 			} else {
-				inARow = 0
+				places.Read(u.Ref)
 			}
 			s.mu.Lock()
 			if err != nil {
@@ -674,20 +680,16 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 					firstErr = err
 				}
 				s.Log.Debug("analyze vocals", "asset", u.AssetID, "err", err)
-				if transient {
-					sc.Error, sc.Reason = "some files could not be read; they are analyzed on another scan", "drive"
+				switch {
+				case down:
+					sc.Error, sc.Reason, gaveUp = "files could not be read: "+err.Error(), reason, true
+				case transient && !gaveUp:
+					sc.Error, sc.Reason = "some files could not be read; they are analyzed on another scan", reason
 				}
 			} else {
 				sc.Done++
 			}
 			s.mu.Unlock()
-			if reason, lasting := storage.Explain(err); transient && (lasting || inARow >= maxFailures) {
-				if !lasting && reason != "offline" {
-					reason = "drive"
-				}
-				finish("files could not be read: "+err.Error(), reason)
-				return
-			}
 		}
 	}
 }

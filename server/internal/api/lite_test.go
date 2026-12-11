@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -578,6 +580,28 @@ func TestStreamLiteGrows(t *testing.T) {
 	if res, body := get(song, "&grow=1&play=p2", ""); res.StatusCode != 200 || res.Header.Get("Accept-Ranges") != "bytes" || body != "OggS lite of fLaC song" {
 		t.Fatalf("made already: %d %q %v", res.StatusCode, body, res.Header)
 	}
+	// A place past what came, asked for while it is made (no grow): the made file, with ranges, once
+	// it is made (review #289).
+	sought := addSong(t, s, drive, "g2", "flac", 900_000, "fLaC sought"+pad)
+	grew := make(chan string)
+	go func() {
+		res, body := get(sought, "&grow=1&play=p7", "")
+		grew <- fmt.Sprint(growing(res), " ", body)
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if lite, _ := s.lite.How("g2", "p7"); lite {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("not being made")
+		}
+	}
+	if res, body := get(sought, "&play=p7", "bytes=5-8"); res.StatusCode != 206 || body != "lite" {
+		t.Fatalf("a place while it is made: %d %q", res.StatusCode, body)
+	}
+	if g := <-grew; g != "true OggS lite of fLaC sought" {
+		t.Fatalf("grown meanwhile: %s", g)
+	}
 	long := addSong(t, s, drive, "l1", "flac", 900_000, "fLaC drama"+pad)
 	s.db.Exec(`UPDATE assets SET duration_ms = 1800000 WHERE sha256 = 'l1'`)
 	if res, body := get(long, "&grow=1&play=p3", ""); !growing(res) || body != "OggS lite of fLaC drama" {
@@ -619,7 +643,11 @@ func TestStreamWarm(t *testing.T) {
 	token := loginToken(t, s, h)
 	data := strings.Repeat("fLaC warm ", 100_000) // a megabyte: the start is part of it
 	song := addSong(t, s, drive, "w1", "flac", 1_000_000, data)
-	other := addSong(t, s, drive, "w2", "flac", 1_000_000, "fLaC small")
+	// A start that is the whole file is kept only if it is what the library read (review #284):
+	// this song is known by the checksum of what it holds.
+	sum := sha256.Sum256([]byte("fLaC small"))
+	small := hex.EncodeToString(sum[:])
+	other := addSong(t, s, drive, small, "flac", 1_000_000, "fLaC small")
 	call := func(method, path, body string, hdr ...string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -634,7 +662,7 @@ func TestStreamWarm(t *testing.T) {
 	if rec := call("POST", "/api/v1/stream/warm", fmt.Sprintf(`{"ids":[%d,%d,999999]}`, song, other)); rec.Code != http.StatusNoContent {
 		t.Fatalf("warm: %d %s", rec.Code, rec.Body)
 	}
-	for deadline := time.Now().Add(5 * time.Second); !heads.Has("w1") || !heads.Has("w2"); {
+	for deadline := time.Now().Add(5 * time.Second); !heads.Has("w1") || !heads.Has(small); {
 		if time.Now().After(deadline) {
 			t.Fatal("starts not kept")
 		}

@@ -21,6 +21,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/ffmpeg"
 	"github.com/HHim8826/kanade/server/internal/library"
+	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
 // tinyModels are stand-ins for the real ones with their inputs and outputs: the embedding is the
@@ -96,6 +97,7 @@ func useTinyModels(t *testing.T) (*httptest.Server, *int) {
 type source struct {
 	files  map[string][]byte
 	broken map[string]bool
+	errs   map[string]error // what opening the file fails with
 }
 
 type halfway struct{ r io.Reader }
@@ -109,6 +111,9 @@ func (h halfway) Read(p []byte) (int, error) {
 }
 
 func (s *source) OpenRange(_ context.Context, id string, _, _ int64) (*http.Response, error) {
+	if err := s.errs[id]; err != nil {
+		return nil, err
+	}
 	b, ok := s.files[id]
 	if !ok {
 		return nil, errors.New("no such file")
@@ -143,7 +148,7 @@ func setup(t *testing.T) (*Service, *library.Store, *source, func(name, ref, kin
 	t.Cleanup(func() { d.Close() })
 	t.Cleanup(func() { library.SetVocalThresholds(library.DefaultVocalThresholds) })
 	lib := library.New(d)
-	src := &source{files: map[string][]byte{}, broken: map[string]bool{}}
+	src := &source{files: map[string][]byte{}, broken: map[string]bool{}, errs: map[string]error{}}
 	add := func(name, ref, kind string, data []byte) int64 {
 		t.Helper()
 		ctx := context.Background()
@@ -267,6 +272,58 @@ func TestScanAfterDownload(t *testing.T) {
 	}
 	if k, _ := scored(flac); !k {
 		t.Error("results went with the model files")
+	}
+}
+
+// A file not there fails alone: the scan goes on with the others, and tries it again the next time.
+// A location that cannot be read is given up for the scan, and only it (review #285).
+func TestScanGoesOnPastMissingFiles(t *testing.T) {
+	useTinyModels(t)
+	s, lib, src, add := setup(t)
+	ctx := context.Background()
+	s.Fetch()
+	waitFor(t, "download", func() bool { return s.Have() })
+	tone := testdata(t, "tone.flac")
+	folder := storage.Ref(storage.KindLocal, 1, "a.flac")
+	missing := add("a.flac", folder, "", tone)
+	var s3 []int64
+	for _, n := range []string{"b", "c"} {
+		s3 = append(s3, add(n+".flac", storage.Ref(storage.KindS3, 2, n+".flac"), "", tone))
+	}
+	locked := []string{storage.Ref(storage.KindS3, 3, "d.flac"), storage.Ref(storage.KindS3, 3, "e.flac")}
+	for i, ref := range locked {
+		add(string(rune('d'+i))+".flac", ref, "", tone)
+	}
+	s3 = append(s3, add("f.flac", storage.Ref(storage.KindS3, 2, "f.flac"), "", tone))
+	src.errs[folder] = &storage.Error{Store: "folder", Err: storage.ErrNotFound}
+	for _, ref := range locked {
+		src.errs[ref] = &storage.Error{Store: "s3", Err: storage.ErrAuth}
+	}
+	scan := func(what string, done, failed int, reason string) {
+		t.Helper()
+		if err := s.Scan(false); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, what, func() bool { return !s.State().Running })
+		if st := s.State(); st.Done != done || st.Failed != failed || st.Reason != reason {
+			t.Fatalf("%s: %+v, want %d analyzed, %d failed, %q", what, st, done, failed, reason)
+		}
+	}
+	// The second of the location that refused is not tried; what it says wins over a file not there.
+	scan("first scan", 3, 2, "store_auth")
+	for _, a := range s3 {
+		if k, _ := lib.VocalsKnown(ctx, a, ModelName); !k {
+			t.Errorf("asset %d not analyzed", a)
+		}
+	}
+	scan("the file still not there", 0, 2, "store_auth")
+	delete(src.errs, locked[0])
+	delete(src.errs, locked[1])
+	scan("the location back", 2, 1, "gone")
+	delete(src.errs, folder)
+	scan("the file back", 1, 0, "")
+	if k, _ := lib.VocalsKnown(ctx, missing, ModelName); !k {
+		t.Error("the file back is not analyzed")
 	}
 }
 

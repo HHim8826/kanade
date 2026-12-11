@@ -3,6 +3,7 @@ package loudness
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/HHim8826/kanade/server/internal/gdrive"
 	"github.com/HHim8826/kanade/server/internal/staging"
+	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
 func waitScan(t *testing.T, s *Service) ScanState {
@@ -98,6 +100,50 @@ func TestDriveDownEndsTheScan(t *testing.T) {
 		if st.Failed != c.failed || st.Done != 0 || st.Reason != c.reason || warns.Load() != 1 {
 			t.Fatalf("%v: %+v, %d warnings", c.err, st, warns.Load())
 		}
+	}
+}
+
+// A file not there fails alone, and a location that cannot be read only stops its own files: the
+// files elsewhere are measured, those left tried again the next time (review #285).
+func TestScanGoesOnPastMissingFiles(t *testing.T) {
+	s, lib, src, add := setup(t)
+	tone := testdata(t, "tone.flac")
+	folder := storage.Ref(storage.KindLocal, 1, "a.flac")
+	missing := add("a.flac", folder, tone)
+	var others []int64
+	for _, n := range []string{"b", "c", "d"} {
+		others = append(others, add(n+".flac", storage.Ref(storage.KindS3, 2, n+".flac"), tone))
+	}
+	var offline []string
+	for i := range maxDriveFailures + 2 {
+		ref := storage.Ref(storage.KindLocal, 3, fmt.Sprintf("o%d.flac", i))
+		add(fmt.Sprintf("o%d.flac", i), ref, tone)
+		src.errs[ref] = fmt.Errorf("%w: nothing is mounted at /mnt/x", storage.ErrOffline)
+		offline = append(offline, ref)
+	}
+	others = append(others, add("e.flac", storage.Ref(storage.KindS3, 2, "e.flac"), tone))
+	src.errs[folder] = &storage.Error{Store: "folder", Err: storage.ErrNotFound}
+	scan := func(what string, done, failed int, reason string) {
+		t.Helper()
+		if err := s.Scan(false); err != nil {
+			t.Fatal(err)
+		}
+		if st := waitScan(t, s); st.Done != done || st.Failed != failed || st.Reason != reason {
+			t.Fatalf("%s: %+v, want %d measured, %d failed, %q", what, st, done, failed, reason)
+		}
+	}
+	scan("first scan", len(others), 1+maxDriveFailures, "offline")
+	if m := measured(t, lib, others...); len(m) != len(others) {
+		t.Fatalf("measured %d of %d", len(m), len(others))
+	}
+	for _, ref := range offline {
+		delete(src.errs, ref)
+	}
+	scan("mounted again", len(offline), 1, "gone")
+	delete(src.errs, folder)
+	scan("the file back", 1, 0, "")
+	if m := measured(t, lib, missing); len(m) != 1 {
+		t.Fatal("the file back is not measured")
 	}
 }
 

@@ -389,10 +389,9 @@ func (s *Server) decideSplits(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"group": g})
 }
 
-// sameArtists are the pairs of artists that look like one ({pairs, left}: left, the pairs the user
-// said are two).
 // sameArtists is the pairs of artists that look like one (?artist=id: those with that artist),
-// how many there are, and how many the user said are two; ?limit=n the first n (#282).
+// how many there are, and how many the user said are two; ?limit=n the first n (#282), after the
+// first ?offset=n: a page shown after another needs only its own (#288).
 func (s *Server) sameArtists(w http.ResponseWriter, r *http.Request) {
 	pairs, left, err := s.lib.SameArtists(r.Context())
 	if err != nil {
@@ -410,8 +409,11 @@ func (s *Server) sameArtists(w http.ResponseWriter, r *http.Request) {
 		pairs = mine
 	}
 	total := len(pairs)
+	if from, _ := strconv.Atoi(r.URL.Query().Get("offset")); from > 0 {
+		pairs = pairs[min(from, total):]
+	}
 	if n, ok := listLimit(r); ok {
-		pairs = pairs[:min(n, total)]
+		pairs = pairs[:min(n, len(pairs))]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"pairs": pairs, "total": total, "left": left})
 }

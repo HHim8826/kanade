@@ -2,6 +2,9 @@ package stream
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -29,14 +32,33 @@ type Heads struct {
 	running int
 	busy    map[string]bool // checksums being fetched
 	used    int64           // -1 until counted
+	// Trim lets go of what is fetched then: the fetches end (ctx), and what they read is not kept
+	// (gen changed, review #286).
+	gen    int
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // HeadJob is the start of a file to keep: the first Bytes of file ID, of content Version (its
-// SHA-256).
+// SHA-256), Size bytes in all. Check is the version the source gave the file when it was read as
+// that content (Versioned), for a file whose content can change where it is (a source location's):
+// a start read when it says another is not kept (review #284). A start that is the whole file is
+// checked against Version instead.
 type HeadJob struct {
 	ID, Version string
-	Bytes       int64
+	Bytes, Size int64
+	Check       string
 }
+
+// Versioned is a Source that says which version of a file it holds now (Object.Version: an ETag, a
+// cTag, a modification time).
+type Versioned interface {
+	FileVersion(ctx context.Context, id string) (string, error)
+}
+
+// errChanged is a start read of other content than the one asked for: the file changed at the
+// source since the library read it.
+var errChanged = errors.New("the file changed at its source: not the content asked for")
 
 const (
 	headWorkers = 2
@@ -56,7 +78,8 @@ func NewHeads(dir string, budget int64, src Source, log *slog.Logger) (*Heads, e
 			os.Remove(filepath.Join(dir, de.Name()))
 		}
 	}
-	return &Heads{dir: dir, budget: budget, src: src, log: log, busy: map[string]bool{}, used: -1}, nil
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Heads{dir: dir, budget: budget, src: src, log: log, busy: map[string]bool{}, used: -1, ctx: ctx, cancel: cancel}, nil
 }
 
 // HeadBytes is how much of a song's start to keep: about six seconds at its bitrate (bits a second,
@@ -133,23 +156,25 @@ func (h *Heads) work() {
 		j := h.queue[0]
 		h.queue = h.queue[1:]
 		h.busy[j.Version] = true
+		ctx, gen := h.ctx, h.gen
 		h.mu.Unlock()
-		err := h.fetch(j)
+		err := h.fetch(ctx, gen, j)
 		h.mu.Lock()
 		delete(h.busy, j.Version)
 		h.mu.Unlock()
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			h.log.Info("stream head", "file", j.ID, "err", err)
 		}
 	}
 }
 
-// fetch reads the start of a file from its source and keeps it.
-func (h *Heads) fetch(j HeadJob) error {
+// fetch reads the start of a file from its source and keeps it, unless it is not the content asked
+// for or a Trim came since gen.
+func (h *Heads) fetch(ctx context.Context, gen int, j HeadJob) error {
 	if h.Has(j.Version) {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	resp, err := h.src.OpenRange(ctx, j.ID, 0, j.Bytes-1)
 	if err != nil {
@@ -160,6 +185,9 @@ func (h *Heads) fetch(j HeadJob) error {
 	if _, err := io.ReadFull(resp.Body, b); err != nil {
 		return err
 	}
+	if err := h.check(ctx, j, b); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(h.dir, ".new-*")
 	if err != nil {
 		return err
@@ -168,6 +196,11 @@ func (h *Heads) fetch(j HeadJob) error {
 	if cerr := tmp.Close(); werr == nil {
 		werr = cerr
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if werr == nil && h.gen != gen {
+		werr = context.Canceled // trimmed meanwhile
+	}
 	if werr == nil {
 		werr = os.Rename(tmp.Name(), h.path(j.Version))
 	}
@@ -175,8 +208,6 @@ func (h *Heads) fetch(j HeadJob) error {
 		os.Remove(tmp.Name())
 		return werr
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.used < 0 {
 		h.used = h.countLocked()
 	} else {
@@ -184,6 +215,29 @@ func (h *Heads) fetch(j HeadJob) error {
 	}
 	if h.used > h.budget {
 		h.evictLocked(h.budget * 8 / 10)
+	}
+	return nil
+}
+
+// check says whether start b read for j is of the content j asks for: the whole file has its
+// checksum; a part, read from a source that says its version, the version the library read.
+func (h *Heads) check(ctx context.Context, j HeadJob, b []byte) error {
+	if j.Size > 0 && int64(len(b)) >= j.Size {
+		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != j.Version {
+			return errChanged
+		}
+		return nil
+	}
+	v, ok := h.src.(Versioned)
+	if j.Check == "" || !ok {
+		return nil
+	}
+	now, err := v.FileVersion(ctx, j.ID)
+	if err != nil {
+		return err
+	}
+	if now != j.Check {
+		return errChanged
 	}
 	return nil
 }
@@ -252,9 +306,14 @@ func (h *Heads) Used() int64 {
 }
 
 // Trim removes every start kept (the disk guard, and emptying the cache from the settings page) and
-// says how many bytes that freed.
+// says how many bytes that freed. Those waiting are dropped, and those being fetched are not kept:
+// only starts asked for after take room again (review #286).
 func (h *Heads) Trim() int64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.queue = nil
+	h.gen++
+	h.cancel()
+	h.ctx, h.cancel = context.WithCancel(context.Background())
 	return h.evictLocked(0)
 }

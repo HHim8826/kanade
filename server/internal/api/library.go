@@ -438,7 +438,12 @@ func (s *Server) warmStreams(w http.ResponseWriter, r *http.Request) {
 		if err != nil || a == nil || a.Ref == "" {
 			continue
 		}
-		jobs = append(jobs, stream.HeadJob{ID: a.Ref, Version: a.SHA256, Bytes: stream.HeadBytes(a.Bitrate, a.Size)})
+		// A source's file is checked to be still what the library read (review #284).
+		check, changed, err := s.lib.SourceVersion(r.Context(), a.Ref, a.SHA256)
+		if err != nil || changed {
+			continue
+		}
+		jobs = append(jobs, stream.HeadJob{ID: a.Ref, Version: a.SHA256, Bytes: stream.HeadBytes(a.Bitrate, a.Size), Size: a.Size, Check: check})
 	}
 	if s.cache != nil {
 		s.cache.Warm(jobs)

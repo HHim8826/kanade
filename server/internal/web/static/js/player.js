@@ -363,6 +363,26 @@ const playURL = (assetId, q, play, grow = false) => streamURL(assetId, q) + (pla
 // tell (a song coming as it is made).
 const lengthOf = (el, item) => (isFinite(el.duration) && el.duration > 0 ? el.duration : ((item && item.durationMs) || 0) / 1000);
 
+// A song coming as it is made has no ranges until it is made: the element reads on from the start
+// to reach a place, as long as the making and the network take, even once the server has the whole
+// (review #289). A place past what came is asked for again without grow: the same playback waits
+// for the made file then, which has ranges.
+const grown = () => loadedURL.includes('&grow=1');
+function came(sec) {
+  const b = audio.buffered;
+  for (let i = 0; i < b.length; i++) if (sec >= b.start(i) && sec <= b.end(i) + 2) return true; // a moment on comes soon
+  return false;
+}
+function askMade() {
+  loadedURL = loadedURL.replace('&grow=1', '');
+  if (deferred) deferred = loadedURL;
+  else {
+    const wanted = !audio.paused;
+    audio.src = loadedURL;
+    if (wanted) play().catch(refused);
+  }
+}
+
 let pendingSeek = null; // ms to jump to once the new track can seek
 let loads = 0; // counts songs loaded: a wait begun for one song controls nothing once another began (review #125)
 let seeks = 0; // counts places asked for (seek, a bookmark): resuming found late gives way to them (review #142)
@@ -1159,8 +1179,14 @@ export const seek = (sec) => {
   seeks++;
   // Not loaded yet, or not far enough to seek: it starts there, whatever place was asked for before
   // (0 too). Loaded: there now, and no place asked for before is gone to later (review #174).
-  if (deferred || audio.readyState < 1) pendingSeek = Math.round(sec * 1000);
-  else {
+  // Coming as it is made, a place past what came is asked for of the made file (review #289).
+  if (deferred || audio.readyState < 1) {
+    pendingSeek = Math.round(sec * 1000);
+    if (grown() && sec >= 60) askMade(); // as a song started there is not grown
+  } else if (grown() && !came(sec)) {
+    pendingSeek = Math.round(sec * 1000);
+    askMade();
+  } else {
     audio.currentTime = sec;
     pendingSeek = null;
   }
@@ -1413,6 +1439,7 @@ on('error', async () => {
     retried = { loaded, at: where };
     if (!p.wanted) keep(false);
     if (where > 0) pendingSeek = Math.round(where * 1000);
+    if (where > 0 && grown()) loadedURL = loadedURL.replace('&grow=1', ''); // the place, not read on to (review #289)
     audio.src = loadedURL;
     if (p.wanted) play().catch(refused);
     return;

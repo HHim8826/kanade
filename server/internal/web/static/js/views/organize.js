@@ -840,22 +840,46 @@ function MergeArtist({ artist, close }) {
   <//>`;
 }
 
+const pairKey = (p) => `${p.a.id}:${p.b.id}`;
+
 // SameArtists are the pairs of artists whose names look like one artist's, for the user to say.
 export function SameArtists() {
   const rev = useLibRev();
-  // A page at a time: a large library's names can make tens of thousands of pairs (#282). Showing
-  // more keeps those shown until the longer list is in.
-  const [count, setCount] = useState(SHOWN);
-  const data = useLoad(() => get(`/artists/same?limit=${count}`), [count], rev, count === SHOWN ? 'organize:same' : undefined);
+  // A page at a time: a large library's names can make tens of thousands of pairs (#282). Each pair
+  // comes once (#288): showing more reads the next page alone, and a pair said to be two leaves
+  // those shown. A change in the library reads again as many as were shown, in one request.
+  const shown = useRef(SHOWN);
+  const data = useLoad(() => get(`/artists/same?limit=${shown.current}`), [], rev, shown.current === SHOWN ? 'organize:same' : undefined);
   const last = useRef(null);
   if (data.data) last.current = data.data;
   else if (data.error) last.current = null;
-  const d = data.data || last.current;
+  const base = data.data || last.current;
+  // What came after the list read last (base): the pages read after it, the pairs said to be two.
+  const [after, setAfter] = useState({ base: null, pairs: [], gone: [] });
+  const ours = base && after.base === base;
+  const d = base && (ours ? {
+    pairs: [...base.pairs, ...after.pairs].filter((p) => !after.gone.includes(pairKey(p))),
+    total: after.total, left: after.left,
+  } : base);
+  const add = (f) => setAfter((x) => f(x.base === base ? x : { base, pairs: [], gone: [], total: base.total, left: base.left }));
+  const [more, setMore] = useState(false);
+  const showMore = async () => {
+    setMore(true);
+    try {
+      const v = await get(`/artists/same?offset=${d.pairs.length}&limit=${SHOWN}`);
+      add((x) => ({ ...x, pairs: [...x.pairs, ...v.pairs], total: v.total, left: v.left }));
+      shown.current = d.pairs.length + v.pairs.length;
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+    setMore(false);
+  };
   const [busy, run] = useRunner();
   const merge = (drop, keep) => run(async () => done(await post(`/artists/${drop.id}/merge`, { into: keep.id }), `已合併為「${keep.name}」`));
   const notSame = (p) => run(async () => {
     await post('/artists/same/not', { a: p.a.name, b: p.b.name });
-    data.reload();
+    add((x) => ({ ...x, gone: [...x.gone, pairKey(p)], total: x.total - 1, left: x.left + 1 }));
+    shown.current = Math.max(SHOWN, d.pairs.length - 1);
   });
   const again = () => run(async () => {
     await api('DELETE', '/artists/same/not');
@@ -867,7 +891,7 @@ export function SameArtists() {
     <p class="hint">這些名字看起來是同一個人的不同寫法（羅馬字和假名、姓名順序、大小寫）。合併後歌曲標籤不變，之後匯入的歌也會算在保留的名字；可在修改紀錄撤回。只寫漢字的名字（例如 茅原実里 和 Minori Chihara）讀音沒辦法自動判斷，請在歌手頁的「⋯ › 和其他歌手合併…」自己合併。</p>
     ${data.loading && !d ? html`<${Spinner} />` : html`<${ErrorBox} error=${data.error} onRetry=${data.reload} />`}
     ${d && !d.pairs.length && html`<${Empty} icon="person">沒有看起來是同一位的歌手。<//>`}
-    ${d && d.pairs.length > 0 && html`<ul class="same-pairs">${d.pairs.map((p) => html`<li key=${p.a.id + ':' + p.b.id} class="card pad same-pair">
+    ${d && d.pairs.length > 0 && html`<ul class="same-pairs">${d.pairs.map((p) => html`<li key=${pairKey(p)} class="card pad same-pair">
       <div class="same-names">${name(p.a)}<span class="same-and" aria-label="和">↔</span>${name(p.b)}</div>
       <div class="sub">${p.sure ? '' : html`<span class="pill">請確認</span> `}${sameReasons[p.reason]}</div>
       <div class="actions">
@@ -875,8 +899,8 @@ export function SameArtists() {
         <button class="btn tonal" disabled=${busy} onClick=${() => merge(p.a, p.b)}>保留「${p.b.name}」</button>
         <button class="btn text" disabled=${busy} onClick=${() => notSame(p)}>不是同一位</button>
       </div></li>`)}</ul>
-      ${d.total > d.pairs.length && html`<div class="actions center"><button class="btn tonal" disabled=${data.loading}
-        onClick=${() => setCount(d.pairs.length + SHOWN)}>顯示更多（還有 ${d.total - d.pairs.length} 組）</button></div>`}`}
+      ${d.total > d.pairs.length && html`<div class="actions center"><button class="btn tonal" disabled=${more || data.loading}
+        onClick=${showMore}>顯示更多（還有 ${d.total - d.pairs.length} 組）</button></div>`}`}
     ${d && d.left > 0 && html`<div class="actions center"><button class="btn text" disabled=${busy} onClick=${again}>重新顯示說過不是同一位的 ${d.left} 組</button></div>`}
   </section>`;
 }

@@ -2,8 +2,13 @@ package stream
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 )
@@ -146,4 +151,106 @@ func TestHeadOfOtherContentIgnored(t *testing.T) {
 	if rec.Code != 200 || rec.Body.Len() != size/2 {
 		t.Fatalf("shorter file: %d, %d bytes", rec.Code, rec.Body.Len())
 	}
+}
+
+// waitIdle waits for h to be done with what it was asked for.
+func waitIdle(t *testing.T, h *Heads) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		h.mu.Lock()
+		idle := h.running == 0
+		h.mu.Unlock()
+		if idle {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("still fetching starts")
+		}
+	}
+}
+
+// versioned is a fakeSource that says the version of its file, as a bucket says its ETag.
+type versioned struct {
+	*fakeSource
+	mu      sync.Mutex
+	version string
+}
+
+func (v *versioned) FileVersion(context.Context, string) (string, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.version, nil
+}
+
+func (v *versioned) set(version string) {
+	v.mu.Lock()
+	v.version = version
+	v.mu.Unlock()
+}
+
+// A start read of other content than the library's (the file changed at its source since it was
+// read) is not kept under the library's checksum: a whole file has another checksum, a part comes
+// while the source says another version (review #284).
+func TestHeadOfChangedFileNotKept(t *testing.T) {
+	size := blockSize / 2
+	c, src := newCache(t, size, 64<<20, 0)
+	h := withHeads(t, c, src, 16<<20)
+	a := append([]byte(nil), src.data...)
+	sum := sha256.Sum256(a)
+	sha := hex.EncodeToString(sum[:])
+	b := bytes.Repeat([]byte{7}, size) // as long, other bytes
+	src.put(b)
+	whole := []HeadJob{{ID: "f", Version: sha, Bytes: int64(size), Size: int64(size)}}
+	c.Warm(whole)
+	waitIdle(t, h)
+	if src.calls.Load() != 1 || h.Has(sha) {
+		t.Fatalf("%d reads; other content kept: %v", src.calls.Load(), h.Has(sha))
+	}
+	src.put(a) // back
+	c.Warm(whole)
+	waitHead(t, h, sha)
+	if got := h.Head(sha); !bytes.Equal(got, a) {
+		t.Fatal("the start kept is not the file's")
+	}
+
+	// Only the start of a longer file: the source's version says.
+	size = 3 * blockSize
+	c, src = newCache(t, size, 64<<20, 0)
+	v := &versioned{fakeSource: src, version: "etag-b"}
+	h = withHeads(t, c, v, 16<<20)
+	part := []HeadJob{{ID: "g", Version: "sha-a", Bytes: blockSize, Size: int64(size), Check: "etag-a"}}
+	c.Warm(part)
+	waitIdle(t, h)
+	if src.calls.Load() != 1 || h.Has("sha-a") {
+		t.Fatalf("%d reads; read at another version, kept: %v", src.calls.Load(), h.Has("sha-a"))
+	}
+	v.set("etag-a")
+	c.Warm(part)
+	waitHead(t, h, "sha-a")
+}
+
+// Emptying the cache drops the starts waiting and lets go of those being read: only starts asked
+// for after take room again (review #286).
+func TestTrimDropsStartsUnderWay(t *testing.T) {
+	size := 2 * blockSize
+	c, src := newCache(t, size, 64<<20, time.Hour) // the source does not answer
+	h := withHeads(t, c, src, 16<<20)
+	var jobs []HeadJob
+	for i := range 6 {
+		jobs = append(jobs, HeadJob{ID: fmt.Sprint("f", i), Version: fmt.Sprint("v", i), Bytes: blockSize})
+	}
+	c.Warm(jobs)
+	for deadline := time.Now().Add(5 * time.Second); src.calls.Load() < headWorkers; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("not fetching")
+		}
+	}
+	c.Trim()
+	waitIdle(t, h)
+	if n := src.calls.Load(); n != headWorkers || h.Used() != 0 {
+		t.Fatalf("after Trim: %d reads, %d bytes kept", n, h.Used())
+	}
+	src.delay = 0
+	c.Warm(jobs[:1])
+	waitHead(t, h, "v0")
 }

@@ -10,7 +10,8 @@ import (
 )
 
 // The pairs of names that look like one artist, and the names that look like several, come as
-// many as asked for with how many there are; one artist's pairs alone for the merge dialog (#282).
+// many as asked for with how many there are, a page after another (#288); one artist's pairs alone
+// for the merge dialog (#282).
 func TestSameAndSplitsLimited(t *testing.T) {
 	ctx := context.Background()
 	s, h := newTestServer(t)
@@ -38,6 +39,14 @@ func TestSameAndSplitsLimited(t *testing.T) {
 	first := decode[pairs](t, do(t, h, "GET", "/api/v1/artists/same?limit=1", tok, nil).Body)
 	if first.Total != all.Total || len(first.Pairs) != 1 || first.Pairs[0] != all.Pairs[0] {
 		t.Fatalf("the first: %+v", first)
+	}
+	// The next page alone (#288), and none past the end.
+	next := decode[pairs](t, do(t, h, "GET", "/api/v1/artists/same?offset=1&limit=1", tok, nil).Body)
+	if next.Total != all.Total || len(next.Pairs) != 1 || next.Pairs[0] != all.Pairs[1] {
+		t.Fatalf("the next: %+v", next)
+	}
+	if past := decode[pairs](t, do(t, h, "GET", "/api/v1/artists/same?offset=99&limit=30", tok, nil).Body); len(past.Pairs) != 0 || past.Total != all.Total {
+		t.Fatalf("past the end: %+v", past)
 	}
 	mine := decode[pairs](t, do(t, h, "GET", fmt.Sprintf("/api/v1/artists/same?artist=%d", ids["Sora Kudo"]), tok, nil).Body)
 	if mine.Total != 1 || len(mine.Pairs) != 1 || mine.Pairs[0].A.ID+mine.Pairs[0].B.ID != ids["Sora Kudo"]+ids["Kudo Sora"] {

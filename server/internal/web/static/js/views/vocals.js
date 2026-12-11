@@ -41,11 +41,12 @@ export function VocalSettings() {
   const turn = (on) => act(api('PUT', '/vocals', { ...c, on }));
   const left = n.unknown;
   const why = {
-    not_connected: '沒有連線 Google Drive，分析停了下來；連線後按「繼續分析」。',
-    auth_expired: 'Google Drive 的授權已過期，分析停了下來；重新連線後按「繼續分析」。',
+    not_connected: '沒有連線 Google Drive，這次略過了 Drive 上的歌；連線後按「繼續分析」。',
+    auth_expired: 'Google Drive 的授權已過期，這次略過了 Drive 上的歌；重新連線後按「繼續分析」。',
     drive: '有些檔案這次沒能從 Google Drive 讀完，下次分析時會再試。',
-    offline: '有些檔案所在的儲存位置目前無法使用，分析停了下來；恢復後按「繼續分析」。',
-    store_auth: '有些檔案所在的儲存位置授權失效，分析停了下來；到「儲存位置」更新後按「繼續分析」。',
+    offline: '有個儲存位置目前無法使用（未掛載或連不上），這次略過了那裡的歌；恢復後按「繼續分析」。',
+    gone: '有些歌曲的檔案在原來的位置找不到，這次跳過了；檔案找回來後，下次分析時會再試。',
+    store_auth: '有個儲存位置的授權失效，這次略過了那裡的歌；到「儲存位置」更新後按「繼續分析」。',
     store: '有些檔案這次沒能從儲存位置讀完，下次分析時會再試。',
     room: '暫存空間不夠複製某些檔案，下次分析時會再試。',
     model: '模型檔不見了或不完整；關閉再開啟會重新下載。',

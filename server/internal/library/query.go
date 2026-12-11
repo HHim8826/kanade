@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
 type AssetBrief struct {
@@ -644,6 +646,28 @@ func (s *Store) StreamTarget(ctx context.Context, assetID int64) (*Asset, error)
 		return nil, errors.New("asset is not available yet")
 	}
 	return a, nil
+}
+
+// SourceVersion is the version (storage.Object.Version) that a source location's file ref had when
+// its last scan saw content sha there; "" for a file elsewhere (Drive, a managed location: what is
+// there does not change). changed: the scan saw other content there since.
+func (s *Store) SourceVersion(ctx context.Context, ref, sha string) (version string, changed bool, err error) {
+	_, store, key, ok := storage.Parse(ref)
+	if !ok {
+		return "", false, nil
+	}
+	var v, at string
+	err = s.db.QueryRowContext(ctx, `SELECT version, sha256 FROM source_files WHERE store_id = ? AND key = ?`, store, key).Scan(&v, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if at != sha {
+		return "", true, nil
+	}
+	return v, false, nil
 }
 
 // AlbumByTags is the album that an import with this album and album artist would join (the one

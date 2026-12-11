@@ -333,6 +333,16 @@ func (s *Set) Stat(ctx context.Context, ref string) (Object, error) {
 	return o, named(st, err)
 }
 
+// FileVersion is the version a store's file has now (Object.Version), for the stream cache to tell
+// a file changed at its source (review #284); "" for Drive's.
+func (s *Set) FileVersion(ctx context.Context, ref string) (string, error) {
+	if IsDrive(ref) {
+		return "", nil
+	}
+	o, err := s.Stat(ctx, ref)
+	return o.Version, err
+}
+
 // FileName is the name a library file has where it is kept: what an import named it (its file's
 // name; a name next to it when that was taken).
 func (s *Set) FileName(ctx context.Context, ref string) (string, error) {

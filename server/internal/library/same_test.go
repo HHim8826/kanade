@@ -236,3 +236,22 @@ func TestUndoLastOfMergeChain(t *testing.T) {
 		t.Errorf("artists listed: %v", counts)
 	}
 }
+
+// A name with a word twice (Duran Duran, Talk Talk) is not proposed as the same as itself, while a
+// real other spelling of it still is (review #287).
+func TestSameArtistNeverItself(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	for i, name := range []string{"Duran Duran", "Talk Talk", "Sora Sora"} {
+		s.Publish(ctx, verifiedAsset(t, s, fmt.Sprint("d", i)), EntryInput{Title: "Song", Artist: name, Album: "A"})
+	}
+	pairs, _, err := s.SameArtists(ctx)
+	if err != nil || len(pairs) != 0 {
+		t.Fatalf("pairs %+v: %v", pairs, err)
+	}
+	s.Publish(ctx, verifiedAsset(t, s, "d9"), EntryInput{Title: "Other", Artist: "duran duran", Album: "B"})
+	pairs, _, err = s.SameArtists(ctx)
+	if err != nil || len(pairs) != 1 || pairs[0].A.ID == pairs[0].B.ID || pairs[0].Reason != "case" {
+		t.Fatalf("pairs %+v: %v", pairs, err)
+	}
+}

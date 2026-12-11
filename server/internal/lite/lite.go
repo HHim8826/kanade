@@ -226,13 +226,15 @@ func (s *Store) get(ctx context.Context, o Song, from int64, ahead, grow bool) (
 		return f, nil, nil
 	}
 	if s.plain[key] {
+		err := s.pinLocked(pin, ErrNotSmaller)
 		s.mu.Unlock()
-		return nil, nil, s.pinLocked(pin, ErrNotSmaller)
+		return nil, nil, err
 	}
 	if until, ok := s.bad[key]; ok {
 		if time.Now().Before(until) {
+			err := s.pinLocked(pin, ErrFailed)
 			s.mu.Unlock()
-			return nil, nil, s.pinLocked(pin, ErrFailed)
+			return nil, nil, err
 		}
 		delete(s.bad, key)
 	}
@@ -243,8 +245,9 @@ func (s *Store) get(ctx context.Context, o Song, from int64, ahead, grow bool) (
 		if pin == "" {
 			s.later[key] = true
 		}
+		err := s.pinLocked(pin, ErrLater)
 		s.mu.Unlock()
-		return nil, nil, s.pinLocked(pin, ErrLater)
+		return nil, nil, err
 	}
 	c.waiting++
 	if grow {

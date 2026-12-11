@@ -117,7 +117,12 @@ func (s *Store) SameArtists(ctx context.Context) ([]SameArtist, int, error) {
 	// The names are compared with those that share a key: the letters folded, a reading, a word.
 	keys := make([]nameKeys, len(all))
 	buckets := map[string][]int{}
-	add := func(key string, i int) { buckets[key] = append(buckets[key], i) }
+	add := func(key string, i int) {
+		if l := buckets[key]; len(l) > 0 && l[len(l)-1] == i {
+			return // a name with a word twice (Duran Duran), or read both ways: once (review #287)
+		}
+		buckets[key] = append(buckets[key], i)
+	}
 	for i, a := range all {
 		k := keysOf(a.Name)
 		keys[i] = k
@@ -145,7 +150,7 @@ func (s *Store) SameArtists(ctx context.Context) ([]SameArtist, int, error) {
 		for x := 0; x < len(list); x++ {
 			for y := x + 1; y < len(list); y++ {
 				i, j := list[x], list[y]
-				if tried[[2]int{i, j}] {
+				if i == j || tried[[2]int{i, j}] {
 					continue
 				}
 				tried[[2]int{i, j}] = true

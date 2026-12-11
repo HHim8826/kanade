@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -744,6 +745,48 @@ func TestPlaybackKeepsWhatItGot(t *testing.T) {
 	if _, err := s.Get(ctx, a, 2<<10); !errors.Is(err, ErrLater) {
 		t.Fatalf("the first playback, after another: %v", err)
 	}
+}
+
+// The playbacks sent the original are written down under the lock, whichever of the three ways it
+// is sent: several players at once, and what they are told meanwhile, race over none of it (review
+// #290).
+func TestFallbacksPinnedUnderLock(t *testing.T) {
+	src, enc := newSource(t), &encoder{}
+	s := store(t, 1<<20, enc, src)
+	ctx := context.Background()
+	big := src.add("big", []byte("big song")) // not smaller
+	if _, err := s.Get(ctx, big, 0); !errors.Is(err, ErrNotSmaller) {
+		t.Fatalf("not smaller: %v", err)
+	}
+	failed := src.add("failed", []byte("song"))
+	s.mu.Lock()
+	s.bad[failed.SHA256] = time.Now().Add(time.Hour) // failed a while ago
+	s.mu.Unlock()
+	long := src.add("long", []byte("an hour of drama")) // sent as it is while it is made
+	long.Duration = 60 * 60 * 1000
+	gate := src.gate("long")
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range 25 {
+				for _, o := range []Song{big, failed, long} {
+					o.Play = fmt.Sprintf("p%d-%d", i, j)
+					_, err := s.Get(ctx, o, 0)
+					if !errors.Is(err, ErrNotSmaller) && !errors.Is(err, ErrFailed) && !errors.Is(err, ErrLater) {
+						t.Errorf("%s: %v", o.DriveID, err)
+					}
+					if lite, _ := s.How(o.SHA256, o.Play); lite {
+						t.Errorf("%s said lite", o.DriveID)
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(gate)
+	eventually(t, "the long song done with", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.calls) == 0 })
 }
 
 // streamer "encodes" as it reads, a byte of each two of the original to dst (so what it makes is
