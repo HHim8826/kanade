@@ -53,6 +53,7 @@ const pad = "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
 type prefixer struct {
 	gate    chan struct{}
 	stopped *atomic.Int32
+	trickle time.Duration // writes "OggS" and the rest this long after, as FFmpeg writes as it goes
 }
 
 func (p prefixer) Opus(ctx context.Context, src string, in io.Reader, dst string, kbps int, downmix bool) error {
@@ -74,7 +75,24 @@ func (p prefixer) Opus(ctx context.Context, src string, in io.Reader, dst string
 	if !bytes.HasPrefix(data, []byte("big")) {
 		data = bytes.TrimRight(data, "~")
 	}
-	return os.WriteFile(dst, append([]byte("OggS lite of "), data...), 0o600)
+	if p.trickle == 0 {
+		return os.WriteFile(dst, append([]byte("OggS lite of "), data...), 0o600)
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.WriteString("OggS"); err != nil {
+		return err
+	}
+	select {
+	case <-time.After(p.trickle):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	_, err = f.Write(append([]byte(" lite of "), data...))
+	return err
 }
 
 // A song loaded ahead (pre=1: gapless playback), re-encoded or not, is not the song played until
@@ -529,7 +547,8 @@ func TestStreamLiteGrows(t *testing.T) {
 			t.Fatal(err)
 		}
 		d.Cache = cache
-		if d.Lite, err = lite.New(d.Config.Path(config.DirLite), LiteBudget, prefixer{}, cache, log); err != nil {
+		// Slow enough that the song is still being made when it is asked for, however slow the machine.
+		if d.Lite, err = lite.New(d.Config.Path(config.DirLite), LiteBudget, prefixer{trickle: 500 * time.Millisecond}, cache, log); err != nil {
 			t.Fatal(err)
 		}
 	})
