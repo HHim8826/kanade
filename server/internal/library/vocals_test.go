@@ -524,14 +524,15 @@ func BenchmarkVocalsBigAlbum(b *testing.B) {
 	})
 }
 
-// While the files are analyzed again by a new model, the scores of another go by its thresholds
-// (Earlier), the album majority too; the new model's by one cut: none left not sure.
+// While the files are analyzed again by a new model, the scores of the voice model before go by its
+// thresholds (Earlier), the album majority too; the others' (the new model's, and one between that
+// scored the voice as it does) by one cut: none left not sure.
 func TestVocalsByModel(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	t.Cleanup(func() { SetVocalThresholds(DefaultVocalThresholds) })
 	th := DefaultVocalThresholds
-	th.Model, th.Earlier = "new", EarlierVocalCuts
+	th.EarlierModel, th.Earlier = "old", EarlierVocalCuts
 	SetVocalThresholds(th)
 	n := 0
 	pub := func(album string, voice float64, model string) int64 {
@@ -554,6 +555,7 @@ func TestVocalsByModel(t *testing.T) {
 	}{
 		{0.7, "old", "yes:model", true}, {0.45, "old", "maybe:model", true}, {0.2, "old", "no:model", true},
 		{0.95, "new", "yes:model", false}, {0.9, "new", "no:model", false}, {0.45, "new", "no:model", false},
+		{0.95, "between", "yes:model", false}, {0.7, "between", "no:model", false},
 	} {
 		id := pub("A", c.voice, c.model)
 		v, err := s.TrackVocals(ctx, id)

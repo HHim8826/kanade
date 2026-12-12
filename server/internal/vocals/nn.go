@@ -5,9 +5,9 @@ import (
 	"math"
 )
 
-// This file runs a Model: the operators the models use (Discogs-EffNet, an EfficientNet:
-// convolutions, swish, squeeze and excitation; YAMNet, a MobileNet: depthwise and pointwise
-// convolutions; then small dense classifiers), on the CPU in plain Go, one input at a time.
+// This file runs a Model: the operators the models use (YAMNet, a MobileNet: depthwise and pointwise
+// convolutions; then small dense classifiers; and those of Discogs-EffNet, an EfficientNet, used
+// before: swish, squeeze and excitation), on the CPU in plain Go, one input at a time.
 
 // Session runs a model, reusing the buffers of values no longer needed: one goroutine's.
 type Session struct {

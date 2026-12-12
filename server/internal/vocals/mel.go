@@ -5,29 +5,18 @@ import (
 	"math/cmplx"
 )
 
-// The models' inputs, as Essentia makes them (what the models were trained on), from audio at
-// 16 kHz in one channel: frames of samples, each windowed (Hann) and zero padded to 512, its
-// spectrum summed into mel bands and compressed; patches of frames in a row are what a model hears.
-//
-// Discogs-EffNet's (TensorflowInputMusiCNN): frames of 512 samples every 256 from the first sample,
-// whole frames only; 96 bands (Slaney scale up to 8 kHz, unit-area triangles) of the power spectrum,
-// compressed as log10(1 + 10000·x); patches of 128 frames (about two seconds).
-//
-// YAMNet's (TensorflowInputVGGish, cut as TensorflowPredictVGGish does): frames of 400 samples every
+// YAMNet's input, as Essentia makes it (what the model was trained on: TensorflowInputVGGish, cut
+// as TensorflowPredictVGGish does), from audio at 16 kHz in one channel: frames of 400 samples every
 // 160, the first centred on the first sample, the last the first centred from the end on (zero
-// padded); 64 bands (HTK scale from 125 Hz to 7.5 kHz, triangles of height 1 in mels) of the
-// magnitude spectrum, compressed as ln(x + 0.01); patches of 96 frames (0.96 s), 93 frames apart.
+// padded), each windowed (Hann) and zero padded to 512; 64 bands (HTK scale from 125 Hz to 7.5 kHz,
+// triangles of height 1 in mels) of the magnitude spectrum, compressed as ln(x + 0.01); patches of
+// 96 frames (0.96 s), 93 frames apart, are what the model hears.
 const (
 	SampleRate = 16000
 	fftSize    = 512
 	specBins   = fftSize/2 + 1
 
-	frameSize   = 512 // Discogs-EffNet's
-	hopSize     = 256
-	melBands    = 96
-	PatchFrames = 128
-
-	yamFrame    = 400 // YAMNet's
+	yamFrame    = 400
 	yamHop      = 160
 	yamBands    = 64
 	YamPatch    = 96
@@ -43,28 +32,11 @@ type melFront struct {
 	size     int       // samples in a frame
 	window   []float64 // size
 	bands    []band
-	power    bool // the bands sum the power spectrum (else the magnitude)
 	compress func(float64) float32
 	twiddle  [fftSize / 2]complex128
 	rev      [fftSize]int
 	buf      [fftSize]complex128
 	spec     [specBins]float64
-}
-
-func hzToMel(hz float64) float64 { // Slaney
-	const minLogHz, linSlope = 1000.0, 3.0 / 200
-	if hz < minLogHz {
-		return hz * linSlope
-	}
-	return minLogHz*linSlope + math.Log(hz/minLogHz)*27/math.Log(6.4)
-}
-
-func melToHz(mel float64) float64 {
-	const minLogHz, linSlope = 1000.0, 3.0 / 200
-	if mel < minLogHz*linSlope {
-		return mel / linSlope
-	}
-	return minLogHz * math.Exp((mel-minLogHz*linSlope)*math.Log(6.4)/27)
 }
 
 func htkMel(hz float64) float64 { return 2595 * math.Log10(1+hz/700) }
@@ -98,20 +70,6 @@ func triangles(n int, lo, hi float64, toMel, toHz func(float64) float64, weight 
 		bands[i] = bd
 	}
 	return bands
-}
-
-// newMelFront is Discogs-EffNet's.
-func newMelFront() *melFront {
-	f := &melFront{size: frameSize, power: true,
-		compress: func(x float64) float32 { return float32(math.Log10(1 + 10000*x)) }}
-	// Triangles linear in Hz, each scaled by 2 / its width.
-	f.bands = triangles(melBands, 0, SampleRate/2, hzToMel, melToHz, func(a, b, c, freq float64) float64 {
-		if freq < b {
-			return (freq - a) / (b - a) * 2 / (c - a)
-		}
-		return (c - freq) / (c - b) * 2 / (c - a)
-	})
-	return f.init()
 }
 
 // newYamFront is YAMNet's.
@@ -170,10 +128,7 @@ func (f *melFront) frame(x []float32, out []float32) {
 	}
 	for i := range f.spec {
 		re, im := real(f.buf[i]), imag(f.buf[i])
-		f.spec[i] = re*re + im*im
-		if !f.power {
-			f.spec[i] = math.Sqrt(f.spec[i])
-		}
+		f.spec[i] = math.Sqrt(re*re + im*im) // the magnitude
 	}
 	for i, b := range f.bands {
 		var sum float64

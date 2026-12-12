@@ -1,7 +1,7 @@
 // Package vocals tells whether songs have a singing voice, and whether they are talk: Essentia's
-// YAMNet with its voice/instrumental classifier, and Discogs-EffNet (MTG, Universitat Pompeu Fabra;
-// CC BY-NC-SA 4.0), run in plain Go on the audio FFmpeg decodes. The models (33.4 MB) are not part
-// of Kanade: they are downloaded when the detection is turned on, and checked against their SHA-256.
+// YAMNet with its voice/instrumental classifier (MTG, Universitat Pompeu Fabra; CC BY-NC-SA 4.0),
+// run in plain Go on the audio FFmpeg decodes. The models (15.3 MB) are not part of Kanade: they are
+// downloaded when the detection is turned on, and checked against their SHA-256.
 //
 // Each file is scored once: from the stream cache once playing has cached it whole (nothing more to
 // read), and by a scan of the library (at start, every Every, and when asked), streamed from Drive
@@ -38,16 +38,21 @@ var Files = []struct {
 	Name, URL, SHA256 string
 	Size              int64
 }{
-	{ModelFile, "https://essentia.upf.edu/models/feature-extractors/discogs-effnet/" + ModelFile,
-		"a280825b334797cf677939db8cd5762c0392aedd0ca6415dbc1cd083f045e43c", 18027718},
 	{YamnetFile, "https://essentia.upf.edu/models/audio-event-recognition/yamnet/" + YamnetFile,
 		"9bc15ac91426e431527196ee6663de78dffcc7db53ac002d5afbda61429b456f", 14934724},
 	{YamnetHeadFile, "https://essentia.upf.edu/models/classification-heads/voice_instrumental/" + YamnetHeadFile,
 		"f619b35a95a44d8c3ec27a205d4c93ec988401fca443ff552ed007b3f1c018a0", 411715},
 }
 
-// earlierFiles are model files no longer used: deleted.
-var earlierFiles = []string{"voice_instrumental-discogs-effnet-1.onnx"}
+// earlierFiles are model files no longer used: deleted (Discogs-EffNet's classifier of a voice,
+// then Discogs-EffNet itself, whose styles told talk).
+var earlierFiles = []string{"voice_instrumental-discogs-effnet-1.onnx", "discogs-effnet-bsdynamic-1.onnx"}
+
+func (s *Service) removeEarlier() {
+	for _, name := range earlierFiles {
+		os.Remove(s.path(name))
+	}
+}
 
 // Source opens a byte range of a stored file; end < 0 means to the end (the stream cache's source).
 type Source interface {
@@ -98,7 +103,7 @@ func (s *Service) thresholds(ctx context.Context, c Config) library.VocalThresho
 			earlier = c
 		}
 	}
-	return library.VocalThresholds{Lo: c.Lo, Hi: c.Hi, Talk: c.Talk, Album: c.Album, Model: ModelName, Earlier: earlier}
+	return library.VocalThresholds{Lo: c.Lo, Hi: c.Hi, Talk: c.Talk, Album: c.Album, EarlierModel: EarlierModel, Earlier: earlier}
 }
 
 func (s *Service) setting(ctx context.Context, key string) string {
@@ -293,9 +298,7 @@ func (s *Service) fetch(d *Download) error {
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err
 	}
-	for _, name := range earlierFiles {
-		os.Remove(s.path(name))
-	}
+	s.removeEarlier()
 	var before int64
 	for _, f := range Files {
 		if err := s.fetchFile(f.Name, f.URL, f.SHA256, f.Size, func(n int64) {
@@ -391,7 +394,7 @@ func (s *Service) analyzer() (*Analyzer, error) {
 			return nil, errNoModel
 		}
 	}
-	a, err := LoadAnalyzer(s.path(ModelFile), s.path(YamnetFile), s.path(YamnetHeadFile))
+	a, err := LoadAnalyzer(s.path(YamnetFile), s.path(YamnetHeadFile))
 	if err != nil {
 		return nil, err
 	}
@@ -415,9 +418,7 @@ func (s *Service) Remove() error {
 			return err
 		}
 	}
-	for _, name := range earlierFiles {
-		os.Remove(s.path(name))
-	}
+	s.removeEarlier()
 	return nil
 }
 
@@ -439,6 +440,7 @@ func (s *Service) Run(ctx context.Context) {
 		case <-scanAt:
 			switch on := s.Config(ctx).On; {
 			case on && s.Have():
+				s.removeEarlier() // an update that drops a model
 				if err := s.Scan(false); err != nil {
 					s.Log.Warn("vocals scan", "err", err)
 				}
@@ -553,7 +555,7 @@ func (s *Service) analyze(ctx context.Context, u library.ToAnalyze, path string,
 		pw.CloseWithError(err)
 		decoded <- err
 	}()
-	score, err := a.Analyze(ctx, pr, float64(u.DurationMS)/1000, PatchFrames, threads)
+	score, err := a.Analyze(ctx, pr, float64(u.DurationMS)/1000, threads)
 	pr.CloseWithError(errors.New("analyzed"))
 	cancel()
 	ffErr := <-decoded

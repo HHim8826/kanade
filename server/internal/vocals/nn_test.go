@@ -335,9 +335,9 @@ func TestParseAndRun(t *testing.T) {
 
 // The mel bands of a pure tone peak at its frequency.
 func TestFrontTone(t *testing.T) {
-	f := newMelFront()
-	x := make([]float32, frameSize)
-	out := make([]float32, melBands)
+	f := newYamFront()
+	x := make([]float32, yamFrame)
+	out := make([]float32, yamBands)
 	for _, hz := range []float64{200, 1000, 4000} {
 		for i := range x {
 			x[i] = float32(0.5 * math.Sin(2*math.Pi*hz*float64(i)/SampleRate))
@@ -350,16 +350,16 @@ func TestFrontTone(t *testing.T) {
 			}
 		}
 		b := f.bands[top]
-		lo, hi := float64(b.from)*SampleRate/frameSize, float64(b.from+len(b.w))*SampleRate/frameSize
+		lo, hi := float64(b.from)*SampleRate/fftSize, float64(b.from+len(b.w))*SampleRate/fftSize
 		if hz < lo || hz > hi {
 			t.Errorf("%v Hz peaks in band %d (%v to %v Hz)", hz, top, lo, hi)
 		}
 	}
 }
 
-// The frames are cut as Essentia cuts them: Discogs-EffNet's from the first sample, whole ones only;
-// YAMNet's centred on the first sample, up to the first centred from the end on. Patches 93 frames
-// apart share their frames, past what is let go of the samples.
+// The frames are cut as Essentia cuts YAMNet's: centred on the first sample, up to the first
+// centred from the end on. Patches 93 frames apart share their frames, past what is let go of the
+// samples.
 func TestCutter(t *testing.T) {
 	for _, n := range []int{400, 401, 560, 16000, 16001, 16199, 100000} {
 		frames := func(f *melFront, hop int, centred bool) (k int, first []float32) {
@@ -374,13 +374,6 @@ func TestCutter(t *testing.T) {
 		}
 		if k, _ := frames(newYamFront(), yamHop, true); k != (n+yamHop-1)/yamHop+1 {
 			t.Errorf("%d samples: %d YAMNet frames", n, k)
-		}
-		want := 0
-		if n >= frameSize {
-			want = (n-frameSize)/hopSize + 1
-		}
-		if k, _ := frames(newMelFront(), hopSize, false); k != want {
-			t.Errorf("%d samples: %d Discogs-EffNet frames", n, k)
 		}
 	}
 	r := rand.New(rand.NewPCG(1, 2))

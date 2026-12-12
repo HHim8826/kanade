@@ -13,34 +13,38 @@ import (
 )
 
 // The models (MTG, Universitat Pompeu Fabra, for Essentia), run here as they are published in ONNX:
-// YAMNet's embeddings and their voice/instrumental classifier tell a voice; Discogs-EffNet's styles
-// tell talk. Compared on 842 songs of the library whose answer their titles, lyrics or instrumentals
-// gave (2026-12-12), YAMNet's tenth of a song most like a voice (90th percentile) told them apart
-// better than Discogs-EffNet's mean (AUC 0.968 against 0.880).
+// YAMNet's embeddings and their voice/instrumental classifier tell a voice, YAMNet's own AudioSet
+// class Speech tells talk. Compared on 842 songs of the library whose answer their titles, lyrics
+// or instrumentals gave (2026-12-12), YAMNet's tenth of a song most like a voice (90th percentile)
+// told them apart better than Discogs-EffNet's mean (AUC 0.968 against 0.880); on 1062 songs and
+// dramas its Speech found 508 of 513 dramas, where Discogs-EffNet's styles of talk found 496, and
+// called none of 300 songs at random talk (Discogs-EffNet none either).
 const (
-	ModelFile      = "discogs-effnet-bsdynamic-1.onnx"
 	YamnetFile     = "audioset-yamnet-1.onnx"
 	YamnetHeadFile = "voice_instrumental-audioset-yamnet-1.onnx"
 	// ModelName is recorded with each result: another model's results are made again.
-	ModelName = "audioset-yamnet-1+voice_instrumental-1:p90;discogs-effnet-1:talk"
-	// EarlierModel is the one before (the discogs-effnet voice/instrumental classifier, by its mean):
-	// its results go by their own thresholds until made again.
+	ModelName = "audioset-yamnet-1+voice_instrumental-1:p90;audioset-yamnet-1:speech"
+	// EarlierModel is the voice model before (the discogs-effnet voice/instrumental classifier, by
+	// its mean): its results go by their own thresholds until made again. The one between (YAMNet's
+	// voice, Discogs-EffNet's talk) scored the voice as this does.
 	EarlierModel = "discogs-effnet-1+voice_instrumental-1"
 	yamnetSize   = 1024
+	// SpeechClass is AudioSet's Speech among YAMNet's 521 classes (its "activations").
+	SpeechClass = 0
 )
 
 // Analyzer scores songs for a singing voice and for talk. Its models are read only.
 type Analyzer struct {
-	effnet, yamnet, head *Model
+	yamnet, head *Model
 }
 
-// LoadAnalyzer reads the three model files.
-func LoadAnalyzer(effnet, yamnet, head string) (*Analyzer, error) {
+// LoadAnalyzer reads the two model files.
+func LoadAnalyzer(yamnet, head string) (*Analyzer, error) {
 	a := &Analyzer{}
 	for _, m := range []struct {
 		path string
 		to   **Model
-	}{{effnet, &a.effnet}, {yamnet, &a.yamnet}, {head, &a.head}} {
+	}{{yamnet, &a.yamnet}, {head, &a.head}} {
 		b, err := os.ReadFile(m.path)
 		if err != nil {
 			return nil, err
@@ -56,19 +60,15 @@ func LoadAnalyzer(effnet, yamnet, head string) (*Analyzer, error) {
 }
 
 type worker struct {
-	eff, yam, head *Session
+	yam, head *Session
 }
 
 func (a *Analyzer) worker() (*worker, error) {
 	only := func(m *Model, name string) bool { return len(m.inputs) == 1 && m.inputs[0] == name }
-	if !only(a.effnet, "melspectrogram") || !only(a.yamnet, "melspectrogram:0") || !only(a.head, "embeddings") {
+	if !only(a.yamnet, "melspectrogram:0") || !only(a.head, "embeddings") {
 		return nil, errors.New("not the vocal models: unexpected inputs")
 	}
-	eff, err := a.effnet.NewSession("activations")
-	if err != nil {
-		return nil, err
-	}
-	yam, err := a.yamnet.NewSession("embeddings:0")
+	yam, err := a.yamnet.NewSession("embeddings:0", "activations:0")
 	if err != nil {
 		return nil, err
 	}
@@ -76,89 +76,55 @@ func (a *Analyzer) worker() (*worker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &worker{eff: eff, yam: yam, head: head}, nil
+	return &worker{yam: yam, head: head}, nil
 }
 
-// SpeechStyles are the Discogs styles of talk among the feature extractor's 400 (the labels of
-// its "activations"): Non-Music: Audiobook, Comedy, Dialogue, Education, Interview, Monolog, Poetry,
-// Political, Promotional, Radioplay, Religious, Spoken Word (Field Recording, 269, is left out).
-var SpeechStyles = []int{265, 266, 267, 268, 270, 271, 272, 273, 274, 275, 276, 277}
-
-// speech is how likely a Discogs-EffNet patch (128 frames of 96 bands) is talk: the most likely of
-// SpeechStyles.
-func (w *worker) speech(patch []float32) (float32, error) {
-	out, err := w.eff.Run(map[string]*Tensor{"melspectrogram": {Shape: []int{1, PatchFrames, melBands}, Data: patch}})
-	if err != nil {
-		return 0, err
-	}
-	var speech float32
-	act := out["activations"]
-	for _, i := range SpeechStyles {
-		if i >= len(act.Data) {
-			return 0, fmt.Errorf("styles of %v", act.Shape)
-		}
-		speech = max(speech, act.Data[i])
-	}
-	return speech, nil
-}
-
-// embed is YAMNet's embedding of a patch (96 frames of 64 bands).
-func (w *worker) embed(patch []float32) ([]float32, error) {
+// hear is how likely a YAMNet patch (96 frames of 64 bands) has a voice, by the classifier (which
+// does not tell singing from talking), and is speech, by YAMNet's class.
+func (w *worker) hear(patch []float32) (voice, speech float32, err error) {
 	out, err := w.yam.Run(map[string]*Tensor{"melspectrogram:0": {Shape: []int{1, YamPatch, yamBands}, Data: patch}})
 	if err != nil {
-		return nil, err
+		return 0, 0, err
 	}
-	e := out["embeddings:0"]
-	if len(e.Data) != yamnetSize {
-		return nil, fmt.Errorf("embedding of %v", e.Shape)
+	e, act := out["embeddings:0"], out["activations:0"]
+	if len(e.Data) != yamnetSize || act == nil || len(act.Data) <= SpeechClass {
+		return 0, 0, fmt.Errorf("embedding of %v, classes of %v", e.Shape, act)
 	}
-	return e.Data, nil
-}
-
-// voice is the probability that a YAMNet patch has a voice (the classifier does not tell singing
-// from talking).
-func (w *worker) voice(patch []float32) (float32, error) {
-	e, err := w.embed(patch)
+	speech = act.Data[SpeechClass]
+	out, err = w.head.Run(map[string]*Tensor{"embeddings": {Shape: []int{1, yamnetSize}, Data: e.Data}})
 	if err != nil {
-		return 0, err
-	}
-	out, err := w.head.Run(map[string]*Tensor{"embeddings": {Shape: []int{1, yamnetSize}, Data: e}})
-	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	p := out["activations"].Data
 	if len(p) != 2 {
-		return 0, fmt.Errorf("%d classes", len(p))
+		return 0, 0, fmt.Errorf("%d classes", len(p))
 	}
-	return p[1], nil // instrumental, voice
+	return p[1], speech, nil // instrumental, voice
 }
 
 // Score is how much of a song has a voice, and how much sounds like talk.
 type Score struct {
 	Voice   float64 // the 90th percentile of the probability of a voice over YAMNet's patches
 	Share   float64 // the share of those patches more likely with a voice than not
-	Speech  float64 // the mean probability of talk (SpeechStyles) over Discogs-EffNet's patches
-	Talk    float64 // the share of those sounding like talk: TalkPatch or more
+	Speech  float64 // the mean probability of speech over them
+	Talk    float64 // the share of them sounding like talk: TalkPatch or more
 	Patches int     // YAMNet's patches heard
 }
 
-// TalkPatch is a patch's probability of talk from which it counts as talk. Songs seldom reach it
-// in a patch; talk over music often does in some.
-const TalkPatch = 0.2
+// TalkPatch is a patch's probability of speech from which it counts as talk. Singing seldom reaches
+// it; rap without music (a cappella) does, as talk.
+const TalkPatch = 0.5
 
 // VoiceQuantile is the share of a song's YAMNet patches below its voice score: a song with a voice
 // in a tenth of it scores as one.
 const VoiceQuantile = 0.9
 
-// ErrTooShort is a song shorter than one patch (about two seconds).
+// ErrTooShort is a song shorter than one patch (about a second).
 var ErrTooShort = errors.New("too short to tell")
 
-// MaxPatches is the most Discogs-EffNet patches heard of a song (about five minutes, spread over a
-// longer one); MaxYamPatches YAMNet's (all of a song up to about 4.6 minutes).
-const (
-	MaxPatches    = 150
-	MaxYamPatches = 300
-)
+// MaxYamPatches is the most YAMNet patches heard of a song: all of a song up to about 4.6
+// minutes, spread over a longer one.
+const MaxYamPatches = 300
 
 // quantile is the q quantile of v (sorted here), interpolated between the nearest two as numpy's
 // percentile is.
@@ -173,29 +139,21 @@ func quantile(v []float32, q float64) float64 {
 }
 
 // Analyze scores the audio r gives: 16 kHz, one channel, float32 little-endian samples, of about
-// seconds (0: not known). Discogs-EffNet hears patches of 128 frames every hop frames (at least
-// 128: none overlap), at most MaxPatches spread over the whole; YAMNet patches 93 frames apart, at
-// most MaxYamPatches spread so; each patch by one of threads goroutines.
-func (a *Analyzer) Analyze(ctx context.Context, r io.Reader, seconds float64, hop, threads int) (Score, error) {
-	hop = max(hop, PatchFrames)
-	yamHops := YamPatchHop
+// seconds (0: not known). YAMNet hears patches 93 frames apart, at most MaxYamPatches spread over
+// the whole; each patch by one of threads goroutines.
+func (a *Analyzer) Analyze(ctx context.Context, r io.Reader, seconds float64, threads int) (Score, error) {
+	every := YamPatchHop
 	if seconds > 0 {
-		hop = max(hop, ceilDiv(int(seconds*SampleRate/hopSize), MaxPatches))
-		yamHops = max(yamHops, ceilDiv(int(seconds*SampleRate/yamHop), MaxYamPatches))
+		every = max(every, ceilDiv(int(seconds*SampleRate/yamHop), MaxYamPatches))
 	}
 	threads = max(threads, 1)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	type job struct {
-		yam   bool
-		patch []float32
-	}
 	type result struct {
-		yam bool
-		p   float32
-		err error
+		voice, speech float32
+		err           error
 	}
-	jobs := make(chan job, threads)
+	jobs := make(chan []float32, threads)
 	results := make(chan result, threads)
 	var wg sync.WaitGroup
 	for range threads {
@@ -204,13 +162,9 @@ func (a *Analyzer) Analyze(ctx context.Context, r io.Reader, seconds float64, ho
 			return Score{}, err
 		}
 		wg.Go(func() {
-			for j := range jobs {
+			for p := range jobs {
 				var r result
-				if r.yam = j.yam; j.yam {
-					r.p, r.err = w.voice(j.patch)
-				} else {
-					r.p, r.err = w.speech(j.patch)
-				}
+				r.voice, r.speech, r.err = w.hear(p)
 				select {
 				case results <- r:
 				case <-ctx.Done():
@@ -225,7 +179,7 @@ func (a *Analyzer) Analyze(ctx context.Context, r io.Reader, seconds float64, ho
 	}()
 	var voices []float32
 	var speech float64
-	var heard, talk int
+	var talk int
 	var firstErr error
 	collect := func(r result) {
 		switch {
@@ -234,36 +188,30 @@ func (a *Analyzer) Analyze(ctx context.Context, r io.Reader, seconds float64, ho
 				firstErr = r.err
 				cancel()
 			}
-		case math.IsNaN(float64(r.p)):
-		case r.yam:
-			voices = append(voices, r.p)
+		case math.IsNaN(float64(r.voice)) || math.IsNaN(float64(r.speech)):
 		default:
-			speech += float64(r.p)
-			heard++
-			if r.p >= TalkPatch {
+			voices = append(voices, r.voice)
+			speech += float64(r.speech)
+			if r.speech >= TalkPatch {
 				talk++
 			}
 		}
 	}
-	put := func(yam bool) func([]float32) bool {
-		return func(p []float32) bool {
-			for {
-				select {
-				case jobs <- job{yam, p}:
-					return true
-				case res, ok := <-results:
-					if ok {
-						collect(res)
-					}
-				case <-ctx.Done():
-					return false
+	put := func(p []float32) bool {
+		for {
+			select {
+			case jobs <- p:
+				return true
+			case res, ok := <-results:
+				if ok {
+					collect(res)
 				}
+			case <-ctx.Done():
+				return false
 			}
 		}
 	}
-	readErr := read(ctx, r,
-		&cutter{f: newMelFront(), hop: hopSize, patch: PatchFrames, every: hop, put: put(false)},
-		&cutter{f: newYamFront(), hop: yamHop, patch: YamPatch, every: yamHops, centred: true, put: put(true)})
+	readErr := read(ctx, r, &cutter{f: newYamFront(), hop: yamHop, patch: YamPatch, every: every, centred: true, put: put})
 	close(jobs)
 	for res := range results {
 		collect(res)
@@ -275,7 +223,7 @@ func (a *Analyzer) Analyze(ctx context.Context, r io.Reader, seconds float64, ho
 		return Score{}, readErr
 	case ctx.Err() != nil:
 		return Score{}, ctx.Err()
-	case len(voices) == 0 || heard == 0:
+	case len(voices) == 0:
 		return Score{}, ErrTooShort
 	}
 	var voiced int
@@ -286,7 +234,7 @@ func (a *Analyzer) Analyze(ctx context.Context, r io.Reader, seconds float64, ho
 	}
 	n := len(voices)
 	return Score{Voice: quantile(voices, VoiceQuantile), Share: float64(voiced) / float64(n),
-		Speech: speech / float64(heard), Talk: float64(talk) / float64(heard), Patches: n}, nil
+		Speech: speech / float64(n), Talk: float64(talk) / float64(n), Patches: n}, nil
 }
 
 // read hands the samples r gives to each cutter as they come, then tells them it ended.

@@ -38,16 +38,15 @@ const (
 
 // VocalThresholds are the scores from which a song counts as sung (Hi) and below which as
 // instrumental (Lo), and the share of it sounding like talk from which it is talk (Talk); and
-// whether a song the model is not sure of goes with most of its album (Album). Lo and Hi are for
-// the scores of Model (any when empty): a file another model scored, until scored again, goes by
-// Earlier's.
+// whether a song the model is not sure of goes with most of its album (Album). A file EarlierModel
+// scored (the voice model before), until scored again, goes by Earlier's cuts instead of Lo and Hi.
 type VocalThresholds struct {
-	Lo      float64   `json:"lo"`
-	Hi      float64   `json:"hi"`
-	Talk    float64   `json:"talk"`
-	Album   bool      `json:"album"`
-	Model   string    `json:"-"`
-	Earlier VocalCuts `json:"-"`
+	Lo           float64   `json:"lo"`
+	Hi           float64   `json:"hi"`
+	Talk         float64   `json:"talk"`
+	Album        bool      `json:"album"`
+	EarlierModel string    `json:"-"`
+	Earlier      VocalCuts `json:"-"`
 }
 
 // VocalCuts are a model's thresholds of a voice score.
@@ -116,12 +115,14 @@ func vocalsSQL(by bool) (string, []any) {
 		user, unknown = "t.vocals || ':"+VocalsByUser+"'", "':'"
 	}
 	// cut is the threshold file f's voice score goes by, and cuts the arguments of a talk threshold
-	// and two cuts: a file another model scored (until all are scored again) goes by its own.
+	// and two cuts: a file the voice model before scored (until all are scored again) goes by its own.
 	cut := func(string) string { return "?" }
 	cuts := func() []any { return []any{t.Talk, t.Hi, t.Lo} }
-	if t.Model != "" {
+	if t.EarlierModel != "" {
 		cut = func(f string) string { return `(CASE WHEN ` + f + `.model = ? THEN ? ELSE ? END)` }
-		cuts = func() []any { return []any{t.Talk, t.Model, t.Hi, t.Earlier.Hi, t.Model, t.Lo, t.Earlier.Lo} }
+		cuts = func() []any {
+			return []any{t.Talk, t.EarlierModel, t.Earlier.Hi, t.Hi, t.EarlierModel, t.Earlier.Lo, t.Lo}
+		}
 	}
 	args := cuts()
 	// told is what song u is by the user or the model's scores alone: yes, no, talk or NULL.
@@ -308,7 +309,7 @@ type TrackVocals struct {
 	Speech  *float64 `json:"speech,omitempty"`
 	Talk    *float64 `json:"talk,omitempty"`    // the share of it sounding like talk
 	Error   string   `json:"error,omitempty"`   // why the model could not tell
-	Earlier bool     `json:"earlier,omitempty"` // the score is the model before's (not analyzed again yet)
+	Earlier bool     `json:"earlier,omitempty"` // the voice score is the voice model before's (not analyzed again yet)
 	Kind    string   `json:"kind"`
 }
 
@@ -330,8 +331,8 @@ func (s *Store) TrackVocals(ctx context.Context, trackID int64) (*TrackVocals, e
 	v.Class, v.By, _ = strings.Cut(told, ":")
 	if voice.Valid {
 		v.Voice, v.Share = &voice.Float64, &share.Float64
-		m := currentThresholds().Model
-		v.Earlier = m != "" && model.String != m
+		m := currentThresholds().EarlierModel
+		v.Earlier = m != "" && model.String == m
 		if speech.Valid && talk.Valid {
 			v.Speech, v.Talk = &speech.Float64, &talk.Float64
 		}

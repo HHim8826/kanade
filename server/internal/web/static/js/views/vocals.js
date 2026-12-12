@@ -117,7 +117,7 @@ export function VocalSettings() {
         <button class="btn filled" disabled=${!changed || !ok} onClick=${save}>儲存</button>
         ${st.model && !c.on && html`<button class="btn text" onClick=${() => act(api('DELETE', '/vocals/model'))}>刪除模型檔</button>`}
       </div>
-      <p class="hint tight">模型：Essentia 的 YAMNet 與 voice/instrumental 分類器判斷人聲，Discogs-EffNet 判斷說話，© Music Technology Group, Universitat Pompeu Fabra，
+      <p class="hint tight">模型：Essentia 的 YAMNet 與 voice/instrumental 分類器判斷人聲，YAMNet 的 Speech 類別判斷說話，© Music Technology Group, Universitat Pompeu Fabra，
         以創用 CC 姓名標示-非商業性授權提供，限非商業用途。模型不隨 Kanade 發佈，開啟時從 essentia.upf.edu 下載並檢查 SHA-256。</p>
     </div>`;
 }

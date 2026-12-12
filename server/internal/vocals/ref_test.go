@@ -9,12 +9,11 @@ import (
 	"time"
 )
 
-// Against Essentia and ONNX Runtime: KANADE_VOCALS_REF names a folder with the three models and, in
-// song/, what Essentia and ONNX Runtime made of a clip for Discogs-EffNet (window.f32, mel.f32,
-// audio.f32, frames.f32, speech.f32 for each patch 128 frames apart), in talk/ (if there) the same
-// of a talk without window, mel and audio, and in yamnet/ the same for YAMNet (emb.f32 for its first
-// four patches 93 frames apart, voice.f32 for each). The models are not in the repository (their
-// licence), so this runs only where they are.
+// Against Essentia and ONNX Runtime: KANADE_VOCALS_REF names a folder with the two models and, in
+// yamnet/, what Essentia and ONNX Runtime made of a clip of a song (window.f32, mel.f32, audio.f32,
+// frames.f32; emb.f32 for its first four patches 93 frames apart, voice.f32 and speech.f32 for each),
+// and in yamtalk/ (if there) the same of a clip of talk. The models are not in the repository
+// (their licence), so this runs only where they are.
 func refDir(t *testing.T) string {
 	dir := os.Getenv("KANADE_VOCALS_REF")
 	if dir == "" {
@@ -46,14 +45,20 @@ func maxDiff(a, b []float32) (d float64, at int) {
 }
 
 func TestFrontMatchesEssentia(t *testing.T) {
-	for _, c := range []struct {
-		dir        string
-		f          *melFront
-		hop, bands int
-		centred    bool
-	}{{"song", newMelFront(), hopSize, melBands, false}, {"yamnet", newYamFront(), yamHop, yamBands, true}} {
-		t.Run(c.dir, func(t *testing.T) { frontMatches(t, filepath.Join(refDir(t), c.dir), c.f, c.hop, c.bands, c.centred) })
+	for _, clip := range clips(t) {
+		t.Run(clip, func(t *testing.T) {
+			frontMatches(t, filepath.Join(refDir(t), clip), newYamFront(), yamHop, yamBands, true)
+		})
 	}
+}
+
+// clips are the clips there: the song's, and the talk's if made.
+func clips(t *testing.T) []string {
+	out := []string{"yamnet"}
+	if _, err := os.Stat(filepath.Join(refDir(t), "yamtalk")); err == nil {
+		out = append(out, "yamtalk")
+	}
+	return out
 }
 
 func frontMatches(t *testing.T, dir string, f *melFront, hop, bands int, centred bool) {
@@ -106,51 +111,22 @@ func frontMatches(t *testing.T, dir string, f *melFront, hop, bands int, centred
 
 func TestModelMatchesOnnxRuntime(t *testing.T) {
 	root := refDir(t)
-	a, err := LoadAnalyzer(filepath.Join(root, ModelFile), filepath.Join(root, YamnetFile), filepath.Join(root, YamnetHeadFile))
+	a, err := LoadAnalyzer(filepath.Join(root, YamnetFile), filepath.Join(root, YamnetHeadFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, clip := range []string{"song", "talk"} {
-		dir := filepath.Join(root, clip)
-		if _, err := os.Stat(dir); clip != "song" && err != nil {
-			continue
-		}
-		t.Run(clip, func(t *testing.T) { speechMatches(t, a, dir) })
-	}
-	t.Run("yamnet", func(t *testing.T) { voiceMatches(t, a, filepath.Join(root, "yamnet")) })
-}
-
-// speechMatches compares the probability of talk of each patch 128 frames apart.
-func speechMatches(t *testing.T, a *Analyzer, dir string) {
-	frames := readF32(t, filepath.Join(dir, "frames.f32"))
-	speech := readF32(t, filepath.Join(dir, "speech.f32"))
-	w, err := a.worker()
-	if err != nil {
-		t.Fatal(err)
-	}
-	began := time.Now()
-	var worst, mean float64
-	for i := range speech {
-		sp, err := w.speech(frames[i*PatchFrames*melBands : (i+1)*PatchFrames*melBands])
-		if err != nil {
-			t.Fatal(err)
-		}
-		worst = max(worst, math.Abs(float64(sp-speech[i])))
-		mean += float64(sp) / float64(len(speech))
-	}
-	took := time.Since(began)
-	t.Logf("%d patches in %v (%v each); talk (mean %.3f): worst difference %.2g", len(speech), took, took/time.Duration(len(speech)), mean, worst)
-	if worst > 1e-3 {
-		t.Errorf("talk differs by %v", worst)
+	for _, clip := range clips(t) {
+		t.Run(clip, func(t *testing.T) { hearsAsOnnxRuntime(t, a, filepath.Join(root, clip)) })
 	}
 }
 
-// voiceMatches compares YAMNet's embeddings of the first patches and the probability of a voice of
-// each patch 93 frames apart, and the song's score.
-func voiceMatches(t *testing.T, a *Analyzer, dir string) {
+// hearsAsOnnxRuntime compares YAMNet's embeddings of the first patches, and the probabilities of a
+// voice and of speech of each patch 93 frames apart, and the clip's scores.
+func hearsAsOnnxRuntime(t *testing.T, a *Analyzer, dir string) {
 	frames := readF32(t, filepath.Join(dir, "frames.f32"))
 	emb := readF32(t, filepath.Join(dir, "emb.f32"))
 	voice := readF32(t, filepath.Join(dir, "voice.f32"))
+	speech := readF32(t, filepath.Join(dir, "speech.f32"))
 	w, err := a.worker()
 	if err != nil {
 		t.Fatal(err)
@@ -159,31 +135,43 @@ func voiceMatches(t *testing.T, a *Analyzer, dir string) {
 		return frames[i*YamPatchHop*yamBands : (i*YamPatchHop+YamPatch)*yamBands]
 	}
 	for i := range 4 {
-		e, err := w.embed(patch(i))
+		out, err := w.yam.Run(map[string]*Tensor{"melspectrogram:0": {Shape: []int{1, YamPatch, yamBands}, Data: patch(i)}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		d, at := maxDiff(e, emb[i*yamnetSize:(i+1)*yamnetSize])
+		d, at := maxDiff(out["embeddings:0"].Data, emb[i*yamnetSize:(i+1)*yamnetSize])
 		t.Logf("patch %d embeddings: worst difference %.2g at %d (%v)", i, d, at, emb[i*yamnetSize+at])
 		if d > 1e-3 {
 			t.Errorf("patch %d embeddings differ by %v", i, d)
 		}
 	}
 	began := time.Now()
-	var worst float64
-	got := make([]float32, len(voice))
+	var worstVoice, worstSpeech float64
+	gotVoice, gotSpeech := make([]float32, len(voice)), make([]float32, len(voice))
+	var talk, wantTalk int
 	for i := range voice {
-		if got[i], err = w.voice(patch(i)); err != nil {
+		if gotVoice[i], gotSpeech[i], err = w.hear(patch(i)); err != nil {
 			t.Fatal(err)
 		}
-		worst = max(worst, math.Abs(float64(got[i]-voice[i])))
+		worstVoice = max(worstVoice, math.Abs(float64(gotVoice[i]-voice[i])))
+		worstSpeech = max(worstSpeech, math.Abs(float64(gotSpeech[i]-speech[i])))
+		if gotSpeech[i] >= TalkPatch {
+			talk++
+		}
+		if speech[i] >= TalkPatch {
+			wantTalk++
+		}
 	}
 	took := time.Since(began)
-	t.Logf("%d patches in %v (%v each); voice: worst difference %.2g", len(voice), took, took/time.Duration(len(voice)), worst)
-	if worst > 1e-3 {
-		t.Errorf("voice differs by %v", worst)
+	t.Logf("%d patches in %v (%v each); worst difference: voice %.2g, speech %.2g; talk in %d", len(voice), took,
+		took/time.Duration(len(voice)), worstVoice, worstSpeech, talk)
+	if worstVoice > 1e-3 || worstSpeech > 1e-3 {
+		t.Errorf("voice differs by %v, speech by %v", worstVoice, worstSpeech)
 	}
-	if q, want := quantile(got, VoiceQuantile), quantile(append([]float32(nil), voice...), VoiceQuantile); math.Abs(q-want) > 1e-3 {
+	if talk != wantTalk {
+		t.Errorf("talk in %d patches, ONNX Runtime %d", talk, wantTalk)
+	}
+	if q, want := quantile(gotVoice, VoiceQuantile), quantile(append([]float32(nil), voice...), VoiceQuantile); math.Abs(q-want) > 1e-3 {
 		t.Errorf("score %v, ONNX Runtime %v", q, want)
 	}
 }

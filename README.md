@@ -132,7 +132,7 @@ A tag with a hyphen (`v0.2.0-rc1`) is published as a pre-release, which `latest`
 
 [AGPL-3.0](LICENSE). If you run a modified Kanade for other people, offer them its source. The bundled Preact and htm keep their own licenses (`server/internal/web/static/vendor/`).
 
-Vocal detection, when you turn it on, downloads Essentia's YAMNet, its voice/instrumental classifier and Discogs-EffNet (© Music Technology Group, Universitat Pompeu Fabra; Creative Commons Attribution-NonCommercial, for non-commercial use only) from [essentia.upf.edu](https://essentia.upf.edu/models.html) and checks their SHA-256. They are not part of Kanade; Kanade runs them in plain Go, with nothing else to install.
+Vocal detection, when you turn it on, downloads Essentia's YAMNet and its voice/instrumental classifier (© Music Technology Group, Universitat Pompeu Fabra; Creative Commons Attribution-NonCommercial, for non-commercial use only) from [essentia.upf.edu](https://essentia.upf.edu/models.html) and checks their SHA-256. They are not part of Kanade; Kanade runs them in plain Go, with nothing else to install.
 
 ## Design notes
 
