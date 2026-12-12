@@ -56,7 +56,7 @@ export function VocalSettings({ first }) {
   if (!st) return html`<h2 class="section-title">人聲偵測</h2><div class="card pad"><${Spinner} /></div>`;
   const c = st.config || { on: false, threads: 2, lo: 0.92, hi: 0.92, talk: 0.1 };
   const n = st.counts, scan = st.scan || {}, dl = st.download;
-  const songs = n.yes + n.no + n.maybe + n.talk + n.unknown;
+  const songs = n.yes + n.no + n.maybe + n.talk + n.acappella + n.unknown;
   const f = form || { threads: String(c.threads), lo: String(pct(c.lo)), hi: String(pct(c.hi)), talk: String(pct(c.talk)) };
   const num = (k) => Number(f[k]);
   const ok = num('threads') >= 1 && num('threads') <= st.max_threads && num('lo') >= 0 && num('hi') <= 100 && num('lo') <= num('hi')
@@ -79,7 +79,7 @@ export function VocalSettings({ first }) {
   }[scan.reason] || scan.error;
   const field = (k, label, unit, min, max, hint) => html`<${NumberField} label=${label} unit=${unit} min=${min} max=${max} value=${f[k]}
     onInput=${(x) => setForm({ ...f, [k]: x })} hint=${hint} />`;
-  const heading = '門檻改了立即套用，不必重新分析。標題寫著 Instrumental、Off Vocal、カラオケ 等的歌一律算純伴奏。在歌曲或專輯的「⋯」選單可以手動標記，手動標記優先於模型。';
+  const heading = '門檻改了立即套用，不必重新分析。標題寫著 Instrumental、Off Vocal、カラオケ 等的歌一律算純伴奏，寫著 A Cappella 的算清唱。在歌曲或專輯的「⋯」選單可以手動標記，手動標記優先於模型。';
   return html`<${Tip} as="h2" className="section-title" tip=${heading}>人聲偵測<//>
     <div class="card pad settings-form">
       <${Toggle} label="辨識歌曲有沒有人聲" sub=${`在伺服器上逐首分析，用在「只放有人聲的歌」和智慧歌單的「人聲」條件。第一次開啟會下載模型檔（${fmtBytes(st.model_bytes || 0)}），不必安裝其他程式。標成廣播劇或談話的不分析，沒標到的依說話聲認出來。`}
@@ -88,7 +88,7 @@ export function VocalSettings({ first }) {
       ${dl && dl.running && html`<p class="sub">正在下載模型…${dl.size ? ` ${Math.floor((dl.got / dl.size) * 100)}%` : ''}</p>`}
       ${dl && !dl.running && dl.error && html`<p class="hint state-failed">模型下載失敗：${dl.error}。關閉再開啟可以重試。</p>`}
       <div class="measured">
-        <${Tip} as="span" className="sub tip-line" tip=${`還沒分析的歌從${driveOnly() ? ' Google Drive ' : '歌曲所在的位置'}逐首讀取，只讀不存；伺服器啟動一分鐘後與每六小時自動繼續。「說話」是聽起來像廣播劇或談話的音檔，不放進「只放有人聲的歌」，可以用智慧歌單的「人聲：說話」找出來。`}>${songs} 首歌：有人聲 ${n.yes}、純伴奏 ${n.no}、不確定 ${n.maybe}、說話 ${n.talk}、還沒分析 ${n.unknown}${n.set ? `（其中 ${n.set} 首是手動標記）` : ''}${n.failed ? `；${n.failed} 個檔案無法分析` : ''}<//>
+        <${Tip} as="span" className="sub tip-line" tip=${`還沒分析的歌從${driveOnly() ? ' Google Drive ' : '歌曲所在的位置'}逐首讀取，只讀不存；伺服器啟動一分鐘後與每六小時自動繼續。「說話」是聽起來像廣播劇或談話的音檔，「清唱」是標題寫著 A Cappella 的版本，兩者都不放進「只放有人聲的歌」，可以用智慧歌單的「人聲」條件找出來。`}>${songs} 首歌：有人聲 ${n.yes}、純伴奏 ${n.no}、不確定 ${n.maybe}、說話 ${n.talk}、清唱 ${n.acappella}、還沒分析 ${n.unknown}${n.set ? `（其中 ${n.set} 首是手動標記）` : ''}${n.failed ? `；${n.failed} 個檔案無法分析` : ''}<//>
         ${c.on && st.model && (scan.running
           ? html`<button class="btn text" onClick=${() => act(post('/vocals/scan', { run: false }))}>停止</button>`
           : html`${left > 0 && html`<button class="btn text" onClick=${() => act(post('/vocals/scan', { run: true }))}>繼續分析</button>`}
@@ -112,7 +112,7 @@ export function VocalSettings({ first }) {
     </div>`;
 }
 
-const CLASSES = { yes: '有人聲', no: '純伴奏', maybe: '不確定', talk: '說話（廣播劇、談話）', '': '還沒分析' };
+const CLASSES = { yes: '有人聲', no: '純伴奏', maybe: '不確定', talk: '說話（廣播劇、談話）', acappella: '清唱', '': '還沒分析' };
 
 // vocalsDialog shows what a song counts as and why, and lets it be said sung, instrumental or talk.
 // onDone, if given, is called once it is saved.
@@ -137,6 +137,7 @@ function VocalsDialog({ item, close, onDone }) {
   if (v) {
     if (v.kind === 'spoken') why = '廣播劇與談話不分析。';
     else if (v.variant === 'instrumental') why = '標題或版本說明表示這是伴奏版。';
+    else if (v.variant === 'acappella' && v.by === 'title') why = '標題或版本說明表示這是清唱版（A Cappella）：照常隨機播放，但不算有人聲。';
     else if (v.voice != null) {
       why = (v.earlier ? `舊模型判斷有人聲的平均機率 ${pct(v.voice)}%，還沒用新模型重新分析（${pct(v.share)}% 的片段聽得到人聲）`
         : `歌裡最像有人聲的一成片段，模型判斷有人聲的機率 ${pct(v.voice)}%（${pct(v.share)}% 的片段聽得到人聲）`)
@@ -150,7 +151,7 @@ function VocalsDialog({ item, close, onDone }) {
     else if (v.error) why = `模型無法分析：${v.error}`;
     else why = '還沒分析。';
   }
-  const options = [['', '自動判斷'], ['yes', '有人聲'], ['no', '純伴奏'], ['talk', '說話']];
+  const options = [['', '自動判斷'], ['yes', '有人聲'], ['no', '純伴奏'], ['talk', '說話'], ['acappella', '清唱']];
   const tab = rove(options.map(([k]) => k), pick);
   return html`<${Dialog} title=${`人聲判定：${item.title}`} onClose=${close} dirty=${v && pick !== v.set}
     actions=${html`<button class="btn text" onClick=${close}>取消</button>
@@ -183,7 +184,7 @@ function VocalsBatch({ ids, title, close }) {
   // Chosen with buttons, which send no input: changed from what it opened with, it is kept from a tap
   // outside or a back gesture (review #295).
   const dirty = !!n && (pick !== 'no' || onlyNotSure !== n.maybe > 0);
-  const songs = n ? n.yes + n.no + n.maybe + n.talk + n.unknown : 0;
+  const songs = n ? n.yes + n.no + n.maybe + n.talk + n.acappella + n.unknown : 0;
   const only = onlyNotSure && pick !== '' && n && n.maybe > 0;
   const save = () => {
     setBusy(true);
@@ -192,13 +193,13 @@ function VocalsBatch({ ids, title, close }) {
       close();
     }, (err) => { setBusy(false); toast(err.message, 'error'); });
   };
-  const options = [['yes', '有人聲'], ['no', '純伴奏'], ['talk', '說話'], ['', '改回自動判斷']];
+  const options = [['yes', '有人聲'], ['no', '純伴奏'], ['talk', '說話'], ['acappella', '清唱'], ['', '改回自動判斷']];
   const tab = rove(options.map(([k]) => k), pick);
   return html`<${Dialog} title=${`人聲判定：${title}`} onClose=${close} dirty=${dirty}
     actions=${html`<button class="btn text" onClick=${close}>取消</button>
       <button class="btn filled" disabled=${!n || !songs || busy} onClick=${save}>儲存</button>`}>
     ${error ? html`<${ErrorBox} error=${error} />` : !n ? html`<${Spinner} />` : !songs ? html`<p>這些都不是音樂類的歌，不做人聲判定。</p>` : html`
-      <p>${songs} 首歌：有人聲 ${n.yes}、純伴奏 ${n.no}、不確定 ${n.maybe}、說話 ${n.talk}、還沒分析 ${n.unknown}${n.set ? `（其中 ${n.set} 首是手動標記）` : ''}。</p>
+      <p>${songs} 首歌：有人聲 ${n.yes}、純伴奏 ${n.no}、不確定 ${n.maybe}、說話 ${n.talk}、清唱 ${n.acappella}、還沒分析 ${n.unknown}${n.set ? `（其中 ${n.set} 首是手動標記）` : ''}。</p>
       <div class="choices" role="radiogroup" aria-label="標記為" onKeyDown=${radioKeys}>
         ${options.map(([k, text]) => html`<button key=${k} type="button" class="choice" role="radio" aria-checked=${pick === k} tabindex=${tab(k)}
           onClick=${() => setPick(k)}>${text}</button>`)}

@@ -19,13 +19,18 @@ func TestVariant(t *testing.T) {
 		"曲 (ショートバージョン)": VariantShort, "Song (Game Size)": VariantShort,
 		"Instinct": "", "Installation": "", "Short Story": "", "Turn off the light": "", "Off the voice": "",
 		"Karaokee": "", "TVアニメ主題歌": "", "Television": "", "Shortcake": "", "ショート": "", "": "",
+		// a cappellas, written as the library has them, and words like them that are not
+		"Song (A Cappella)": VariantAcappella, "Song (Acapella)": VariantAcappella, "Song - a capella -": VariantAcappella,
+		"Song (Acappella Version)": VariantAcappella, "Song (Acappela)": VariantAcappella, "曲 (アカペラ)": VariantAcappella,
+		"Song [A-Cappella]": VariantAcappella, "Song (Accapella)": VariantAcappella, "Song (Accappella)": VariantAcappella, "Song (Instrumental) (A Cappella Mix)": VariantInstrumental,
+		"Acapulco": "", "Cappella": "", "Capella Song": "", "無伴奏チェロ組曲": VariantInstrumental, // 無伴奏 is no a cappella
 	}
 	for title, want := range cases {
 		if got := Variant(title, ""); got != want {
 			t.Errorf("%q: %q, want %q", title, got, want)
 		}
 	}
-	if Variant("Song", "Off vocal") != VariantInstrumental || Variant("Song", "Live") != "" {
+	if Variant("Song", "Off vocal") != VariantInstrumental || Variant("Song", "Live") != "" || Variant("Song", "A Cappella") != VariantAcappella {
 		t.Error("the version note is not read")
 	}
 }
@@ -105,5 +110,89 @@ func TestVariantsKeptAndShuffled(t *testing.T) {
 	}
 	if n != 2 {
 		t.Fatalf("the album says %d variants", n)
+	}
+}
+
+// An a cappella (Leo, 2026-12-12) is told by its title, whatever the model made of it (a rap's
+// sounds like talk): neither sung nor talk. Shuffling plain keeps it, as any song of music; only
+// the sung leave it out. The user's word comes first, and the user can say a song is one.
+func TestAcappella(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	t.Cleanup(func() { SetVocalThresholds(DefaultVocalThresholds) })
+	SetVocalThresholds(DefaultVocalThresholds)
+	pub := func(sha, title string) (track, asset int64) {
+		t.Helper()
+		a := verifiedAsset(t, s, sha)
+		p, err := s.Publish(ctx, a, EntryInput{Title: title, Artist: "A", Album: "Single"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.TrackID, a
+	}
+	sung, sungA := pub("a1", "Night Ferry")
+	rap, rapA := pub("a2", "Night Ferry (A Cappella)")
+	marked, markedA := pub("a3", "Paper Window (Vocal Only)")
+	for _, sc := range []struct {
+		asset int64
+		score VocalScore
+	}{{sungA, VocalScore{Voice: 0.99, Share: 0.9}}, {rapA, VocalScore{Voice: 0.97, Share: 0.9, Speech: 0.8, Talk: 0.85}},
+		{markedA, VocalScore{Voice: 0.98, Share: 0.9, Speech: 0.6, Talk: 0.7}}} {
+		if err := s.SetVocals(ctx, sc.asset, sc.score, "m"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	class := func(id int64) string {
+		t.Helper()
+		v, err := s.TrackVocals(ctx, id)
+		if err != nil || v == nil {
+			t.Fatal(v, err)
+		}
+		return v.Class + ":" + v.By
+	}
+	if c := class(rap); c != VocalsAcappella+":"+VocalsByTitle {
+		t.Errorf("the a cappella: %s", c)
+	}
+	if c := class(marked); c != VocalsTalk+":"+VocalsByModel {
+		t.Errorf("one the title does not tell: %s", c)
+	}
+	if ok, err := s.SetTrackVocals(ctx, marked, VocalsAcappella); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if c := class(marked); c != VocalsAcappella+":"+VocalsByUser {
+		t.Errorf("said an a cappella: %s", c)
+	}
+	c, err := s.VocalCounts(ctx, "m")
+	if err != nil || c.Yes != 1 || c.Acappella != 2 || c.Talk != 0 {
+		t.Errorf("counts: %+v %v", c, err)
+	}
+	seen := map[int64]bool{}
+	for range 30 {
+		list, err := s.RandomTracks(ctx, 5, "music", true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range list {
+			seen[it.ID] = true
+		}
+	}
+	if len(seen) != 3 {
+		t.Errorf("plain shuffle: %v, want all three", seen)
+	}
+	for range 10 {
+		list, _ := s.Random(ctx, RandomQuery{N: 5, Kind: "music", Vocals: []string{VocalsYes, VocalsMaybe, VocalsUnknown}})
+		if len(list) != 1 || list[0].ID != sung {
+			t.Fatalf("sung only: %+v", list)
+		}
+	}
+	r := Rules{Match: "all", Conditions: []Condition{{Field: "vocals", Op: "is", Value: VocalsAcappella}}, Sort: "album"}
+	if list, _, err := s.SmartTracks(ctx, r, nil, 0); err != nil || len(list) != 2 {
+		t.Errorf("a smart playlist of a cappellas: %d %v", len(list), err)
+	}
+	if ok, err := s.SetTrackVocals(ctx, rap, VocalsYes); !ok || err != nil || class(rap) != VocalsYes+":"+VocalsByUser {
+		t.Errorf("the user's word first: %s %v", class(rap), err)
+	}
+	if _, err := s.SetTrackVocals(ctx, sung, VocalsMaybe); err == nil {
+		t.Error("not sure is the model's, not the user's")
 	}
 }

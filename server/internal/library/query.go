@@ -143,7 +143,7 @@ type Entry struct {
 	Artist  string     `json:"artist"`
 	Version string     `json:"version,omitempty"`
 	Kind    string     `json:"kind"`
-	Variant string     `json:"variant,omitempty"` // instrumental | short (Variant)
+	Variant string     `json:"variant,omitempty"` // instrumental | short | acappella (Variant)
 	Asset   AssetBrief `json:"asset"`
 	// Works says what the song is to works (review #94).
 	Works []TrackWork `json:"works,omitempty"`
@@ -233,7 +233,7 @@ type TrackItem struct {
 	AlbumID int64      `json:"album_id,omitempty"`
 	CoverID int64      `json:"cover_id,omitempty"`
 	Kind    string     `json:"kind"`              // music | spoken
-	Variant string     `json:"variant,omitempty"` // instrumental | short (Variant)
+	Variant string     `json:"variant,omitempty"` // instrumental | short | acappella (Variant)
 	Asset   AssetBrief `json:"asset"`             // the track's first verified file
 	As      string     `json:"as,omitempty"`      // on an artist's page: the character it voiced in this song
 }
@@ -714,7 +714,7 @@ func (s *Store) TrackBySameAudio(ctx context.Context, audioMD5 string) (string, 
 // as likely as any other, whatever album or how many versions it has; only songs with a playable
 // file; of kind (music or spoken, "" both); leaving out not (the songs just played) unless that
 // leaves nothing to play. Plain leaves out instrumentals and shortened versions (Variant) as well,
-// unless they are all there is.
+// not a cappellas, unless they are all there is.
 func (s *Store) RandomTracks(ctx context.Context, n int, kind string, plain bool, not []int64) ([]TrackItem, error) {
 	return s.Random(ctx, RandomQuery{N: n, Kind: kind, Plain: plain, Not: not})
 }
@@ -735,7 +735,7 @@ func (s *Store) Random(ctx context.Context, rq RandomQuery) ([]TrackItem, error)
 	// pick picks songs at random, leaving out those of not, or only among those of only.
 	pick := func(not, only []int64) ([]any, error) {
 		args := []any{kind, kind, plain}
-		q := `SELECT t.id FROM tracks t WHERE (? = '' OR t.kind = ?) AND (NOT ? OR t.variant = '') AND EXISTS (SELECT 1 FROM track_assets ta
+		q := `SELECT t.id FROM tracks t WHERE (? = '' OR t.kind = ?) AND (NOT ? OR t.variant NOT IN ('instrumental', 'short')) AND EXISTS (SELECT 1 FROM track_assets ta
 			JOIN assets a ON a.id = ta.asset_id WHERE ta.track_id = t.id AND a.state = 'verified')`
 		if len(rq.Vocals) > 0 {
 			class, cargs := vocalsSQL(false)

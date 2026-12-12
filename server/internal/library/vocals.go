@@ -12,8 +12,8 @@ import (
 )
 
 // Vocals: whether a song has a singing voice, for shuffling and smart playlists. A song is, in this
-// order: what the user said of it; instrumental when its title or version note says so (Variant);
-// as the models scored the file it plays: talk (a drama or a talk not marked as one) when enough of
+// order: what the user said of it; instrumental, or an a cappella, when its title or version note
+// says so (Variant); as the models scored the file it plays: talk (a drama or a talk not marked as one) when enough of
 // it sounds like talk; else by its voice score (from 0 to 1): sung from the upper threshold up,
 // instrumental below the lower one; between them, where the model is not sure, sung when an album of
 // it has an instrumental of it (the same title, TitleKey) or it has lyrics; if set (Album), as most
@@ -24,12 +24,15 @@ const (
 	VocalsMaybe   = "maybe" // the model is not sure
 	VocalsTalk    = "talk"  // talking, not singing: a drama or a talk among the music
 	VocalsUnknown = ""      // not analyzed
+	// VocalsAcappella is an a cappella: the voice alone, of music, not sung for shuffling (Leo,
+	// 2026-12-12); rap a cappellas sound like talk to the model, so it goes by the title (Variant).
+	VocalsAcappella = "acappella"
 )
 
 // Why a song is what it is (TrackVocals.By).
 const (
 	VocalsByUser   = "user"   // the user said so
-	VocalsByTitle  = "title"  // its title or version note says it is an instrumental
+	VocalsByTitle  = "title"  // its title or version note says it is an instrumental, or an a cappella
 	VocalsByModel  = "model"  // the model's scores, by the thresholds
 	VocalsByTwin   = "twin"   // the model is not sure; an album of it has its instrumental
 	VocalsByLyrics = "lyrics" // the model is not sure; it has lyrics
@@ -140,7 +143,7 @@ func vocalsSQL(by bool) (string, []any) {
 			return `t.id IN (SELECT o.track_id FROM (SELECT track_id, min(album_id) AS album_id FROM album_entries
 				GROUP BY track_id HAVING count(DISTINCT album_id) = 1) o
 				JOIN (SELECT album_id, sum(c = 'yes') AS yes, sum(c = 'no') AS no FROM (SELECT DISTINCT e.album_id, u.id, ` + told + ` AS c
-						FROM album_entries e JOIN tracks u ON u.id = e.track_id WHERE u.kind = 'music' AND u.variant != 'instrumental')
+						FROM album_entries e JOIN tracks u ON u.id = e.track_id WHERE u.kind = 'music' AND u.variant NOT IN ('instrumental', 'acappella'))
 					WHERE c IN ('yes', 'no') GROUP BY album_id) v ON v.album_id = o.album_id
 				WHERE v.yes + v.no >= ` + from + ` AND v.` + class + ` >= ` + share + ` * (v.yes + v.no))`
 		}
@@ -151,7 +154,7 @@ func vocalsSQL(by bool) (string, []any) {
 			FROM (SELECT DISTINCT u.id, ` + told + ` AS c
 				FROM album_entries e JOIN album_entries f ON f.album_id = e.album_id AND f.track_id != e.track_id
 				JOIN tracks u ON u.id = f.track_id
-				WHERE e.track_id = t.id AND u.kind = 'music' AND u.variant != 'instrumental')
+				WHERE e.track_id = t.id AND u.kind = 'music' AND u.variant NOT IN ('instrumental', 'acappella'))
 			WHERE c IN ('yes', 'no'))`
 		album := `CASE WHEN ` + votes("yes") + ` THEN 'yes' WHEN ` + votes("no") + ` THEN 'no'
 			WHEN (SELECT count(DISTINCT album_id) FROM album_entries WHERE track_id = t.id) > 1 THEN ` + several + ` END`
@@ -168,6 +171,7 @@ func vocalsSQL(by bool) (string, []any) {
 		CROSS JOIN tracks x WHERE u.variant = 'instrumental' AND u.title_key != '' AND f.track_id = u.id
 		AND e.album_id = f.album_id AND e.track_id != u.id AND x.id = e.track_id AND x.title_key = u.title_key)`
 	q := `(CASE WHEN t.vocals != '' THEN ` + user + ` WHEN t.variant = 'instrumental' THEN ` + is(VocalsNo, VocalsByTitle) + `
+	WHEN t.variant = 'acappella' THEN ` + is(VocalsAcappella, VocalsByTitle) + `
 	ELSE coalesce((SELECT CASE WHEN v.talk >= ? THEN ` + is(VocalsTalk, VocalsByModel) + `
 		WHEN v.voice >= ` + cut("v") + ` THEN ` + is(VocalsYes, VocalsByModel) + ` WHEN v.voice < ` + cut("v") + ` THEN ` + is(VocalsNo, VocalsByModel) + `
 		WHEN t.title_key != '' AND ` + twins + ` THEN ` + is(VocalsYes, VocalsByTwin) + `
@@ -178,9 +182,15 @@ func vocalsSQL(by bool) (string, []any) {
 }
 
 // ValidVocals reports whether v names a class (VocalsYes, VocalsNo, VocalsMaybe, VocalsTalk,
-// VocalsUnknown).
+// VocalsAcappella, VocalsUnknown).
 func ValidVocals(v string) bool {
-	return v == VocalsYes || v == VocalsNo || v == VocalsMaybe || v == VocalsTalk || v == VocalsUnknown
+	return v == VocalsYes || v == VocalsNo || v == VocalsMaybe || v == VocalsTalk || v == VocalsAcappella || v == VocalsUnknown
+}
+
+// settable reports whether v is what a user can say a song is (or "", leaving it to the title and
+// the model).
+func settable(v string) bool {
+	return v == VocalsYes || v == VocalsNo || v == VocalsTalk || v == VocalsAcappella || v == ""
 }
 
 // VocalScore is what the models made of a file: its probability of a voice (YAMNet's 90th
@@ -252,13 +262,14 @@ func (s *Store) Unanalyzed(ctx context.Context, after int64, limit int, failed b
 
 // VocalCounts is how the songs of music are told apart now.
 type VocalCounts struct {
-	Yes     int `json:"yes"`
-	No      int `json:"no"`
-	Maybe   int `json:"maybe"`
-	Talk    int `json:"talk"` // sounding like talk though marked as music
-	Unknown int `json:"unknown"`
-	Set     int `json:"set"`    // by the user
-	Failed  int `json:"failed"` // files the model could not analyze
+	Yes       int `json:"yes"`
+	No        int `json:"no"`
+	Maybe     int `json:"maybe"`
+	Talk      int `json:"talk"` // sounding like talk though marked as music
+	Acappella int `json:"acappella"`
+	Unknown   int `json:"unknown"`
+	Set       int `json:"set"`    // by the user
+	Failed    int `json:"failed"` // files the model could not analyze
 }
 
 func (s *Store) VocalCounts(ctx context.Context, model string) (VocalCounts, error) {
@@ -287,6 +298,8 @@ func (s *Store) VocalCounts(ctx context.Context, model string) (VocalCounts, err
 			c.Maybe += n
 		case VocalsTalk:
 			c.Talk += n
+		case VocalsAcappella:
+			c.Acappella += n
 		default:
 			c.Unknown += n
 		}
@@ -302,8 +315,8 @@ func (s *Store) VocalCounts(ctx context.Context, model string) (VocalCounts, err
 type TrackVocals struct {
 	Class   string   `json:"class"`           // VocalsYes...: as it counts now
 	By      string   `json:"by"`              // why (VocalsByUser...); "" when not known
-	Set     string   `json:"set"`             // what the user said: '', yes, no or talk
-	Variant string   `json:"variant"`         // instrumental | short, from the title
+	Set     string   `json:"set"`             // what the user said: '', yes, no, talk or acappella
+	Variant string   `json:"variant"`         // instrumental | short | acappella, from the title
 	Voice   *float64 `json:"voice,omitempty"` // the model's score of the file it plays
 	Share   *float64 `json:"share,omitempty"`
 	Speech  *float64 `json:"speech,omitempty"`
@@ -341,11 +354,12 @@ func (s *Store) TrackVocals(ctx context.Context, trackID int64) (*TrackVocals, e
 	return &v, nil
 }
 
-// SetTrackVocals says a song is sung (VocalsYes), instrumental (VocalsNo) or talk (VocalsTalk), or
-// leaves it to the title and the model again (”). False when there is no such song.
+// SetTrackVocals says a song is sung (VocalsYes), instrumental (VocalsNo), talk (VocalsTalk) or an
+// a cappella (VocalsAcappella), or leaves it to the title and the model again (”). False when there
+// is no such song.
 func (s *Store) SetTrackVocals(ctx context.Context, trackID int64, v string) (bool, error) {
-	if v != VocalsYes && v != VocalsNo && v != VocalsTalk && v != "" {
-		return false, invalid("vocals is yes, no, talk or empty")
+	if !settable(v) {
+		return false, invalid("vocals is yes, no, talk, acappella or empty")
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE tracks SET vocals = ? WHERE id = ?`, v, trackID)
 	if err != nil {
@@ -387,6 +401,8 @@ func (s *Store) TracksVocalCounts(ctx context.Context, ids []int64) (VocalCounts
 			c.Maybe += n
 		case VocalsTalk:
 			c.Talk += n
+		case VocalsAcappella:
+			c.Acappella += n
 		default:
 			c.Unknown += n
 		}
@@ -394,12 +410,12 @@ func (s *Store) TracksVocalCounts(ctx context.Context, ids []int64) (VocalCounts
 	return c, rows.Err()
 }
 
-// SetTracksVocals says songs ids of music are sung, instrumental or talk, or leaves them to their
-// titles and the model again (as SetTrackVocals); with onlyNotSure, only those the model is not
+// SetTracksVocals says songs ids of music are sung, instrumental, talk or a cappellas, or leaves
+// them to their titles and the model again (as SetTrackVocals); with onlyNotSure, only those the model is not
 // sure of now. It reports how many it changed.
 func (s *Store) SetTracksVocals(ctx context.Context, ids []int64, v string, onlyNotSure bool) (int, error) {
-	if v != VocalsYes && v != VocalsNo && v != VocalsTalk && v != "" {
-		return 0, invalid("vocals is yes, no, talk or empty")
+	if !settable(v) {
+		return 0, invalid("vocals is yes, no, talk, acappella or empty")
 	}
 	if len(ids) == 0 || len(ids) > maxVocalsBatch {
 		return 0, invalid("from 1 to %d songs", maxVocalsBatch)

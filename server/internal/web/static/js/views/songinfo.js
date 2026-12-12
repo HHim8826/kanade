@@ -21,9 +21,9 @@ export function songInfo(item) {
 
 const pct = (v) => `${Math.round(v * 100)}%`;
 const day = (ms) => (ms ? new Date(ms).toLocaleString('zh-TW', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '');
-const CLASSES = { yes: '有人聲', no: '純伴奏', maybe: '不確定', talk: '說話（廣播劇、談話）', '': '還沒分析' };
+const CLASSES = { yes: '有人聲', no: '純伴奏', maybe: '不確定', talk: '說話（廣播劇、談話）', acappella: '清唱', '': '還沒分析' };
 const BY = {
-  user: '手動標記', title: '標題或版本說明是伴奏版', model: '模型分數對照門檻', twin: '模型不確定；同一張專輯有它的伴奏版',
+  user: '手動標記', title: '標題或版本說明（伴奏版或清唱版）', model: '模型分數對照門檻', twin: '模型不確定；同一張專輯有它的伴奏版',
   lyrics: '模型不確定；有歌詞', album: '模型不確定；跟著同一張專輯的多數',
 };
 const ROLES = { artist: '歌手', voice: '配音', composer: '作曲', lyricist: '作詞', arranger: '編曲' };
@@ -81,7 +81,7 @@ function Song({ info, onAway }) {
     ${Row('也叫', (info.aliases || []).join('、'), 'break')}
     ${Row('版本說明', info.version)}
     ${Row('類型', info.kind === 'spoken' ? '廣播劇、談話' : '音樂')}
-    ${Row('版本', { instrumental: '伴奏版', short: '短版（TV size）' }[info.variant])}
+    ${Row('版本', { instrumental: '伴奏版', short: '短版（TV size）', acappella: '清唱版（A Cappella）' }[info.variant])}
     ${Row('收錄', info.entries.length > 0 && html`${info.entries.map((e, i) => html`${i ? '、' : ''}${link('album/' + e.album_id, e.album)}${e.track_no ? `（${e.disc_no > 1 ? `第 ${e.disc_no} 片` : ''}第 ${e.track_no} 首）` : ''}`)}`, 'break')}
     ${Row('作品', info.works.length > 0 && html`${info.works.map((w, i) => html`${i ? '、' : ''}${link('work/' + w.id, w.name)}${w.use ? `（${useNames[w.use] || w.use}）` : w.album ? '（專輯的作品）' : ''}`)}`, 'break')}
     ${Row('分類', info.categories.map((c) => c.name).join('、'))}

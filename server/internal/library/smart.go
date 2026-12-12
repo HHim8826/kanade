@@ -124,7 +124,7 @@ func (r *Rules) where(now int64) (string, []any, error) {
 			if v == "unknown" {
 				v = VocalsUnknown
 			} else if v == VocalsUnknown || !ValidVocals(v) {
-				return "", nil, invalid("vocals is yes, no, maybe, talk or unknown")
+				return "", nil, invalid("vocals is yes, no, maybe, talk, acappella or unknown")
 			}
 			class, cargs := vocalsSQL(false)
 			q = class + ` = ?`

@@ -345,7 +345,7 @@ function PlaybackSettings() {
       ${choices('循環', [['off', '不循環'], ['all', '列表循環'], ['one', '單曲循環']], s.repeat, (k) => setMode(modeOf(s.shuffle, k)), '和播放列的按鈕相同。')}
       <${Toggle} label="隨機播放時略過伴奏與短版" sub="標題或版本寫著 Instrumental、Off Vocal、カラオケ、TV size、Short ver. 等的歌不會被抽到；整個佇列都是這種歌時照常播放。下次隨機播放起生效。"
         checked=${s.plain} onChange=${(on) => setPrefs({ plain: on })} />
-      <${Toggle} label="全曲庫隨機播放只放有人聲的歌" sub="依「人聲偵測」的結果、標題和你在歌曲選單的標記；廣播劇與談話不放。播完後自動接續也照這個挑。沒有符合的歌時照常播放。"
+      <${Toggle} label="全曲庫隨機播放只放有人聲的歌" sub="依「人聲偵測」的結果、標題和你在歌曲選單的標記；廣播劇、談話與清唱版不放。播完後自動接續也照這個挑。沒有符合的歌時照常播放。"
         checked=${s.sung} onChange=${(on) => setPrefs({ sung: on })} />
       ${s.sung && html`<div class="sub-toggles">
         <${Toggle} label="也放不確定的歌" sub="人聲偵測判斷介於兩個門檻之間的歌。" checked=${s.sungMaybe} onChange=${(on) => setPrefs({ sungMaybe: on })} />

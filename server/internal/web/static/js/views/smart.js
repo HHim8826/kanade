@@ -15,7 +15,7 @@ export const fields = [
   ['vocals', '人聲'],
 ];
 // What a song is, by vocal detection, its title and what was said of it (views/vocals.js).
-const vocalClasses = [['yes', '有人聲'], ['no', '純伴奏'], ['maybe', '不確定'], ['talk', '說話（廣播劇、談話）'], ['unknown', '還沒分析']];
+const vocalClasses = [['yes', '有人聲'], ['no', '純伴奏'], ['maybe', '不確定'], ['talk', '說話（廣播劇、談話）'], ['acappella', '清唱'], ['unknown', '還沒分析']];
 const ops = {
   category: [['is', '在其中之一'], ['not', '不在']], album: [['is', '是其中之一'], ['not', '不是']],
   artist: [['contains', '包含'], ['not', '不包含']], composer: [['contains', '包含'], ['not', '不包含']],

@@ -694,11 +694,12 @@ function endRadio() {
 }
 
 // shuffleRest is the rest of a list after first, in random order: without instrumentals and
-// shortened versions with the plain preference, unless the list has nothing else. The list itself
-// (original) keeps them, for when shuffle is turned off.
+// shortened versions with the plain preference (a cappellas are kept), unless the list has nothing
+// else. The list itself (original) keeps them, for when shuffle is turned off.
+const offPlain = (q) => q.variant === 'instrumental' || q.variant === 'short';
 function shuffleRest(list, first) {
-  const plain = player.get().plain && list.some((q) => !q.variant);
-  return shuffled(list.filter((q) => q !== first && !(plain && q.variant)));
+  const plain = player.get().plain && list.some((q) => !offPlain(q));
+  return shuffled(list.filter((q) => q !== first && !(plain && offPlain(q))));
 }
 
 export function shuffled(items) {

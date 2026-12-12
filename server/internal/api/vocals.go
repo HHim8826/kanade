@@ -116,8 +116,8 @@ func (s *Server) trackVocals(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
-// setTrackVocals says a song is sung ("yes"), instrumental ("no") or talk ("talk"), or leaves it to
-// its title and the model again ("").
+// setTrackVocals says a song is sung ("yes"), instrumental ("no"), talk ("talk") or an a cappella
+// ("acappella"), or leaves it to its title and the model again ("").
 func (s *Server) setTrackVocals(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {

@@ -11,10 +11,13 @@ import (
 )
 
 // Variants: a song that is another's instrumental, or a shortened one (TV size), as its title or
-// version note says. Many albums of anime songs end with them; shuffling can leave them out.
+// version note says. Many albums of anime songs end with them; shuffling can leave them out. Or its
+// a cappella (the voice alone): a song of music, shuffled as any, but not sung for the vocals (Leo,
+// 2026-12-12: rap a cappellas sound like talk to the model, and are not what the sung are for).
 const (
 	VariantInstrumental = "instrumental"
 	VariantShort        = "short"
+	VariantAcappella    = "acappella"
 )
 
 const instrumentalWords = `\binst(?:rumental)?\b|\boff[\s_.-]*vo(?:cal|\.|\b)|\bwithout[\s_-]*vocals?\b|` +
@@ -22,6 +25,7 @@ const instrumentalWords = `\binst(?:rumental)?\b|\boff[\s_.-]*vo(?:cal|\.|\b)|\b
 
 var (
 	instrumental = regexp.MustCompile(`(?i)` + instrumentalWords)
+	acappella    = regexp.MustCompile(`(?i)\ba[\s_.-]*c+ap+el+a\b|アカペラ`) // not 無伴奏: a cello's too
 	// an instrumental's note in a title: in brackets, after a dash or a tilde, or just the words
 	// (with a "version" after them)
 	noteGroup = regexp.MustCompile(`[(\[{【〔〈《「『]([^)\]}】〕〉》」』]*)[)\]}】〕〉》」』]`)
@@ -38,12 +42,15 @@ var (
 		`\bshort[\s_.-]*(?:ver(?:sion)?\b|size\b|edit\b)|ショート[\s・]*(?:ver|バージョン|サイズ)|\b(?:movie|game|anime)[\s_.-]*size\b`)
 )
 
-// Variant is what a song is by its title and version note: VariantInstrumental, VariantShort or "".
+// Variant is what a song is by its title and version note: VariantInstrumental, VariantAcappella,
+// VariantShort or "".
 func Variant(title, version string) string {
 	s := norm.NFKC.String(title + "\n" + version)
 	switch {
 	case instrumental.MatchString(s):
 		return VariantInstrumental
+	case acappella.MatchString(s):
+		return VariantAcappella
 	case short.MatchString(s):
 		return VariantShort
 	}
@@ -124,7 +131,7 @@ func setVariant(ctx context.Context, tx *sql.Tx, id int64) error {
 
 // variantsVersion changes whenever Variant or TitleKey does; EnsureVariants then tells every song
 // again.
-const variantsVersion = "2"
+const variantsVersion = "3"
 
 // EnsureVariants tells every song's variant when Variant has changed since it last did (and the
 // first time, for the songs from before variants).
