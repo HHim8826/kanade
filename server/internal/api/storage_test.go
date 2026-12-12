@@ -525,18 +525,23 @@ func TestSongKeptByCopies(t *testing.T) {
 	}
 	scan := func(id int64) {
 		t.Helper()
+		// Done once this scan has said what it found (not before it began: the machine may be busy)
+		// and its files are imported.
+		s.db.Exec(`UPDATE stores SET scan = NULL WHERE id = ?`, id)
 		if rec := do(t, h, "POST", fmt.Sprintf("/api/v1/storage/%d/scan", id), token, nil); rec.Code != http.StatusAccepted {
 			t.Fatalf("scan: %d %s", rec.Code, rec.Body)
 		}
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-			var busy int
-			s.db.QueryRow(`SELECT count(*) FROM source_files WHERE state = 'queued'`).Scan(&busy)
+			var busy int // a question not answered (the database busy) is no answer
+			err := s.db.QueryRow(`SELECT (SELECT count(*) FROM source_files WHERE state = 'queued')
+				+ (SELECT count(*) FROM import_batches WHERE state NOT IN ('done', 'canceled'))
+				+ (SELECT count(*) FROM stores WHERE id = ? AND coalesce(scan, '') = '')`, id).Scan(&busy)
 			v := decode[storageView](t, do(t, h, "GET", "/api/v1/storage", token, nil).Body)
 			running := false
 			for _, st := range v.Stores {
 				running = running || st.Running
 			}
-			if !running && busy == 0 {
+			if err == nil && !running && busy == 0 {
 				return
 			}
 			if time.Now().After(deadline) {
@@ -560,7 +565,11 @@ func TestSongKeptByCopies(t *testing.T) {
 	var track int64
 	s.db.QueryRow(`SELECT id FROM tracks`).Scan(&track)
 	if songs() != 1 || track == 0 || plays(track) != 200 {
-		t.Fatalf("imported: %d songs, playing %d", songs(), plays(track))
+		var files, batches, said string
+		s.db.QueryRow(`SELECT group_concat(key || '=' || state, ' ') FROM source_files`).Scan(&files)
+		s.db.QueryRow(`SELECT group_concat(id || '=' || state, ' ') FROM import_batches`).Scan(&batches)
+		s.db.QueryRow(`SELECT coalesce(scan, '') FROM stores WHERE id = ?`, one).Scan(&said)
+		t.Fatalf("imported: %d songs, playing %d; files %s; batches %s; scan %s", songs(), plays(track), files, batches, said)
 	}
 	do(t, h, "PUT", fmt.Sprintf("/api/v1/favorites/tracks/%d", track), token, nil)
 	var first string

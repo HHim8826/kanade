@@ -191,6 +191,12 @@ func serve(ctx context.Context, cfg config.Config, args []string) error {
 	if err := lib.BackfillListening(ctx); err != nil { // plays from before the listening spans (review #93)
 		return err
 	}
+	// lyrics tags that hold a web page or a download site's notes, kept before Kanade knew them
+	if n, err := lib.ForgetNotLyrics(ctx); err != nil {
+		return err
+	} else if n > 0 {
+		log.Info("let go of lyrics that are not lyrics", "songs", n)
+	}
 	store := &settings.Store{DB: d}
 	named, err := site.Open(ctx, d)
 	if err != nil {

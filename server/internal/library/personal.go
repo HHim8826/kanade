@@ -420,7 +420,7 @@ func (s *Store) SetLyrics(ctx context.Context, trackID int64, source, text strin
 		_, err := s.db.ExecContext(ctx, `DELETE FROM lyrics WHERE track_id = ?`, trackID)
 		return true, err
 	}
-	if text == "" {
+	if text == "" || source != LyricsManual && NotLyrics(text) { // a web page in a tag, say: not kept
 		return false, nil
 	}
 	synced := IsSynced(text)
