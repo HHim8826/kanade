@@ -1,7 +1,7 @@
-// Package vocals tells whether songs have a singing voice: Essentia's Discogs-EffNet and its
-// voice/instrumental classifier (MTG, Universitat Pompeu Fabra; CC BY-NC-SA 4.0), run in plain Go
-// on the audio FFmpeg decodes. The models (18.5 MB) are not part of Kanade: they are downloaded
-// when the detection is turned on, and checked against their SHA-256.
+// Package vocals tells whether songs have a singing voice, and whether they are talk: Essentia's
+// YAMNet with its voice/instrumental classifier, and Discogs-EffNet (MTG, Universitat Pompeu Fabra;
+// CC BY-NC-SA 4.0), run in plain Go on the audio FFmpeg decodes. The models (33.4 MB) are not part
+// of Kanade: they are downloaded when the detection is turned on, and checked against their SHA-256.
 //
 // Each file is scored once: from the stream cache once playing has cached it whole (nothing more to
 // read), and by a scan of the library (at start, every Every, and when asked), streamed from Drive
@@ -40,9 +40,14 @@ var Files = []struct {
 }{
 	{ModelFile, "https://essentia.upf.edu/models/feature-extractors/discogs-effnet/" + ModelFile,
 		"a280825b334797cf677939db8cd5762c0392aedd0ca6415dbc1cd083f045e43c", 18027718},
-	{HeadFile, "https://essentia.upf.edu/models/classification-heads/voice_instrumental/" + HeadFile,
-		"20155e4c439714b0c45c08644b73c8e12d9dccb173bd4ab9934bf1e5aee837ca", 514114},
+	{YamnetFile, "https://essentia.upf.edu/models/audio-event-recognition/yamnet/" + YamnetFile,
+		"9bc15ac91426e431527196ee6663de78dffcc7db53ac002d5afbda61429b456f", 14934724},
+	{YamnetHeadFile, "https://essentia.upf.edu/models/classification-heads/voice_instrumental/" + YamnetHeadFile,
+		"f619b35a95a44d8c3ec27a205d4c93ec988401fca443ff552ed007b3f1c018a0", 411715},
 }
+
+// earlierFiles are model files no longer used: deleted.
+var earlierFiles = []string{"voice_instrumental-discogs-effnet-1.onnx"}
 
 // Source opens a byte range of a stored file; end < 0 means to the end (the stream cache's source).
 type Source interface {
@@ -83,17 +88,34 @@ type Config struct {
 	Album   bool    `json:"album"`   // a song not told goes with most of its album
 }
 
-func (c Config) thresholds() library.VocalThresholds {
-	return library.VocalThresholds{Lo: c.Lo, Hi: c.Hi, Talk: c.Talk, Album: c.Album}
+// thresholds are c's for the library: the scores of the model before go by what was set for it.
+func (s *Service) thresholds(ctx context.Context, c Config) library.VocalThresholds {
+	earlier := library.EarlierVocalCuts
+	if s.DB != nil {
+		lo, err1 := strconv.ParseFloat(s.setting(ctx, keyEarlierLo), 64)
+		hi, err2 := strconv.ParseFloat(s.setting(ctx, keyEarlierHi), 64)
+		if c := (library.VocalCuts{Lo: lo, Hi: hi}); err1 == nil && err2 == nil && c.Valid() {
+			earlier = c
+		}
+	}
+	return library.VocalThresholds{Lo: c.Lo, Hi: c.Hi, Talk: c.Talk, Album: c.Album, Model: ModelName, Earlier: earlier}
+}
+
+func (s *Service) setting(ctx context.Context, key string) string {
+	v, _ := db.GetSetting(ctx, s.DB, key)
+	return v
 }
 
 const (
 	keyOn      = "vocals.on"
 	keyThreads = "vocals.threads"
-	keyLo      = "vocals.lo"
-	keyHi      = "vocals.hi"
+	keyLo      = "vocals.yamnet.lo" // YAMNet's (ModelName)
+	keyHi      = "vocals.yamnet.hi"
 	keyTalk    = "vocals.talk"
 	keyAlbum   = "vocals.album"
+	// The thresholds set for the model before (EarlierModel): its scores go by them until made again.
+	keyEarlierLo = "vocals.lo"
+	keyEarlierHi = "vocals.hi"
 )
 
 // MaxThreads is the most goroutines a song's patches are shared by: this machine's cores.
@@ -146,7 +168,7 @@ func (s *Service) Config(ctx context.Context) Config {
 	if s.DB == nil {
 		return c
 	}
-	get := func(k string) string { v, _ := db.GetSetting(ctx, s.DB, k); return v }
+	get := func(k string) string { return s.setting(ctx, k) }
 	c.On = get(keyOn) == "on"
 	c.Album = get(keyAlbum) == "on"
 	if n, err := strconv.Atoi(get(keyThreads)); err == nil && n >= 1 {
@@ -165,7 +187,7 @@ func (s *Service) Config(ctx context.Context) Config {
 
 // Apply has the library count songs by the thresholds set: at start.
 func (s *Service) Apply(ctx context.Context) {
-	library.SetVocalThresholds(s.Config(ctx).thresholds())
+	library.SetVocalThresholds(s.thresholds(ctx, s.Config(ctx)))
 }
 
 // SetConfig keeps c. Turned on, the model files are downloaded if need be and the library is
@@ -174,7 +196,7 @@ func (s *Service) SetConfig(ctx context.Context, c Config) error {
 	if c.Threads < 1 || c.Threads > MaxThreads() {
 		return fmt.Errorf("threads: 1 to %d", MaxThreads())
 	}
-	if !c.thresholds().Valid() {
+	if !(library.VocalThresholds{Lo: c.Lo, Hi: c.Hi, Talk: c.Talk}).Valid() {
 		return errors.New("thresholds: from 0 to 1, the lower first; talk above 0")
 	}
 	if c.On && !s.Available() {
@@ -193,7 +215,7 @@ func (s *Service) SetConfig(ctx context.Context, c Config) error {
 			return err
 		}
 	}
-	library.SetVocalThresholds(c.thresholds())
+	library.SetVocalThresholds(s.thresholds(ctx, c))
 	if !c.On {
 		s.Stop()
 		return nil
@@ -270,6 +292,9 @@ func (s *Service) fetch(d *Download) error {
 	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err
+	}
+	for _, name := range earlierFiles {
+		os.Remove(s.path(name))
 	}
 	var before int64
 	for _, f := range Files {
@@ -366,7 +391,7 @@ func (s *Service) analyzer() (*Analyzer, error) {
 			return nil, errNoModel
 		}
 	}
-	a, err := LoadAnalyzer(s.path(ModelFile), s.path(HeadFile))
+	a, err := LoadAnalyzer(s.path(ModelFile), s.path(YamnetFile), s.path(YamnetHeadFile))
 	if err != nil {
 		return nil, err
 	}
@@ -390,6 +415,9 @@ func (s *Service) Remove() error {
 			return err
 		}
 	}
+	for _, name := range earlierFiles {
+		os.Remove(s.path(name))
+	}
 	return nil
 }
 
@@ -409,10 +437,13 @@ func (s *Service) Run(ctx context.Context) {
 			s.Stop()
 			return
 		case <-scanAt:
-			if s.Config(ctx).On && s.Have() {
+			switch on := s.Config(ctx).On; {
+			case on && s.Have():
 				if err := s.Scan(false); err != nil {
 					s.Log.Warn("vocals scan", "err", err)
 				}
+			case on:
+				s.Fetch() // a model this version adds (then a scan)
 			}
 			scanAt = nil
 			if s.Every > 0 {

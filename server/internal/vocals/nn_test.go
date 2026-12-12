@@ -356,3 +356,62 @@ func TestFrontTone(t *testing.T) {
 		}
 	}
 }
+
+// The frames are cut as Essentia cuts them: Discogs-EffNet's from the first sample, whole ones only;
+// YAMNet's centred on the first sample, up to the first centred from the end on. Patches 93 frames
+// apart share their frames, past what is let go of the samples.
+func TestCutter(t *testing.T) {
+	for _, n := range []int{400, 401, 560, 16000, 16001, 16199, 100000} {
+		frames := func(f *melFront, hop int, centred bool) (k int, first []float32) {
+			c := &cutter{f: f, hop: hop, patch: 1 << 20, every: 1 << 20, centred: centred, put: func([]float32) bool { return true }}
+			x := make([]float32, n)
+			for i := range x {
+				x[i] = 1
+			}
+			c.add(x)
+			c.end()
+			return c.k, c.cur
+		}
+		if k, _ := frames(newYamFront(), yamHop, true); k != (n+yamHop-1)/yamHop+1 {
+			t.Errorf("%d samples: %d YAMNet frames", n, k)
+		}
+		want := 0
+		if n >= frameSize {
+			want = (n-frameSize)/hopSize + 1
+		}
+		if k, _ := frames(newMelFront(), hopSize, false); k != want {
+			t.Errorf("%d samples: %d Discogs-EffNet frames", n, k)
+		}
+	}
+	r := rand.New(rand.NewPCG(1, 2))
+	x := randoms(r, 200000) // past 65536 samples, some let go of
+	var patches [][]float32
+	c := &cutter{f: newYamFront(), hop: yamHop, patch: YamPatch, every: YamPatchHop, centred: true,
+		put: func(p []float32) bool { patches = append(patches, p); return true }}
+	for i := 0; i < len(x); i += 7000 { // as reads come
+		c.add(x[i:min(i+7000, len(x))])
+	}
+	c.end()
+	if want := ((len(x)+yamHop-1)/yamHop+1-YamPatch)/YamPatchHop + 1; len(patches) != want {
+		t.Fatalf("%d patches, want %d", len(patches), want)
+	}
+	shared := (YamPatch - YamPatchHop) * yamBands
+	for i := 1; i < len(patches); i++ {
+		a, b := patches[i-1][len(patches[i-1])-shared:], patches[i][:shared]
+		if d, at := maxDiffs(a, b); d != 0 {
+			t.Fatalf("patch %d: frame differs from the patch before by %v at %d", i, d, at)
+		}
+	}
+	if q := quantile([]float32{0.5, 0.1, 0.9, 0.3, 0.7}, 0.9); math.Abs(q-0.82) > 1e-6 { // numpy: 0.82
+		t.Errorf("quantile %v", q)
+	}
+}
+
+func maxDiffs(a, b []float32) (d float64, at int) {
+	for i := range a {
+		if x := math.Abs(float64(a[i] - b[i])); x > d {
+			d, at = x, i
+		}
+	}
+	return d, at
+}

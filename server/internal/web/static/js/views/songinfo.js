@@ -62,7 +62,7 @@ function Voice({ info, onChanged }) {
   return html`<section><h3>人聲</h3><dl class="facts">
     ${Row('判定', spoken ? '廣播劇與談話不分析' : CLASSES[v.class])}
     ${Row('依據', !spoken && BY[v.by])}
-    ${Row('有人聲的機率', v.voice != null && `${pct(v.voice)}（${pct(v.share)} 的片段聽得到人聲）`)}
+    ${Row(v.earlier ? '有人聲的機率（舊模型，待重新分析）' : '有人聲的機率', v.voice != null && `${pct(v.voice)}（${pct(v.share)} 的片段聽得到人聲）`)}
     ${Row('像說話', v.talk != null && `${pct(v.talk)} 的片段（說話機率平均 ${pct(v.speech)}）`)}
     ${Row('無法分析', v.error)}
   </dl>

@@ -5,18 +5,33 @@ import (
 	"math/cmplx"
 )
 
-// The model's input, as Essentia's TensorflowInputMusiCNN makes it (what it was trained on): audio
-// at 16 kHz in one channel, cut into frames of 512 samples every 256 (from the first sample, whole
-// frames only), each windowed (Hann), its magnitude spectrum taken, summed into 96 mel bands (Slaney
-// scale up to 8 kHz, unit-area triangles, on the power spectrum) and compressed as
-// log10(1 + 10000·x). 128 frames in a row (about two seconds) make a patch.
+// The models' inputs, as Essentia makes them (what the models were trained on), from audio at
+// 16 kHz in one channel: frames of samples, each windowed (Hann) and zero padded to 512, its
+// spectrum summed into mel bands and compressed; patches of frames in a row are what a model hears.
+//
+// Discogs-EffNet's (TensorflowInputMusiCNN): frames of 512 samples every 256 from the first sample,
+// whole frames only; 96 bands (Slaney scale up to 8 kHz, unit-area triangles) of the power spectrum,
+// compressed as log10(1 + 10000·x); patches of 128 frames (about two seconds).
+//
+// YAMNet's (TensorflowInputVGGish, cut as TensorflowPredictVGGish does): frames of 400 samples every
+// 160, the first centred on the first sample, the last the first centred from the end on (zero
+// padded); 64 bands (HTK scale from 125 Hz to 7.5 kHz, triangles of height 1 in mels) of the
+// magnitude spectrum, compressed as ln(x + 0.01); patches of 96 frames (0.96 s), 93 frames apart.
 const (
-	SampleRate  = 16000
-	frameSize   = 512
+	SampleRate = 16000
+	fftSize    = 512
+	specBins   = fftSize/2 + 1
+
+	frameSize   = 512 // Discogs-EffNet's
 	hopSize     = 256
 	melBands    = 96
 	PatchFrames = 128
-	specBins    = frameSize/2 + 1
+
+	yamFrame    = 400 // YAMNet's
+	yamHop      = 160
+	yamBands    = 64
+	YamPatch    = 96
+	YamPatchHop = 93
 )
 
 type band struct {
@@ -25,11 +40,15 @@ type band struct {
 }
 
 type melFront struct {
-	window  [frameSize]float64
-	bands   [melBands]band
-	twiddle [frameSize / 2]complex128
-	rev     [frameSize]int
-	buf     [frameSize]complex128
+	size     int       // samples in a frame
+	window   []float64 // size
+	bands    []band
+	power    bool // the bands sum the power spectrum (else the magnitude)
+	compress func(float64) float32
+	twiddle  [fftSize / 2]complex128
+	rev      [fftSize]int
+	buf      [fftSize]complex128
+	spec     [specBins]float64
 }
 
 func hzToMel(hz float64) float64 { // Slaney
@@ -48,41 +67,77 @@ func melToHz(mel float64) float64 {
 	return minLogHz * math.Exp((mel-minLogHz*linSlope)*math.Log(6.4)/27)
 }
 
-func newMelFront() *melFront {
-	f := &melFront{}
-	for i := range frameSize { // Hann, not normalized
-		f.window[i] = 0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/(frameSize-1))
-	}
-	// Band edges evenly spaced in mels from 0 to 8 kHz; triangles linear in Hz, each scaled by
-	// 2 / its width.
-	var edges [melBands + 2]float64
-	lo, hi := hzToMel(0), hzToMel(SampleRate/2)
+func htkMel(hz float64) float64 { return 2595 * math.Log10(1+hz/700) }
+func htkHz(mel float64) float64 { return 700 * (math.Pow(10, mel/2595) - 1) }
+
+// triangles are n bands with edges evenly spaced in mels (toMel, toHz) from lo to hi Hz, as Essentia's
+// MelBands spaces them (adding the step in float32) and TriangularBands makes them: weight(a, b, c,
+// freq) for the bins from a to c (rounded, c included).
+func triangles(n int, lo, hi float64, toMel, toHz func(float64) float64, weight func(a, b, c, freq float64) float64) []band {
+	edges := make([]float64, n+2)
+	ml, mh := float32(toMel(lo)), float32(toMel(hi))
+	step, mel := (mh-ml)/float32(n+1), ml
 	for i := range edges {
-		edges[i] = melToHz(lo + (hi-lo)*float64(i)/(melBands+1))
+		edges[i] = float64(float32(toHz(float64(mel))))
+		mel += step
 	}
 	scale := (SampleRate / 2.0) / (specBins - 1)
-	for i := range melBands {
+	bands := make([]band, n)
+	for i := range n {
 		a, b, c := edges[i], edges[i+1], edges[i+2]
 		from, to := int(a/scale+0.5), int(c/scale+0.5)
 		bd := band{from: from}
-		for j := from; j <= to && j < specBins; j++ { // to included, as Essentia does
+		for j := from; j <= to && j < specBins; j++ {
 			freq := float64(j) * scale
 			var v float64
-			switch {
-			case freq >= a && freq < b:
-				v = (freq - a) / (b - a)
-			case freq >= b && freq < c:
-				v = (c - freq) / (c - b)
+			if freq >= a && freq < c {
+				v = weight(a, b, c, freq)
 			}
-			bd.w = append(bd.w, v*2/(c-a))
+			bd.w = append(bd.w, v)
 		}
-		f.bands[i] = bd
+		bands[i] = bd
+	}
+	return bands
+}
+
+// newMelFront is Discogs-EffNet's.
+func newMelFront() *melFront {
+	f := &melFront{size: frameSize, power: true,
+		compress: func(x float64) float32 { return float32(math.Log10(1 + 10000*x)) }}
+	// Triangles linear in Hz, each scaled by 2 / its width.
+	f.bands = triangles(melBands, 0, SampleRate/2, hzToMel, melToHz, func(a, b, c, freq float64) float64 {
+		if freq < b {
+			return (freq - a) / (b - a) * 2 / (c - a)
+		}
+		return (c - freq) / (c - b) * 2 / (c - a)
+	})
+	return f.init()
+}
+
+// newYamFront is YAMNet's.
+func newYamFront() *melFront {
+	f := &melFront{size: yamFrame,
+		compress: func(x float64) float32 { return float32(math.Log(x + 0.01)) }}
+	// Triangles linear in mels, of height 1.
+	f.bands = triangles(yamBands, 125, 7500, htkMel, htkHz, func(a, b, c, freq float64) float64 {
+		if freq < b {
+			return (htkMel(freq) - htkMel(a)) / (htkMel(b) - htkMel(a))
+		}
+		return (htkMel(c) - htkMel(freq)) / (htkMel(c) - htkMel(b))
+	})
+	return f.init()
+}
+
+func (f *melFront) init() *melFront {
+	f.window = make([]float64, f.size)
+	for i := range f.size { // Hann, not normalized
+		f.window[i] = 0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/float64(f.size-1))
 	}
 	for i := range f.twiddle {
-		f.twiddle[i] = cmplx.Exp(complex(0, -2*math.Pi*float64(i)/frameSize))
+		f.twiddle[i] = cmplx.Exp(complex(0, -2*math.Pi*float64(i)/fftSize))
 	}
 	bits := 0
-	for 1<<bits < frameSize {
+	for 1<<bits < fftSize {
 		bits++
 	}
 	for i := range f.rev {
@@ -97,14 +152,15 @@ func newMelFront() *melFront {
 	return f
 }
 
-// frame puts the mel bands of 512 samples in out (96 values).
+// frame puts the mel bands of f.size samples in out.
 func (f *melFront) frame(x []float32, out []float32) {
-	for i := range frameSize {
+	clear(f.buf[:])
+	for i := range f.size {
 		f.buf[f.rev[i]] = complex(float64(x[i])*f.window[i], 0)
 	}
-	for size := 2; size <= frameSize; size <<= 1 { // radix-2 FFT
-		half, step := size/2, frameSize/size
-		for start := 0; start < frameSize; start += size {
+	for size := 2; size <= fftSize; size <<= 1 { // radix-2 FFT
+		half, step := size/2, fftSize/size
+		for start := 0; start < fftSize; start += size {
 			for k := range half {
 				t := f.twiddle[k*step] * f.buf[start+k+half]
 				u := f.buf[start+k]
@@ -112,16 +168,18 @@ func (f *melFront) frame(x []float32, out []float32) {
 			}
 		}
 	}
-	var power [specBins]float64
-	for i := range power {
+	for i := range f.spec {
 		re, im := real(f.buf[i]), imag(f.buf[i])
-		power[i] = re*re + im*im
+		f.spec[i] = re*re + im*im
+		if !f.power {
+			f.spec[i] = math.Sqrt(f.spec[i])
+		}
 	}
 	for i, b := range f.bands {
 		var sum float64
 		for j, w := range b.w {
-			sum += w * power[b.from+j]
+			sum += w * f.spec[b.from+j]
 		}
-		out[i] = float32(math.Log10(1 + 10000*sum))
+		out[i] = f.compress(sum)
 	}
 }

@@ -422,7 +422,7 @@ async function lateAnswers(page, token) {
     const c = [...document.querySelectorAll('.section-title')].find((x) => x.textContent.trim() === '人聲偵測').nextElementSibling;
     [...c.querySelectorAll('label.toggle-row')].find((l) => l.textContent.includes('跟著同一張專輯')).querySelector('input').click();
     const i = [...c.querySelectorAll('label.num-field')].find((l) => l.textContent.includes('判定為有人聲')).querySelector('input');
-    i.value = '65';
+    i.value = '95';
     i.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await sleep(300);
@@ -439,9 +439,9 @@ async function lateAnswers(page, token) {
     const c = [...document.querySelectorAll('.section-title')].find((x) => x.textContent.trim() === '人聲偵測').nextElementSibling;
     return [...c.querySelectorAll('label.toggle-row')].find((l) => l.textContent.includes('跟著同一張專輯')).querySelector('input').checked;
   });
-  ok(opened === 1 && albumHeld === 1 && cfg.album === true && cfg.hi === 0.65 && shown,
+  ok(opened === 1 && albumHeld === 1 && cfg.album === true && cfg.hi === 0.95 && shown,
     `the vocals settings: read ${opened} time(s) on opening, album answered late ${albumHeld}, then ${JSON.stringify({ album: cfg.album, hi: cfg.hi, shown })} (#296)`);
-  await api('PUT', '/vocals', { album: false, hi: 0.6 }, token);
+  await api('PUT', '/vocals', { album: false, hi: 0.92 }, token);
 
   // #297: an album picked at random while the player was paused is queued, not played; picked while
   // it was stopped and cleared, dropped.

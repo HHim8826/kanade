@@ -10,10 +10,15 @@ import (
 
 // A song is what the user said of it, else instrumental when its title says so, else as the model
 // scored the file it plays, by the thresholds (talk first); shuffling and smart playlists pick by that.
+// band are thresholds with a band of songs not sure between them (Discogs-EffNet's), which the
+// rules for those songs need: the default has none.
+var band = VocalThresholds{Lo: 0.3, Hi: 0.6, Talk: 0.1}
+
 func TestVocals(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	t.Cleanup(func() { SetVocalThresholds(DefaultVocalThresholds) })
+	SetVocalThresholds(band)
 	pub := func(sha, title, kind string) (track, asset int64) {
 		t.Helper()
 		a := verifiedAsset(t, s, sha)
@@ -110,7 +115,7 @@ func TestVocals(t *testing.T) {
 	if got := pick(VocalsYes); len(got) != 6 {
 		t.Errorf("none sung: %d songs, want all 6 songs of music", len(got))
 	}
-	SetVocalThresholds(DefaultVocalThresholds)
+	SetVocalThresholds(band)
 	// Smart playlists.
 	for v, w := range map[string][]int64{"yes": {sung}, "no": {inst, quiet}, "maybe": {maybe}, "talk": {drama}, "unknown": {unknown, spoken}} {
 		r := Rules{Match: "all", Conditions: []Condition{{Field: "vocals", Op: "is", Value: v}}, Sort: "album"}
@@ -163,6 +168,7 @@ func TestVocalsNotSure(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	t.Cleanup(func() { SetVocalThresholds(DefaultVocalThresholds) })
+	SetVocalThresholds(band)
 	n := 0
 	pub := func(album, title string, voice float64) int64 {
 		t.Helper()
@@ -230,7 +236,7 @@ func TestVocalsNotSure(t *testing.T) {
 	if list, _, err := s.SmartTracks(ctx, r, nil, 0); err != nil || len(list) != 3 {
 		t.Errorf("not sure by the album: %d %v", len(list), err)
 	}
-	SetVocalThresholds(DefaultVocalThresholds)
+	SetVocalThresholds(band)
 	ost := []int64{theme, piano, rap, words, cue}
 	c, err := s.TracksVocalCounts(ctx, ost)
 	if err != nil || c != (VocalCounts{Yes: 2, No: 1, Maybe: 2}) {
@@ -290,6 +296,7 @@ func TestVocalsByTheRules(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	t.Cleanup(func() { SetVocalThresholds(DefaultVocalThresholds) })
+	SetVocalThresholds(band)
 	r := rand.New(rand.NewPCG(298, 1))
 	type song struct {
 		id, asset           int64
@@ -380,7 +387,7 @@ func TestVocalsByTheRules(t *testing.T) {
 		songs = append(songs, so)
 	}
 	on := func(so *song, al int64) bool { return slices.Contains(so.albums, al) }
-	for _, th := range []VocalThresholds{DefaultVocalThresholds, {Lo: 0.3, Hi: 0.6, Talk: 0.1, Album: true}} {
+	for _, th := range []VocalThresholds{band, {Lo: 0.3, Hi: 0.6, Talk: 0.1, Album: true}} {
 		SetVocalThresholds(th)
 		told := func(u *song) string {
 			switch {
@@ -515,4 +522,54 @@ func BenchmarkVocalsBigAlbum(b *testing.B) {
 			}
 		}
 	})
+}
+
+// While the files are analyzed again by a new model, the scores of another go by its thresholds
+// (Earlier), the album majority too; the new model's by one cut: none left not sure.
+func TestVocalsByModel(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	t.Cleanup(func() { SetVocalThresholds(DefaultVocalThresholds) })
+	th := DefaultVocalThresholds
+	th.Model, th.Earlier = "new", EarlierVocalCuts
+	SetVocalThresholds(th)
+	n := 0
+	pub := func(album string, voice float64, model string) int64 {
+		t.Helper()
+		n++
+		a := verifiedAsset(t, s, fmt.Sprintf("m%d", n))
+		p, err := s.Publish(ctx, a, EntryInput{Title: fmt.Sprintf("Song %d", n), Artist: "A", Album: album})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetVocals(ctx, a, VocalScore{Voice: voice, Share: voice}, model); err != nil {
+			t.Fatal(err)
+		}
+		return p.TrackID
+	}
+	for _, c := range []struct {
+		voice       float64
+		model, want string
+		earlier     bool
+	}{
+		{0.7, "old", "yes:model", true}, {0.45, "old", "maybe:model", true}, {0.2, "old", "no:model", true},
+		{0.95, "new", "yes:model", false}, {0.9, "new", "no:model", false}, {0.45, "new", "no:model", false},
+	} {
+		id := pub("A", c.voice, c.model)
+		v, err := s.TrackVocals(ctx, id)
+		if err != nil || v.Class+":"+v.By != c.want || v.Earlier != c.earlier {
+			t.Errorf("%v by %s: %+v %v, want %s", c.voice, c.model, v, err, c.want)
+		}
+	}
+	// An album of four songs the old model found sung and one the new model is not sure of with a
+	// band: it goes with them.
+	th.Lo, th.Hi, th.Album = 0.5, 0.92, true
+	SetVocalThresholds(th)
+	for range 4 {
+		pub("B", 0.7, "old")
+	}
+	unsure := pub("B", 0.8, "new")
+	if v, _ := s.TrackVocals(ctx, unsure); v.Class+":"+v.By != "yes:album" {
+		t.Errorf("not sure on an album sung by the old model's scores: %+v", v)
+	}
 }

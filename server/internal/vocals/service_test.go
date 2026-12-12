@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -24,14 +25,18 @@ import (
 	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
-// tinyModels are stand-ins for the real ones with their inputs and outputs: the embedding is the
-// patch's mean (repeated), and the probability of a voice the sigmoid of that less one: silence
-// scores 0.269, a louder song more.
-func tinyModels() (effnet, head []byte) { return talkingModels(-10) }
+// tinyModels are stand-ins for the real ones with their inputs and outputs: YAMNet's embedding is
+// the patch's mean (repeated), and the probability of a voice the sigmoid of that plus 3.605:
+// silence (ln 0.01 in every band) scores sigmoid(-1), 0.269, a louder song more. Discogs-EffNet
+// says no style is likely, so no talk.
+func tinyModels() (effnet, yamnet, head []byte) { return talkingModels(-10) }
 
-// talkingModels are tinyModels whose styles, talk among them, are all sigmoid(mean + bias).
-func talkingModels(bias float32) (effnet, head []byte) {
-	w := make([]float32, embedSize)
+const effnetSize = 1280
+
+// talkingModels are tinyModels whose Discogs-EffNet styles, talk among them, are all
+// sigmoid(mean + bias).
+func talkingModels(bias float32) (effnet, yamnet, head []byte) {
+	w := make([]float32, effnetSize)
 	for i := range w {
 		w[i] = 1
 	}
@@ -42,20 +47,31 @@ func talkingModels(bias float32) (effnet, head []byte) {
 		onnxNode("Gemm", []string{"f", "w", "b"}, []string{"g"}, map[string]any{"transB": int64(1)}),
 		onnxNode("Identity", []string{"g"}, []string{"embeddings"}, nil),
 		onnxNode("Add", []string{"g", "quiet"}, []string{"q"}, nil),
-		onnxNode("Sigmoid", []string{"q"}, []string{"activations"}, nil), // tinyModels: no style likely, no talk
-	}, []onnxConst{{"w", []int{embedSize, 1}, w}, {"b", []int{embedSize}, make([]float32, embedSize)}, {"quiet", []int{1}, []float32{bias}}},
+		onnxNode("Sigmoid", []string{"q"}, []string{"activations"}, nil),
+	}, []onnxConst{{"w", []int{effnetSize, 1}, w}, {"b", []int{effnetSize}, make([]float32, effnetSize)}, {"quiet", []int{1}, []float32{bias}}},
 		[]string{"melspectrogram"}, []string{"activations", "embeddings"})
-	dense := make([]float32, embedSize*2)
-	for i := range embedSize {
-		dense[i*2+1] = 1.0 / embedSize
+	yw := make([]float32, yamnetSize)
+	for i := range yw {
+		yw[i] = 1
+	}
+	yamnet = onnxModel([][]byte{ // as YAMNet begins and ends: Reshape, ... Squeeze
+		onnxNode("Reshape", []string{"melspectrogram:0", "shape"}, []string{"r"}, nil),
+		onnxNode("GlobalAveragePool", []string{"r"}, []string{"p"}, nil),
+		onnxNode("Squeeze", []string{"p", "axes"}, []string{"s"}, nil),
+		onnxNode("MatMul", []string{"s", "w"}, []string{"embeddings:0"}, nil),
+	}, []onnxConst{{"shape", []int{4}, []float32{-1, 1, YamPatch, yamBands}}, {"axes", []int{2}, []float32{2, 3}}, {"w", []int{1, yamnetSize}, yw}},
+		[]string{"melspectrogram:0"}, []string{"embeddings:0"})
+	dense := make([]float32, yamnetSize*2)
+	for i := range yamnetSize {
+		dense[i*2+1] = 1.0 / yamnetSize
 	}
 	head = onnxModel([][]byte{
 		onnxNode("MatMul", []string{"embeddings", "dense"}, []string{"m"}, nil),
 		onnxNode("Add", []string{"m", "bias"}, []string{"l"}, nil),
 		onnxNode("Softmax", []string{"l"}, []string{"activations"}, nil),
-	}, []onnxConst{{"dense", []int{embedSize, 2}, dense}, {"bias", []int{2}, []float32{1, 0}}},
+	}, []onnxConst{{"dense", []int{yamnetSize, 2}, dense}, {"bias", []int{2}, []float32{0, 3.60517}}},
 		[]string{"embeddings"}, []string{"activations"})
-	return effnet, head
+	return effnet, yamnet, head
 }
 
 func sum(b []byte) string {
@@ -66,8 +82,8 @@ func sum(b []byte) string {
 // useTinyModels has Files name the tiny models, served by a test server; it counts the downloads.
 func useTinyModels(t *testing.T) (*httptest.Server, *int) {
 	t.Helper()
-	effnet, head := tinyModels()
-	files := map[string][]byte{"/effnet.onnx": effnet, "/head.onnx": head}
+	effnet, yamnet, head := tinyModels()
+	files := map[string][]byte{"/effnet.onnx": effnet, "/yamnet.onnx": yamnet, "/head.onnx": head}
 	n := new(int)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, ok := files[r.URL.Path]
@@ -85,7 +101,7 @@ func useTinyModels(t *testing.T) (*httptest.Server, *int) {
 	for _, f := range []struct {
 		name, path string
 		b          []byte
-	}{{ModelFile, "/effnet.onnx", effnet}, {HeadFile, "/head.onnx", head}} {
+	}{{ModelFile, "/effnet.onnx", effnet}, {YamnetFile, "/yamnet.onnx", yamnet}, {YamnetHeadFile, "/head.onnx", head}} {
 		Files = append(Files, struct {
 			Name, URL, SHA256 string
 			Size              int64
@@ -215,7 +231,7 @@ func TestScanAfterDownload(t *testing.T) {
 		d := s.DownloadState()
 		return d != nil && !d.Running && s.Have() && !s.State().Running && s.State().Done+s.State().Failed > 0
 	})
-	if d := s.DownloadState(); d.Error != "" || d.Got != d.Size || *downloads != 2 {
+	if d := s.DownloadState(); d.Error != "" || d.Got != d.Size || *downloads != 3 {
 		t.Fatalf("download: %+v, %d files", d, *downloads)
 	}
 	st := s.State()
@@ -263,7 +279,7 @@ func TestScanAfterDownload(t *testing.T) {
 		t.Errorf("failed again: %+v", st)
 	}
 	// Downloaded once; turned off and the files removed, what was found stays.
-	if err := s.SetConfig(ctx, c); err != nil || *downloads != 2 {
+	if err := s.SetConfig(ctx, c); err != nil || *downloads != 3 {
 		t.Errorf("turned on again: %v, %d downloads", err, *downloads)
 	}
 	waitFor(t, "scan when turned on again", func() bool { return !s.State().Running })
@@ -403,21 +419,94 @@ func TestAnalyzeTalk(t *testing.T) {
 		bias         float32
 		talk, speech float64
 	}{{-10, 0, 0.0000454}, {10, 1, 0.9999546}, {-1.5, 0, 0.1824}, {-1.3, 1, 0.2142}} { // silence: sigmoid(bias)
-		effnet, head := talkingModels(c.bias)
+		effnet, yamnet, head := talkingModels(c.bias)
 		dir := t.TempDir()
 		os.WriteFile(filepath.Join(dir, "e.onnx"), effnet, 0o600)
+		os.WriteFile(filepath.Join(dir, "y.onnx"), yamnet, 0o600)
 		os.WriteFile(filepath.Join(dir, "h.onnx"), head, 0o600)
-		a, err := LoadAnalyzer(filepath.Join(dir, "e.onnx"), filepath.Join(dir, "h.onnx"))
+		a, err := LoadAnalyzer(filepath.Join(dir, "e.onnx"), filepath.Join(dir, "y.onnx"), filepath.Join(dir, "h.onnx"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		silence := make([]byte, 4*SampleRate*10) // ten seconds: four patches
+		silence := make([]byte, 4*SampleRate*10) // ten seconds: four patches for talk, ten for a voice
 		sc, err := a.Analyze(context.Background(), bytes.NewReader(silence), 10, PatchFrames, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sc.Patches != 4 || sc.Talk != c.talk || math.Abs(sc.Speech-c.speech) > 1e-3 {
+		if sc.Patches != 10 || sc.Talk != c.talk || math.Abs(sc.Speech-c.speech) > 1e-3 || math.Abs(sc.Voice-0.269) > 1e-3 {
 			t.Errorf("bias %v: %+v, want talk %v, speech %v", c.bias, sc, c.talk, c.speech)
 		}
+	}
+}
+
+// After an update that adds a model, the detection that was on downloads it at its first scan (the
+// model no longer used deleted), then scans again: the scores of the model before go by the
+// thresholds set for it until the file is analyzed again.
+func TestUpdateToNewModel(t *testing.T) {
+	_, downloads := useTinyModels(t)
+	s, lib, _, add := setup(t)
+	ctx := context.Background()
+	sung := add("a.flac", "r1", "music", testdata(t, "tone.flac"))
+	for k, v := range map[string]string{keyOn: "on", keyEarlierLo: "0.25", keyEarlierHi: "0.5"} {
+		db.SetSetting(ctx, s.DB, k, v)
+	}
+	if err := lib.SetVocals(ctx, sung, library.VocalScore{Voice: 0.55, Share: 0.5}, EarlierModel); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(s.Dir, 0o700)
+	os.WriteFile(s.path(earlierFiles[0]), []byte("the classifier before"), 0o600)
+	s.Apply(ctx)
+	track := func() *library.TrackVocals {
+		t.Helper()
+		var id int64
+		s.DB.QueryRow(`SELECT track_id FROM track_assets WHERE asset_id = ?`, sung).Scan(&id)
+		v, err := lib.TrackVocals(ctx, id)
+		if err != nil || v == nil {
+			t.Fatal(v, err)
+		}
+		return v
+	}
+	if v := track(); v.Class != library.VocalsYes || !v.Earlier { // 0.55 is sung by the earlier thresholds, not by 0.92
+		t.Errorf("before: %+v", v)
+	}
+	firstScan = 10 * time.Millisecond
+	t.Cleanup(func() { firstScan = time.Minute })
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go s.Run(ctx)
+	waitFor(t, "download and scan", func() bool {
+		k, _ := lib.VocalsKnown(context.Background(), sung, ModelName)
+		return s.Have() && k
+	})
+	if _, err := os.Stat(s.path(earlierFiles[0])); !errors.Is(err, os.ErrNotExist) || *downloads != 3 {
+		t.Errorf("the model before: %v; %d downloads", err, *downloads)
+	}
+	if v := track(); v.Earlier || v.Voice == nil || *v.Voice == 0.55 {
+		t.Errorf("after: %+v", v)
+	}
+}
+
+// A file the model could not analyze keeps the score the model before gave it, and its thresholds.
+func TestFailedKeepsEarlierScore(t *testing.T) {
+	s, lib, _, add := setup(t)
+	ctx := context.Background()
+	a := add("a.flac", "r1", "music", []byte("not audio"))
+	lib.SetVocals(ctx, a, library.VocalScore{Voice: 0.1, Share: 0.1}, EarlierModel)
+	if err := lib.VocalsFailed(ctx, a, "broken", ModelName); err != nil {
+		t.Fatal(err)
+	}
+	var model string
+	var voice sql.NullFloat64
+	s.DB.QueryRow(`SELECT model, voice FROM vocals WHERE asset_id = ?`, a).Scan(&model, &voice)
+	if model != EarlierModel || voice.Float64 != 0.1 {
+		t.Errorf("kept %s %v", model, voice)
+	}
+	if list, _ := lib.Unanalyzed(ctx, 0, 10, false, ModelName); len(list) != 1 {
+		t.Errorf("not tried again: %+v", list)
+	}
+	b := add("b.flac", "r2", "music", []byte("not audio"))
+	lib.VocalsFailed(ctx, b, "broken", ModelName)
+	if k, _ := lib.VocalsKnown(ctx, b, ModelName); !k {
+		t.Error("a file never scored is not recorded as failed")
 	}
 }

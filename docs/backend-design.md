@@ -19,7 +19,7 @@ DIR/
   cache/              串流快取（D7）；cache/heads/ 是預先讀好的歌曲開頭（上限 128 MB，以內容的 SHA-256 命名）
   thumbs/             封面縮圖
   lite/               省流模式的 Opus 檔（上限 2 GB，以原檔的 SHA-256 命名，重啟後保留）
-  models/             人聲偵測的模型檔（開啟時下載，約 18.5 MB）
+  models/             人聲偵測的模型檔（開啟時下載，約 33.4 MB）
   aria2/              aria2 設定、session 檔、日誌
   logs/               服務日誌 kanade.log（10 MB 輪替、保留 5 份，P2-6）
 ```
@@ -54,7 +54,7 @@ DIR/
 | `netguard` | 外來網址（RSS、其中的連結、貼上的下載連結）不連到本機與區網：檢查解析出的每個位址並直接連那個位址（防 DNS rebinding）；區網位址可在下載設定開放，本機與 link-local 一律不行。aria2 自己的連線（直接下載的檔案與轉址、種子的 HTTP tracker 與 web seed）經它在本機開的 HTTP proxy（只聽 loopback、要密碼），照樣檢查；環境變數設了 proxy 時 aria2 走那個，轉址不檢查 |
 | `stream` | D7 播放快取（硬性容量上限，放不下時直接轉送）；預先讀好歌曲開頭（`Heads`），點歌時先送這段、同時接著讀後面 |
 | `lite` | 省流模式：播放時把原檔轉成 Opus 128k 存起來，預載下一首時先轉好；邊轉邊送（`Grow`） |
-| `vocals` | 人聲偵測：Essentia 的 Discogs-EffNet 與 voice/instrumental 模型，以純 Go 讀 ONNX 並執行；mel 前處理照 Essentia 的 TensorflowInputMusiCNN；說話聲取 Discogs-EffNet 自己的 400 種風格裡 Non-Music 的說話類（有聲書、廣播劇、對話等 12 種）；掃描與快取時分析，同 `loudness` |
+| `vocals` | 人聲偵測：Essentia 的 YAMNet 與 voice/instrumental 分類器判斷人聲（各片段機率的第 90 百分位），Discogs-EffNet 判斷說話（自己 400 種風格裡 Non-Music 的說話類：有聲書、廣播劇、對話等 12 種），以純 Go 讀 ONNX 並執行；mel 前處理分別照 Essentia 的 TensorflowInputVGGish 與 TensorflowInputMusiCNN；掃描與快取時分析，同 `loudness`；換模型時舊分數照舊門檻判斷，直到重新分析 |
 | `drivesync` | Drive 變更與完整對帳、基準對帳、收件匣排程（P2-6） |
 | `storage` | Drive 以外的儲存位置：資料夾與 NAS、S3／R2（自己做 SigV4）、OneDrive（Graph）；讀、寫、垃圾桶、用量（D12） |
 | `storesync` | 和儲存位置對帳：只讀來源的掃描與自動匯入、存放位置的檢查 |

@@ -49,6 +49,7 @@ func TestForgetNotLyrics(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
 	t.Cleanup(func() { SetVocalThresholds(DefaultVocalThresholds) })
+	SetVocalThresholds(band)
 	n := 0
 	pub := func(title string) int64 {
 		t.Helper()

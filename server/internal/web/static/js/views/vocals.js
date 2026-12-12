@@ -53,7 +53,7 @@ export function VocalSettings() {
   };
   if (error) return html`<h2 class="section-title">人聲偵測</h2><${ErrorBox} error=${error} onRetry=${load} />`;
   if (!st) return html`<h2 class="section-title">人聲偵測</h2><div class="card pad"><${Spinner} /></div>`;
-  const c = st.config || { on: false, threads: 2, lo: 0.3, hi: 0.6, talk: 0.1 };
+  const c = st.config || { on: false, threads: 2, lo: 0.92, hi: 0.92, talk: 0.1 };
   const n = st.counts, scan = st.scan || {}, dl = st.download;
   const songs = n.yes + n.no + n.maybe + n.talk + n.unknown;
   const f = form || { threads: String(c.threads), lo: String(pct(c.lo)), hi: String(pct(c.hi)), talk: String(pct(c.talk)) };
@@ -108,16 +108,16 @@ export function VocalSettings() {
       </label>
       <div class="form-grid">
         ${field('threads', '同時使用的 CPU 核心', '個', 1, st.max_threads, `1 到 ${st.max_threads}；越多越快，但會佔用伺服器`)}
-        ${field('hi', '判定為有人聲', '% 以上', 0, 100, '模型認為有人聲的機率')}
-        ${field('lo', '判定為純伴奏', '% 以下', 0, 100, '介於兩者之間的算「不確定」')}
+        ${field('hi', '判定為有人聲', '% 以上', 0, 100, '歌裡最像有人聲的一成片段，模型認為有人聲的機率')}
+        ${field('lo', '判定為純伴奏', '% 以下', 0, 100, '介於兩者之間的算「不確定」；預設兩者相同，模型不留不確定的歌')}
         ${field('talk', '判定為說話', '% 以上', 1, 100, '聽起來像說話的片段比例；歌曲很少超過 3%')}
       </div>
-      <p class="hint">門檻改了立即套用，不必重新分析。說話的判定先於人聲：背景音樂很大聲的廣播劇可能認不出來，可以把「判定為說話」調低，或逐首標記。標題寫著 Instrumental、Off Vocal、カラオケ 這類的歌一律算純伴奏。模型不確定的歌，如果同一張專輯有它的伴奏版（同一首歌，標題寫著 Instrumental 這類），或已經有歌詞，就算有人聲。在歌曲的「⋯」選單選「人聲判定…」可以逐首更正；專輯的「⋯」選單或選取多首歌後可以一次標記。手動標記優先於模型。饒舌與很小聲的和聲容易被當成純伴奏。</p>
+      <p class="hint">門檻改了立即套用，不必重新分析。說話的判定先於人聲：背景音樂很大聲的廣播劇可能認不出來，可以把「判定為說話」調低，或逐首標記。標題寫著 Instrumental、Off Vocal、カラオケ 這類的歌一律算純伴奏。模型不確定的歌（兩個門檻之間），如果同一張專輯有它的伴奏版（同一首歌，標題寫著 Instrumental 這類），或已經有歌詞，就算有人聲。在歌曲的「⋯」選單選「人聲判定…」可以逐首更正；專輯的「⋯」選單或選取多首歌後可以一次標記。手動標記優先於模型。饒舌與很小聲的和聲容易被當成純伴奏。</p>
       <div class="actions">
         <button class="btn filled" disabled=${!changed || !ok} onClick=${save}>儲存</button>
         ${st.model && !c.on && html`<button class="btn text" onClick=${() => act(api('DELETE', '/vocals/model'))}>刪除模型檔</button>`}
       </div>
-      <p class="hint tight">模型：Essentia 的 Discogs-EffNet 與 voice/instrumental 分類器，© Music Technology Group, Universitat Pompeu Fabra，
+      <p class="hint tight">模型：Essentia 的 YAMNet 與 voice/instrumental 分類器判斷人聲，Discogs-EffNet 判斷說話，© Music Technology Group, Universitat Pompeu Fabra，
         以創用 CC 姓名標示-非商業性授權提供，限非商業用途。模型不隨 Kanade 發佈，開啟時從 essentia.upf.edu 下載並檢查 SHA-256。</p>
     </div>`;
 }
@@ -148,7 +148,8 @@ function VocalsDialog({ item, close, onDone }) {
     if (v.kind === 'spoken') why = '廣播劇與談話不分析。';
     else if (v.variant === 'instrumental') why = '標題或版本說明表示這是伴奏版。';
     else if (v.voice != null) {
-      why = `模型判斷有人聲的機率 ${pct(v.voice)}%（${pct(v.share)}% 的片段聽得到人聲）`
+      why = (v.earlier ? `舊模型判斷有人聲的平均機率 ${pct(v.voice)}%，還沒用新模型重新分析（${pct(v.share)}% 的片段聽得到人聲）`
+        : `歌裡最像有人聲的一成片段，模型判斷有人聲的機率 ${pct(v.voice)}%（${pct(v.share)}% 的片段聽得到人聲）`)
         + (v.talk != null ? `，${pct(v.talk)}% 的片段聽起來像說話。` : '。')
         + ({
           twin: '模型不確定；同一張專輯有這首歌的伴奏版，所以算有人聲。',

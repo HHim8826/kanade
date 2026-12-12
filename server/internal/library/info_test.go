@@ -22,7 +22,7 @@ func TestTrackInfo(t *testing.T) {
 	if err := s.SetLoudness(ctx, a, -9.5, -0.3, "ebur128"); err != nil {
 		t.Fatal(err)
 	}
-	s.SetVocals(ctx, a, VocalScore{Voice: 0.9, Share: 0.9}, "m1")
+	s.SetVocals(ctx, a, VocalScore{Voice: 0.95, Share: 0.9}, "m1")
 	own, _ := s.PutWork(ctx, WorkData{Source: "bangumi", SourceID: "1", Name: "Show", NameCN: "節目"})
 	byAlbum, _ := s.PutWork(ctx, WorkData{Source: "bangumi", SourceID: "2", Name: "Game"})
 	if _, err := s.SetTrackWorks(ctx, p.TrackID, []TrackWork{{Work: own, Use: "op"}}); err != nil {

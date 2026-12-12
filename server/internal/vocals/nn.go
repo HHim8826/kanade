@@ -5,9 +5,9 @@ import (
 	"math"
 )
 
-// This file runs a Model: the operators the voice model and its feature extractor use (an
-// EfficientNet: convolutions, swish, squeeze and excitation; then a small dense classifier), on the
-// CPU in plain Go, one input at a time.
+// This file runs a Model: the operators the models use (Discogs-EffNet, an EfficientNet:
+// convolutions, swish, squeeze and excitation; YAMNet, a MobileNet: depthwise and pointwise
+// convolutions; then small dense classifiers), on the CPU in plain Go, one input at a time.
 
 // Session runs a model, reusing the buffers of values no longer needed: one goroutine's.
 type Session struct {
@@ -149,7 +149,7 @@ func init() {
 		"Sigmoid": sigmoidOp, "Swish": swish, "Relu": relu,
 		"Mul": elementwise(true), "Add": elementwise(false),
 		"GlobalAveragePool": globalAveragePool, "Softmax": softmax,
-		"Unsqueeze": unsqueeze, "Flatten": flatten, "Identity": identity,
+		"Unsqueeze": unsqueeze, "Squeeze": squeeze, "Reshape": reshape, "Flatten": flatten, "Identity": identity,
 	}
 }
 
@@ -191,6 +191,79 @@ func unsqueeze(s *Session, n *node, in []*Tensor) (*Tensor, error) {
 			shape = append(shape, in[0].Shape[j])
 			j++
 		}
+	}
+	return s.like(in[0], shape), nil
+}
+
+// axesOf is a node's axes: from its second input (opset 13 on) or its attribute.
+func axesOf(n *node, in []*Tensor) []int64 {
+	if len(in) > 1 && in[1] != nil {
+		axes := make([]int64, len(in[1].Data))
+		for i, v := range in[1].Data {
+			axes[i] = int64(v)
+		}
+		return axes
+	}
+	return n.ints("axes")
+}
+
+func squeeze(s *Session, n *node, in []*Tensor) (*Tensor, error) {
+	shape := in[0].Shape
+	drop := make([]bool, len(shape))
+	axes := axesOf(n, in)
+	if len(axes) == 0 { // every axis of 1
+		for i, d := range shape {
+			drop[i] = d == 1
+		}
+	}
+	for _, a := range axes {
+		if a < 0 {
+			a += int64(len(shape))
+		}
+		if a < 0 || a >= int64(len(shape)) || shape[a] != 1 {
+			return nil, fmt.Errorf("axis %d of %v", a, shape)
+		}
+		drop[a] = true
+	}
+	out := make([]int, 0, len(shape))
+	for i, d := range shape {
+		if !drop[i] {
+			out = append(out, d)
+		}
+	}
+	return s.like(in[0], out), nil
+}
+
+// reshape gives the values the shape of its second input: 0 keeps that axis (allowzero is not
+// supported), -1 is what the others leave.
+func reshape(s *Session, n *node, in []*Tensor) (*Tensor, error) {
+	if len(in) < 2 || in[1] == nil {
+		return nil, fmt.Errorf("no shape")
+	}
+	if n.int("allowzero", 0) != 0 {
+		return nil, fmt.Errorf("allowzero")
+	}
+	shape := make([]int, len(in[1].Data))
+	known, free := 1, -1
+	for i, v := range in[1].Data {
+		switch d := int(v); {
+		case d == 0 && i < len(in[0].Shape):
+			shape[i] = in[0].Shape[i]
+		case d == -1 && free < 0:
+			free = i
+			continue
+		case d < 1:
+			return nil, fmt.Errorf("shape %v", in[1].Data)
+		default:
+			shape[i] = d
+		}
+		known *= shape[i]
+	}
+	if free >= 0 && known > 0 {
+		shape[free] = len(in[0].Data) / known
+	}
+	if size(shape) != len(in[0].Data) {
+		return nil, fmt.Errorf("%v as %v", in[0].Shape, in[1].Data)
 	}
 	return s.like(in[0], shape), nil
 }

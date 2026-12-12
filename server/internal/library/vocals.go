@@ -38,18 +38,34 @@ const (
 
 // VocalThresholds are the scores from which a song counts as sung (Hi) and below which as
 // instrumental (Lo), and the share of it sounding like talk from which it is talk (Talk); and
-// whether a song the model is not sure of goes with most of its album (Album).
+// whether a song the model is not sure of goes with most of its album (Album). Lo and Hi are for
+// the scores of Model (any when empty): a file another model scored, until scored again, goes by
+// Earlier's.
 type VocalThresholds struct {
-	Lo    float64 `json:"lo"`
-	Hi    float64 `json:"hi"`
-	Talk  float64 `json:"talk"`
-	Album bool    `json:"album"`
+	Lo      float64   `json:"lo"`
+	Hi      float64   `json:"hi"`
+	Talk    float64   `json:"talk"`
+	Album   bool      `json:"album"`
+	Model   string    `json:"-"`
+	Earlier VocalCuts `json:"-"`
 }
 
-var DefaultVocalThresholds = VocalThresholds{Lo: 0.3, Hi: 0.6, Talk: 0.1}
+// VocalCuts are a model's thresholds of a voice score.
+type VocalCuts struct{ Lo, Hi float64 }
+
+// DefaultVocalThresholds are for YAMNet's 90th percentile: one cut, so no song is left not sure
+// by the model; on the 842 songs compared (the title, lyrics or an instrumental told them) none of
+// the two errors was more often than with Discogs-EffNet's mean between 0.3 and 0.6
+// (EarlierVocalCuts), which left 196 not sure. A wider band is for the settings.
+var DefaultVocalThresholds = VocalThresholds{Lo: 0.92, Hi: 0.92, Talk: 0.1}
+
+// EarlierVocalCuts were the thresholds of the model before (Discogs-EffNet's mean).
+var EarlierVocalCuts = VocalCuts{Lo: 0.3, Hi: 0.6}
+
+func (c VocalCuts) Valid() bool { return c.Lo >= 0 && c.Hi <= 1 && c.Lo <= c.Hi }
 
 func (t VocalThresholds) Valid() bool {
-	return t.Lo >= 0 && t.Hi <= 1 && t.Lo <= t.Hi && t.Talk > 0 && t.Talk <= 1
+	return VocalCuts{t.Lo, t.Hi}.Valid() && t.Talk > 0 && t.Talk <= 1
 }
 
 var vocalThresholds atomic.Pointer[VocalThresholds]
@@ -99,10 +115,18 @@ func vocalsSQL(by bool) (string, []any) {
 	if by {
 		user, unknown = "t.vocals || ':"+VocalsByUser+"'", "':'"
 	}
-	args := []any{t.Talk, t.Hi, t.Lo}
+	// cut is the threshold file f's voice score goes by, and cuts the arguments of a talk threshold
+	// and two cuts: a file another model scored (until all are scored again) goes by its own.
+	cut := func(string) string { return "?" }
+	cuts := func() []any { return []any{t.Talk, t.Hi, t.Lo} }
+	if t.Model != "" {
+		cut = func(f string) string { return `(CASE WHEN ` + f + `.model = ? THEN ? ELSE ? END)` }
+		cuts = func() []any { return []any{t.Talk, t.Model, t.Hi, t.Earlier.Hi, t.Model, t.Lo, t.Earlier.Lo} }
+	}
+	args := cuts()
 	// told is what song u is by the user or the model's scores alone: yes, no, talk or NULL.
 	told := `CASE WHEN u.vocals != '' THEN u.vocals ELSE (SELECT CASE WHEN w.talk >= ? THEN 'talk'
-		WHEN w.voice >= ? THEN 'yes' WHEN w.voice < ? THEN 'no' END
+		WHEN w.voice >= ` + cut("w") + ` THEN 'yes' WHEN w.voice < ` + cut("w") + ` THEN 'no' END
 		FROM vocals w WHERE w.asset_id = ` + fileSQL("u") + ` AND w.voice IS NOT NULL) END`
 	notSure := is(VocalsMaybe, VocalsByModel)
 	if t.Album {
@@ -134,7 +158,9 @@ func vocalsSQL(by bool) (string, []any) {
 			album = `(` + album + `) || ':` + VocalsByAlbum + `'`
 		}
 		notSure = `coalesce(` + album + `, ` + notSure + `)`
-		args = append(args, t.Talk, t.Hi, t.Lo, t.Talk, t.Hi, t.Lo, t.Talk, t.Hi, t.Lo)
+		for range 3 { // told in votes twice, in several once
+			args = append(args, cuts()...)
+		}
 	}
 	// The songs with an instrumental of them (the same title) on an album, from the instrumentals.
 	twins := `t.id IN (SELECT e.track_id FROM tracks u CROSS JOIN album_entries f CROSS JOIN album_entries e
@@ -142,7 +168,7 @@ func vocalsSQL(by bool) (string, []any) {
 		AND e.album_id = f.album_id AND e.track_id != u.id AND x.id = e.track_id AND x.title_key = u.title_key)`
 	q := `(CASE WHEN t.vocals != '' THEN ` + user + ` WHEN t.variant = 'instrumental' THEN ` + is(VocalsNo, VocalsByTitle) + `
 	ELSE coalesce((SELECT CASE WHEN v.talk >= ? THEN ` + is(VocalsTalk, VocalsByModel) + `
-		WHEN v.voice >= ? THEN ` + is(VocalsYes, VocalsByModel) + ` WHEN v.voice < ? THEN ` + is(VocalsNo, VocalsByModel) + `
+		WHEN v.voice >= ` + cut("v") + ` THEN ` + is(VocalsYes, VocalsByModel) + ` WHEN v.voice < ` + cut("v") + ` THEN ` + is(VocalsNo, VocalsByModel) + `
 		WHEN t.title_key != '' AND ` + twins + ` THEN ` + is(VocalsYes, VocalsByTwin) + `
 		WHEN EXISTS (SELECT 1 FROM lyrics l WHERE l.track_id = t.id) THEN ` + is(VocalsYes, VocalsByLyrics) + `
 		ELSE ` + notSure + ` END
@@ -156,9 +182,9 @@ func ValidVocals(v string) bool {
 	return v == VocalsYes || v == VocalsNo || v == VocalsMaybe || v == VocalsTalk || v == VocalsUnknown
 }
 
-// VocalScore is what the models made of a file: its mean probability of a voice, the share of its
-// patches more likely with one, its mean probability of talk and the share of its patches sounding
-// like talk.
+// VocalScore is what the models made of a file: its probability of a voice (YAMNet's 90th
+// percentile over its patches; the mean, by the model before), the share of its patches more likely
+// with one, its mean probability of talk and the share of its patches sounding like talk.
 type VocalScore struct {
 	Voice, Share, Speech, Talk float64
 }
@@ -173,10 +199,12 @@ func (s *Store) SetVocals(ctx context.Context, assetID int64, sc VocalScore, mod
 	return err
 }
 
-// VocalsFailed records why a file could not be analyzed, keeping a score it had.
+// VocalsFailed records why a file could not be analyzed, keeping a score it had, and the model that
+// made it: the score goes by that model's thresholds, and the file is tried again.
 func (s *Store) VocalsFailed(ctx context.Context, assetID int64, reason, model string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO vocals (asset_id, voice, share, model, error, analyzed_at) VALUES (?, NULL, NULL, ?, ?, ?)
-		ON CONFLICT (asset_id) DO UPDATE SET model = excluded.model, error = excluded.error, analyzed_at = excluded.analyzed_at`,
+		ON CONFLICT (asset_id) DO UPDATE SET model = CASE WHEN vocals.voice IS NULL THEN excluded.model ELSE vocals.model END,
+		error = excluded.error, analyzed_at = excluded.analyzed_at`,
 		assetID, model, reason, db.Now())
 	return err
 }
@@ -278,20 +306,21 @@ type TrackVocals struct {
 	Voice   *float64 `json:"voice,omitempty"` // the model's score of the file it plays
 	Share   *float64 `json:"share,omitempty"`
 	Speech  *float64 `json:"speech,omitempty"`
-	Talk    *float64 `json:"talk,omitempty"`  // the share of it sounding like talk
-	Error   string   `json:"error,omitempty"` // why the model could not tell
+	Talk    *float64 `json:"talk,omitempty"`    // the share of it sounding like talk
+	Error   string   `json:"error,omitempty"`   // why the model could not tell
+	Earlier bool     `json:"earlier,omitempty"` // the score is the model before's (not analyzed again yet)
 	Kind    string   `json:"kind"`
 }
 
 func (s *Store) TrackVocals(ctx context.Context, trackID int64) (*TrackVocals, error) {
 	var v TrackVocals
 	var voice, share, speech, talk sql.NullFloat64
-	var errText sql.NullString
+	var errText, model sql.NullString
 	class, args := vocalsSQL(true)
 	var told string
-	err := s.db.QueryRowContext(ctx, `SELECT `+class+`, t.vocals, t.variant, t.kind, v.voice, v.share, v.speech, v.talk, v.error
+	err := s.db.QueryRowContext(ctx, `SELECT `+class+`, t.vocals, t.variant, t.kind, v.voice, v.share, v.speech, v.talk, v.error, v.model
 		FROM tracks t LEFT JOIN vocals v ON v.asset_id = `+trackFileSQL+` WHERE t.id = ?`, append(args, trackID)...).
-		Scan(&told, &v.Set, &v.Variant, &v.Kind, &voice, &share, &speech, &talk, &errText)
+		Scan(&told, &v.Set, &v.Variant, &v.Kind, &voice, &share, &speech, &talk, &errText, &model)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -301,6 +330,8 @@ func (s *Store) TrackVocals(ctx context.Context, trackID int64) (*TrackVocals, e
 	v.Class, v.By, _ = strings.Cut(told, ":")
 	if voice.Valid {
 		v.Voice, v.Share = &voice.Float64, &share.Float64
+		m := currentThresholds().Model
+		v.Earlier = m != "" && model.String != m
 		if speech.Valid && talk.Valid {
 			v.Speech, v.Talk = &speech.Float64, &talk.Float64
 		}

@@ -30,7 +30,7 @@ func TestVocalsEndpoints(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v := map[string]float64{"s1": 0.9, "s3": 0.45}[sha]; v > 0 {
+		if v := map[string]float64{"s1": 0.93, "s3": 0.45}[sha]; v > 0 {
 			s.lib.SetVocals(ctx, a.ID, library.VocalScore{Voice: v, Share: v}, vocals.ModelName)
 		}
 		return r.TrackID
@@ -81,7 +81,7 @@ func TestVocalsEndpoints(t *testing.T) {
 		}
 		return got
 	}
-	// 0.9 is under the upper threshold 0.95 now: nothing is sung, so all songs come.
+	// 0.93 is under the upper threshold 0.95 now: nothing is sung, so all songs come.
 	if got := random("vocals=yes"); len(got) != 2 {
 		t.Errorf("sung with the upper threshold at 0.95: %v", got)
 	}
@@ -105,7 +105,7 @@ func TestVocalsEndpoints(t *testing.T) {
 		t.Errorf("sung after it was said: %v", got)
 	}
 	rec = do(t, h, "GET", fmt.Sprintf("/api/v1/tracks/%d/vocals", sung), tok, nil)
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &tv) != nil || tv.Class != "yes" || tv.Set != "" || tv.Voice == nil || *tv.Voice != 0.9 {
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &tv) != nil || tv.Class != "yes" || tv.Set != "" || tv.Voice == nil || *tv.Voice != 0.93 {
 		t.Fatalf("get: %d %s", rec.Code, rec.Body)
 	}
 	if rec := do(t, h, "PUT", fmt.Sprintf("/api/v1/tracks/%d/vocals", sung), tok, map[string]string{"vocals": "maybe"}); rec.Code != http.StatusBadRequest {
