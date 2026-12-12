@@ -164,3 +164,73 @@ func TestLastingIDs(t *testing.T) {
 		t.Error("a song that is not there referred to")
 	}
 }
+
+// The songs filed spoken only by a radio in their file's name (a radio version, a title with the
+// word) go back to music; a drama, a radio show's folder or album, a genre, the user's own choice,
+// a file not known, and a name without radio keep spoken.
+func TestRadioVersions(t *testing.T) {
+	ctx := context.Background()
+	p := filepath.Join(t.TempDir(), "db.sqlite")
+	d, err := OpenVersion(ctx, p, 53)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := func(genre, album string) string {
+		return `{"tags":{"genre":"` + genre + `","album":"` + album + `"}}`
+	}
+	cases := []struct {
+		kind, rel string
+		info      any
+		edited    bool
+		want      string
+	}{
+		{"spoken", "Harbor Unit/Night Ferry (FLAC)/02 Night Ferry (Radio Version).flac", info("Hip Hop", "Night Ferry"), false, "music"},
+		{"spoken", "OST 3/05 - Radio Lullaby.flac", info("Soundtrack", "Deep Sea Original Soundtrack 3"), false, "music"},
+		{"spoken", "03 ラジオ.flac", info("", ""), false, "music"},
+		{"spoken", "Character CD Vol.3/03 Original Drama 'Village Radio'.flac", info("Anime", "Character CD Vol.3"), false, "spoken"},
+		{"spoken", "Night Owl Radio 1/CD 1/01 Radio.flac", info("", "x"), false, "spoken"},
+		{"spoken", "x/01 Radio.flac", info("", "Night Owl Radio 1"), false, "spoken"},
+		{"spoken", "x/01 Radio.flac", info("Drama", "x"), false, "spoken"},
+		{"spoken", "x/02 Song (Radio Version).flac", info("", "x"), true, "spoken"},
+		{"spoken", "x/02 Song (Radio Version).flac", nil, false, "spoken"},
+		{"spoken", "x/02 Episode 1.flac", info("", "x"), false, "spoken"},
+		{"music", "x/02 Song (Radio Version).flac", info("", "x"), false, "music"},
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := d.ExecContext(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO import_batches (id, kind, state, created_at) VALUES (1, 'local', 'done', 1)`)
+	exec(`INSERT INTO edit_groups (id, source, created_at) VALUES (1, 'user', 1)`)
+	for i, c := range cases {
+		exec(`INSERT INTO tracks (id, title, kind, created_at, updated_at) VALUES (?, 'x', ?, 1, 1)`, i+1, c.kind)
+		exec(`INSERT INTO import_items (batch_id, local_path, rel_path, state, info, track_id, updated_at) VALUES (1, '', ?, 'published', ?, ?, 1)`,
+			c.rel, c.info, i+1)
+		if c.edited {
+			exec(`INSERT INTO edits (group_id, target, target_id, field, old_value, new_value) VALUES (1, 'track', ?, 'kind', 'music', 'spoken')`, i+1)
+		}
+	}
+	// a song from no import known keeps what it is
+	exec(`INSERT INTO tracks (id, title, kind, created_at, updated_at) VALUES (99, 'Song (Radio Version)', 'spoken', 1, 1)`)
+	d.Close()
+
+	if d, err = Open(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for i, c := range cases {
+		var kind string
+		if err := d.QueryRowContext(ctx, `SELECT kind FROM tracks WHERE id = ?`, i+1).Scan(&kind); err != nil {
+			t.Fatal(err)
+		}
+		if kind != c.want {
+			t.Errorf("%s (%v, edited %v): %s, want %s", c.rel, c.info, c.edited, kind, c.want)
+		}
+	}
+	var kind string
+	if d.QueryRowContext(ctx, `SELECT kind FROM tracks WHERE id = 99`).Scan(&kind); kind != "spoken" {
+		t.Errorf("no import: %s", kind)
+	}
+}

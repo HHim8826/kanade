@@ -351,6 +351,18 @@ func TestSpokenWordDetection(t *testing.T) {
 		{"x/01.flac", media.Tags{Title: "Radiohead tribute", Genre: "Rock"}, ""}, // a title is not evidence
 		{"Radiohead/OK Computer/01 Airbag.flac", media.Tags{Title: "Airbag", Album: "OK Computer"}, ""},
 		{"x/01.flac", media.Tags{Title: "x", Album: "Radioactive"}, ""},
+		// A song's radio version, or a title with the word, is no radio show; a drama on a song CD is.
+		{"Harbor Unit/Night Ferry (FLAC)/02 Night Ferry (Radio Version).flac",
+			media.Tags{Title: "Night Ferry (Radio Version)", Album: "Night Ferry", Genre: "Hip Hop"}, ""},
+		{"x/05 Paper Window (Original) (Radio).flac", media.Tags{Title: "x"}, ""},
+		{"x/05 Stairwell (Someone Remix Radio).flac", media.Tags{Title: "x"}, ""},
+		{"OST 3/05 - Radio Lullaby.flac", media.Tags{Title: "Radio Lullaby", Album: "Deep Sea Original Soundtrack 3", Genre: "Soundtrack"}, ""},
+		{"x/01.flac", media.Tags{Title: "x", Album: "Lantern Road (Radio Edit)"}, ""},
+		{"Character CD Vol.3/03 Original Drama 'Village Radio'.flac",
+			media.Tags{Title: "x", Album: "Character CD Vol.3", Genre: "Anime"}, "spoken"},
+		{"Some Radio Show/Episode 1.mp3", media.Tags{Title: "x"}, "spoken"},
+		{"x/03 ラジオ.flac", media.Tags{Title: "ラジオ"}, ""},
+		{"x/01 ドラマチック.flac", media.Tags{Title: "ドラマチック", Album: "ドラマチック", Genre: "J-Pop"}, ""},
 	}
 	for _, c := range cases {
 		if got := entryInput(c.rel, &media.Info{Tags: c.tags}).Kind; got != c.kind {

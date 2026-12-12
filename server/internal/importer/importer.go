@@ -1156,17 +1156,23 @@ func entryInput(rel string, info *media.Info) library.EntryInput {
 	if in.AlbumArtist == "" {
 		in.AlbumArtist = in.Artist
 	}
-	if spokenGenre.MatchString(t.Genre) || spokenPath.MatchString(rel) || spokenPath.MatchString(t.Album) {
+	says := func(re *regexp.Regexp, s string) bool { return re.MatchString(radioEdit.ReplaceAllString(s, "")) }
+	if spokenGenre.MatchString(t.Genre) || says(spokenPath, filepath.Dir(rel)) || says(spokenPath, t.Album) || says(spokenFile, base) {
 		in.Kind = "spoken"
 	}
 	return in
 }
 
 // Drama CDs and radio are 44 % of the surveyed library; they resume where they stopped and stay
-// out of random music picks. Same rules as the backfill in migration 0005.
+// out of random music picks. Folders and album tags name the release (a drama CD, a radio show's
+// CD); a file's own name is its title, and a song may be called "Radio …" or be a radio version:
+// there only a drama counts (migration 0054 put back the songs filed spoken by a radio in it).
 var (
-	spokenGenre = regexp.MustCompile(`(?i)^(spoken( word)?|drama|radio|audio ?drama|audiobook)$|朗読|ドラマ`)
-	spokenPath  = regexp.MustCompile(`(?i)drama ?cd|\bradio\b|djcd|ドラマ|ラジオ`) // whole word: not Radiohead
+	spokenGenre = regexp.MustCompile(`(?i)^(spoken( word)?|drama|radio|audio ?drama|audiobook)$|朗読|ドラマ(?:[^チ]|$)`)
+	spokenPath  = regexp.MustCompile(`(?i)drama ?cd|\bradio\b|djcd|ドラマ(?:[^チ]|$)|ラジオ`) // whole word: not Radiohead; not ドラマチック
+	spokenFile  = regexp.MustCompile(`(?i)\bdrama\b|djcd|ドラマ(?:[^チ]|$)`)
+	// A song's radio version or edit, taken out before: "(Radio Version)", "Radio Edit", "(… Radio)".
+	radioEdit = regexp.MustCompile(`(?i)\bradio[ -]?(?:version|ver\b|edit|mix|cut)|[(\[][^()\[\]]*\bradio[)\]]`)
 )
 
 // libraryDir is where a file lands in Drive or a managed store: library/<album artist>/<album>. It
