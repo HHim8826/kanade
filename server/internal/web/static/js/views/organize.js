@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
-import { api, get, post } from '../api.js';
+import { ApiError, api, get, post } from '../api.js';
 import { forgetAlbums } from '../effects.js';
 import { go, href } from '../router.js';
 import { driveOnly, missingNote, places, trashName, trashNote } from '../places.js';
@@ -108,6 +108,15 @@ export function KindPicker({ value, onChange, allowKeep }) {
 
 const lines = (s) => s.split('\n').map((x) => x.trim()).filter(Boolean);
 
+// gone is GONE for a song, album or playlist no longer there (404): the page asking was left open
+// while it was deleted elsewhere. Its number is not given to another (review #300), so nothing else
+// was touched.
+export const GONE = Symbol('gone');
+export const gone = (e) => {
+  if (e instanceof ApiError && e.status === 404) return GONE;
+  throw e;
+};
+
 // run wraps a dialog action: busy flag, error toast.
 export function useRunner() {
   const [busy, setBusy] = useState(false);
@@ -191,9 +200,10 @@ function TrackEditor({ id, close }) {
     children: html`<p>要永久刪除「${d.title}」嗎？</p>
       <p class="hint">會一併刪除它在所有專輯的收錄、歌單項目、收藏、歌詞與播放記錄。${trashNote()}。這個操作無法在 ${siteName()} 撤回。</p>`,
     onConfirm: async () => {
-      const r = await api('DELETE', '/tracks/' + id);
+      const r = await api('DELETE', '/tracks/' + id).catch(gone);
       changed();
-      toast(r.trash_failed ? `已刪除；有音檔沒能移到${trashName()}` : '已永久刪除');
+      if (r === GONE) toast(`「${d.title}」已經不在曲庫裡（在別處刪除了），這次沒有刪除任何歌曲`);
+      else toast(r.trash_failed ? `已刪除；有音檔沒能移到${trashName()}` : '已永久刪除');
     },
   });
   return html`<${Dialog} title="編輯歌曲資訊" onClose=${close} actions=${d && html`
@@ -343,8 +353,11 @@ function RemoveAlbum({ album, close }) {
   const [mode, setMode] = useState('keep');
   const [busy, run] = useRunner();
   const submit = () => run(async () => {
-    const res = await api('DELETE', `/albums/${album.id}${mode === 'delete' ? '?tracks=1' : ''}`);
-    if (mode === 'delete') {
+    const res = await api('DELETE', `/albums/${album.id}${mode === 'delete' ? '?tracks=1' : ''}`).catch(gone);
+    if (res === GONE) {
+      changed();
+      toast(`專輯「${album.title}」已經不在曲庫裡（在別處移除了），這次沒有刪除任何東西`);
+    } else if (mode === 'delete') {
       changed();
       toast(`已刪除專輯與 ${res.deleted_tracks} 首歌曲${res.trash_failed ? `；有音檔沒能移到${trashName()}` : ''}`);
     } else {

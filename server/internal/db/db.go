@@ -168,23 +168,53 @@ func migrate(ctx context.Context, db *sql.DB, upTo int) error {
 		if err != nil {
 			return err
 		}
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
-			tx.Rollback()
+		if err := apply(ctx, db, string(body), version); err != nil {
 			return fmt.Errorf("migration %s: %w", base, err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, version, Now()); err != nil {
-			tx.Rollback()
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return err
 		}
 	}
 	return nil
+}
+
+// foreignKeysOff is the first line of a migration that remakes tables other tables refer to: it
+// runs with the foreign keys off, as dropping the old table would otherwise take the rows referring
+// to it, and is kept only if every reference still holds after.
+const foreignKeysOff = "-- foreign keys off\n"
+
+// apply runs one migration in a transaction of its own and records it.
+func apply(ctx context.Context, db *sql.DB, body string, version int) error {
+	conn, err := db.Conn(ctx) // the pragma is the connection's
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	off := strings.HasPrefix(body, foreignKeysOff)
+	if off {
+		if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+			return err
+		}
+		defer conn.ExecContext(context.Background(), `PRAGMA foreign_keys = ON`)
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, body); err != nil {
+		return err
+	}
+	if off {
+		var table, parent string
+		switch err := tx.QueryRowContext(ctx, `SELECT "table", parent FROM pragma_foreign_key_check LIMIT 1`).Scan(&table, &parent); {
+		case err == nil:
+			return fmt.Errorf("a reference from %s to %s no longer holds", table, parent)
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, version, Now()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Now is the timestamp format used in every table: Unix milliseconds.

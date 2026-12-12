@@ -157,7 +157,9 @@ func (s *Store) trackFiles(ctx context.Context, id, playing int64) ([]TrackFile,
 			b.id IS NOT NULL, coalesce(b.kind, ''), coalesce(b.source, ''), coalesce(b.created_at, 0), coalesce(i.rel_path, '')
 		FROM track_assets ta JOIN assets a ON a.id = ta.asset_id
 		LEFT JOIN loudness l ON l.asset_id = a.id
-		LEFT JOIN import_items i ON i.id = (SELECT max(x.id) FROM import_items x WHERE x.asset_id = a.id)
+		-- the import that put the file in the library: the last that published it, not one that
+		-- found the library had it already (review #301)
+		LEFT JOIN import_items i ON i.id = (SELECT max(x.id) FROM import_items x WHERE x.asset_id = a.id AND x.state = 'published')
 		LEFT JOIN import_batches b ON b.id = i.batch_id
 		WHERE ta.track_id = ? ORDER BY a.id != ?, a.id`, id, playing); err != nil {
 		return nil, err

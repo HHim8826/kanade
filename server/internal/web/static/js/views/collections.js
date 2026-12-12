@@ -7,7 +7,7 @@ import { Cover, Dialog, Empty, ErrorBox, Icon, IconButton, Spinner, fmtTime, htm
 import { AlbumGrid, TrackList, playInAlbum } from './common.js';
 import { AlbumActions, SongActions } from './batch.js';
 import { SelectBar, SelectToggle, useSelection } from '../selection.js';
-import { useLibRev } from './organize.js';
+import { GONE, gone, useLibRev } from './organize.js';
 import { SmartActions, describe, editSmart, newSmart, saveAsPlain, useRuleNames } from './smart.js';
 
 // Playlists, favorites and play history (P2-1).
@@ -122,9 +122,9 @@ export function Playlist({ id }) {
       <button class="btn text" onClick=${close}>取消</button>
       <button class="btn filled danger" onClick=${async () => {
         try {
-          await api('DELETE', '/playlists/' + id);
+          const r = await api('DELETE', '/playlists/' + id).catch(gone);
           close();
-          toast(`已刪除「${p.name}」`);
+          toast(r === GONE ? `「${p.name}」已經不在了（在別處刪除了）` : `已刪除「${p.name}」`);
           go('me/playlists');
         } catch (e) {
           toast(e.message, 'error');
@@ -175,9 +175,9 @@ function SmartPlaylist({ p, names }) {
       <button class="btn text" onClick=${close}>取消</button>
       <button class="btn filled danger" onClick=${async () => {
         try {
-          await api('DELETE', '/playlists/' + p.id);
+          const r = await api('DELETE', '/playlists/' + p.id).catch(gone);
           close();
-          toast(`已刪除「${p.name}」`);
+          toast(r === GONE ? `「${p.name}」已經不在了（在別處刪除了）` : `已刪除「${p.name}」`);
           go('me/playlists');
         } catch (e) {
           toast(e.message, 'error');

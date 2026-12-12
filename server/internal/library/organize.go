@@ -782,18 +782,27 @@ func (s *Store) RenameArtist(ctx context.Context, id int64, name string) (int64,
 }
 
 func idsTx(ctx context.Context, q querier, query string, args ...any) ([]int64, error) {
+	return columnTx[int64](ctx, q, query, args...)
+}
+
+func stringsTx(ctx context.Context, q querier, query string, args ...any) ([]string, error) {
+	return columnTx[string](ctx, q, query, args...)
+}
+
+// columnTx is the one column query asks for, of each row.
+func columnTx[T any](ctx context.Context, q querier, query string, args ...any) ([]T, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []int64
+	var out []T
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var v T
+		if err := rows.Scan(&v); err != nil {
 			return nil, err
 		}
-		out = append(out, id)
+		out = append(out, v)
 	}
 	return out, rows.Err()
 }

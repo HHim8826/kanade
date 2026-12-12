@@ -3,12 +3,14 @@ package library
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/HHim8826/kanade/server/internal/db"
+	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
 // Library files in storage locations besides Drive (#99): references "<kind>:<store>:<key>".
@@ -194,6 +196,14 @@ var ErrStoreInUse = errors.New("the library still keeps files in this storage lo
 // songs left.
 func (s *Store) ForgetStore(ctx context.Context, tx *sql.Tx, kind string, id int64, name string) (int, error) {
 	from, to := refRange(kind, id)
+	// Songs another source has too are read from there (review #294).
+	here, err := stringsTx(ctx, tx, `SELECT file_ref FROM assets WHERE `+likeRefs("file_ref"), from, to)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := assetsAtElsewhere(ctx, tx, here, func(ref string) bool { return ref >= from && ref < to }); err != nil {
+		return 0, err
+	}
 	tracks, err := idsTx(ctx, tx, `SELECT DISTINCT ta.track_id FROM track_assets ta JOIN assets a ON a.id = ta.asset_id
 		WHERE `+likeRefs("a.file_ref")+` AND NOT EXISTS (SELECT 1 FROM track_assets o JOIN assets b ON b.id = o.asset_id
 		WHERE o.track_id = ta.track_id AND NOT (`+likeRefs("coalesce(b.file_ref, '')")+`))`, from, to)
@@ -222,6 +232,142 @@ func (s *Store) ForgetStore(ctx context.Context, tx *sql.Tx, kind string, id int
 		}
 	}
 	return len(tracks), nil
+}
+
+// AssetsElsewhere reads the songs' files at refs (a source's, gone from it, changed there, or in a
+// source being removed) from another file of a source with their bytes when there is one (review
+// #294): the same file kept twice (in two folders, in two sources) is not a song lost while one copy
+// is left. Files away says are not taken (gone or changed at the same scan, in the source being
+// removed); one in the same source first. A song moved is there (verified) at its new place. It
+// returns how many moved.
+func (s *Store) AssetsElsewhere(ctx context.Context, refs []string, away func(ref string) bool) (int, error) {
+	if len(refs) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	n, err := assetsAtElsewhere(ctx, tx, refs, away)
+	if err != nil || n == 0 {
+		return n, err
+	}
+	return n, tx.Commit()
+}
+
+func assetsAtElsewhere(ctx context.Context, q querier, refs []string, away func(ref string) bool) (int, error) {
+	if len(refs) == 0 {
+		return 0, nil
+	}
+	list, _ := json.Marshal(refs)
+	return assetsElsewhere(ctx, q, away, `SELECT id, file_ref, sha256, size FROM assets
+		WHERE file_ref IN (SELECT value FROM json_each(?))`, string(list))
+}
+
+// MissingElsewhere reads the songs missing whose bytes a source has from there (review #294): a
+// copy left when the file they were read from went, before a scan looked for one.
+func (s *Store) MissingElsewhere(ctx context.Context) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	n, err := assetsElsewhere(ctx, tx, nil, `SELECT id, coalesce(file_ref, ''), sha256, size FROM assets a WHERE state = ?
+		AND EXISTS (SELECT 1 FROM source_files f WHERE f.sha256 = a.sha256 AND f.size = a.size AND f.state = 'imported' AND f.gone_at = 0)`,
+		AssetMissing)
+	if err != nil || n == 0 {
+		return n, err
+	}
+	return n, tx.Commit()
+}
+
+// assetsElsewhere moves the assets query lists (id, ref, sha256, size) to another source's file
+// with their bytes, but those away says.
+func assetsElsewhere(ctx context.Context, q querier, away func(ref string) bool, query string, args ...any) (int, error) {
+	type asset struct {
+		id       int64
+		ref, sha string
+		size     int64
+		home     int64
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	var assets []asset
+	var shas []string
+	for rows.Next() {
+		var a asset
+		if err := rows.Scan(&a.id, &a.ref, &a.sha, &a.size); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		a.home, _ = refStore(a.ref)
+		assets, shas = append(assets, a), append(shas, a.sha)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(assets) == 0 {
+		return 0, err
+	}
+	// The files with those bytes, there at their source's last scan.
+	type file struct {
+		ref   string
+		store int64
+	}
+	files := map[string][]file{} // by sha256 and size
+	sums, _ := json.Marshal(shas)
+	rows, err = q.QueryContext(ctx, `SELECT f.sha256, f.size, st.kind, f.store_id, f.key FROM source_files f JOIN stores st ON st.id = f.store_id
+		WHERE f.state = 'imported' AND f.gone_at = 0 AND f.sha256 IN (SELECT value FROM json_each(?)) ORDER BY f.store_id, f.path`, string(sums))
+	if err != nil {
+		return 0, err
+	}
+	for rows.Next() {
+		var sha, kind, key string
+		var size, store int64
+		if err := rows.Scan(&sha, &size, &kind, &store, &key); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		k := sha + ":" + strconv.FormatInt(size, 10)
+		files[k] = append(files[k], file{storage.Ref(kind, store, key), store})
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, a := range assets {
+		var to string
+		for _, f := range files[a.sha+":"+strconv.FormatInt(a.size, 10)] {
+			if f.ref == a.ref || away != nil && away(f.ref) {
+				continue
+			}
+			if to == "" || f.store == a.home {
+				to = f.ref
+			}
+			if f.store == a.home {
+				break
+			}
+		}
+		if to == "" {
+			continue
+		}
+		// A song missing whose file was there once (other bytes then) lets go of the place: this
+		// one is read from there now.
+		if _, err := q.ExecContext(ctx, `UPDATE assets SET file_ref = NULL WHERE file_ref = ? AND state != ?`, to, AssetVerified); err != nil {
+			return n, err
+		}
+		r, err := q.ExecContext(ctx, `UPDATE assets SET file_ref = ?, state = ?, verified_at = CASE WHEN state = ? THEN verified_at ELSE ? END
+			WHERE id = ? AND NOT EXISTS (SELECT 1 FROM assets WHERE file_ref = ?)`, to, AssetVerified, AssetVerified, db.Now(), a.id, to)
+		if err != nil {
+			return n, err
+		}
+		if k, _ := r.RowsAffected(); k > 0 {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // ErrStoreGone is a source's file that cannot be placed: its store was removed (review #222).

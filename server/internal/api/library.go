@@ -230,6 +230,11 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	// A song loaded ahead (pre=1: gapless playback, the next song ready for the moment this one
 	// ends) is the one preloaded instead, until the player says it plays it (playingStream).
 	ahead := r.URL.Query().Get("pre") == "1"
+	if s.changedAtSource(r.Context(), a) {
+		s.log.Warn("stream", "file", a.Ref, "err", stream.ErrChanged)
+		s.cache.Unavailable(w, stream.ErrChanged)
+		return
+	}
 	if s.wantsLite(r, a) {
 		if !ahead {
 			s.cache.Play(a.Ref)
@@ -244,6 +249,28 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	s.lite.Played(a.SHA256)
 	s.cache.Serve(w, r, a.Ref, a.Size, contentType(a.Format), a.SHA256)
+}
+
+// changedAtSource says whether a source's file is no longer what the library read (review #293):
+// the last scan found other content there, or its version now is not the one that scan saw (replaced
+// where it is since). Neither it nor what is made of it is then played as that song, nor kept under
+// its SHA-256, until a scan reads it again. A copy cached whole, checked to be that content, needs no
+// asking; Drive's files and the managed ones are not changed in place.
+func (s *Server) changedAtSource(ctx context.Context, a *library.Asset) bool {
+	if kind, _, _, ok := storage.Parse(a.Ref); !ok {
+		return false
+	} else if kind != storage.KindLocal { // a folder's file is read where it is: no copy to go by
+		if _, release, whole := s.cache.Hold(a.Ref, a.SHA256); whole {
+			release()
+			return false
+		}
+	}
+	check, changed, err := s.lib.SourceVersion(ctx, a.Ref, a.SHA256)
+	if err != nil || changed || check == "" || s.files == nil {
+		return changed
+	}
+	now, err := s.files.FileVersion(ctx, a.Ref)
+	return err == nil && now != check
 }
 
 // playingStream is a player saying it plays song id now, a song it loaded ahead (gapless playback):

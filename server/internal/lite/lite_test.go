@@ -71,15 +71,16 @@ func (s *source) Copy(ctx context.Context, w io.Writer, id, _ string, size int64
 	if _, err := w.Write(data[:half]); err != nil {
 		return err
 	}
-	if fail != nil {
-		return fail
-	}
+	// A gate holds the rest, or the failure after half: what came first can be read before (#302).
 	if gate != nil {
 		select {
 		case <-gate:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+	}
+	if fail != nil {
+		return fail
 	}
 	_, err := w.Write(data[half:])
 	return err
@@ -927,20 +928,45 @@ func TestGrowLongSong(t *testing.T) {
 // The original failing halfway cuts what is read short with why; failing before anything is
 // written, Grow says so as Get would.
 func TestGrowCutShort(t *testing.T) {
+	// Cut short once reading began: what arrived is read, then the source's failure (review #302).
 	src := newSource(t)
 	s := store(t, 1<<20, streamer{}, src)
 	data := []byte(strings.Repeat("xy", 50))
 	o := src.raw("cut", data)
 	src.fail["cut"] = errors.New("drive went away")
+	gate := src.gate("cut")
 	_, g, err := s.Grow(context.Background(), o, false)
 	if err != nil || g == nil {
 		t.Fatalf("grow: %v %v", g, err)
 	}
 	defer g.Close()
-	got, err := io.ReadAll(g)
+	first := readSome(t, g, 1)
+	close(gate)
+	rest, err := io.ReadAll(g)
+	got := first + string(rest)
 	var se *SourceError
 	if !errors.As(err, &se) || len(got) == 0 || len(got) > len(data)/4+1 {
 		t.Fatalf("cut: %d bytes, %v", len(got), err)
+	}
+	if s.Has(o.SHA256) {
+		t.Fatal("kept cut short")
+	}
+
+	// Cut short before reading began: the failure all the same, nothing kept.
+	src = newSource(t)
+	s = store(t, 1<<20, streamer{}, src)
+	o = src.raw("early", data)
+	src.fail["early"] = errors.New("drive went away")
+	f, g, err := s.Grow(context.Background(), o, false)
+	if g != nil {
+		_, err = io.ReadAll(g)
+		g.Close()
+	} else if f != nil {
+		f.Close()
+		t.Fatal("a file cut short handed out whole")
+	}
+	if !errors.As(err, &se) {
+		t.Fatalf("early: %v", err)
 	}
 	if s.Has(o.SHA256) {
 		t.Fatal("kept cut short")

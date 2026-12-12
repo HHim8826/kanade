@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -56,5 +57,110 @@ func TestSchemaOfAndNewer(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "none.sqlite")); !os.IsNotExist(err) {
 		t.Fatal("reading made a file")
+	}
+}
+
+// Remaking the tables whose numbers are never given again (review #300) keeps every row and what
+// refers to it, gives no number used before, and leaves the foreign keys on.
+func TestLastingIDs(t *testing.T) {
+	ctx := context.Background()
+	p := filepath.Join(t.TempDir(), "db.sqlite")
+	d, err := OpenVersion(ctx, p, 52)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO tracks (id, title, created_at, updated_at) VALUES (1, 'a', 1, 1), (2, 'b', 1, 1), (3, 'c', 1, 1)`,
+		`INSERT INTO assets (id, sha256, size, format, codec, file_ref, state, created_at) VALUES
+			(1, 'x', 1, 'flac', 'flac', 'r1', 'verified', 1), (2, 'y', 1, 'flac', 'flac', 'r2', 'verified', 1), (3, 'z', 1, 'flac', 'flac', 'r3', 'verified', 1)`,
+		`INSERT INTO track_assets (track_id, asset_id) VALUES (1, 1), (2, 2), (3, 3)`,
+		`INSERT INTO albums (id, title, created_at, updated_at) VALUES (1, 'A', 1, 1), (2, 'B', 1, 1)`,
+		`INSERT INTO album_entries (id, album_id, track_id, asset_id, created_at) VALUES (1, 1, 1, 1, 1), (2, 1, 2, 2, 1), (3, 2, 3, 3, 1)`,
+		`INSERT INTO playlists (id, name, created_at, updated_at) VALUES (1, 'p', 1, 1), (2, 'q', 1, 1)`,
+		`INSERT INTO playlist_items (id, playlist_id, pos, track_id, album_id, asset_id, added_at) VALUES (1, 1, 0, 1, 1, 1, 1), (2, 2, 0, 3, 2, 3, 1)`,
+		`INSERT INTO favorite_tracks (track_id, created_at) VALUES (1, 1)`,
+		`INSERT INTO lyrics (track_id, source, text, updated_at) VALUES (2, 'file', 'la', 1)`,
+		`INSERT INTO edit_groups (id, source, created_at) VALUES (1, 'user', 1)`,
+		`INSERT INTO edits (group_id, target, target_id, field) VALUES (1, 'track', 9, 'row'), (1, 'entry', 7, 'row')`,
+		// the largest of each, gone before the update: SQLite would give 3 (2, 2) again
+		`DELETE FROM album_entries WHERE id = 3`, `DELETE FROM albums WHERE id = 2`, `DELETE FROM playlists WHERE id = 2`,
+		`DELETE FROM tracks WHERE id = 3`, `DELETE FROM assets WHERE id = 3`,
+	} {
+		if _, err := d.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	count := func(d *sql.DB, q string) (n int) {
+		t.Helper()
+		if err := d.QueryRowContext(ctx, q).Scan(&n); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return n
+	}
+	tables := []string{"tracks", "assets", "track_assets", "albums", "album_entries", "playlists", "playlist_items", "favorite_tracks", "lyrics"}
+	before := map[string]int{}
+	for _, tb := range tables {
+		before[tb] = count(d, `SELECT count(*) FROM `+tb)
+	}
+	d.Close()
+
+	if d, err = Open(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, tb := range tables {
+		if n := count(d, `SELECT count(*) FROM `+tb); n != before[tb] {
+			t.Errorf("%s: %d rows, %d before", tb, n, before[tb])
+		}
+	}
+	if n := count(d, `SELECT count(*) FROM pragma_foreign_key_check`); n != 0 {
+		t.Errorf("%d broken references", n)
+	}
+	// Each connection has the foreign keys on, the one that migrated too.
+	for range 4 {
+		if n := count(d, `PRAGMA foreign_keys`); n != 1 {
+			t.Fatal("foreign keys left off")
+		}
+	}
+	// A number given and its row deleted is not given again, nor one the edit log names.
+	for _, c := range []struct {
+		table, insert string
+		above         int64
+	}{
+		{"tracks", `INSERT INTO tracks (title, created_at, updated_at) VALUES ('new', 2, 2)`, 9},
+		{"assets", `INSERT INTO assets (sha256, size, format, codec, state, created_at) VALUES ('w' || random(), 1, 'flac', 'flac', 'verified', 2)`, 2},
+		{"albums", `INSERT INTO albums (title, created_at, updated_at) VALUES ('C', 2, 2)`, 1},
+		{"playlists", `INSERT INTO playlists (name, created_at, updated_at) VALUES ('r', 2, 2)`, 1},
+		{"album_entries", `INSERT INTO album_entries (album_id, track_id, asset_id, track_no, created_at) VALUES (1, 1, 1, abs(random() % 1000) + 1, 2)`, 7},
+		{"playlist_items", `INSERT INTO playlist_items (playlist_id, pos, track_id, added_at) VALUES (1, 1, 1, 2)`, 1},
+	} {
+		last := c.above
+		for range 2 {
+			r, err := d.ExecContext(ctx, c.insert)
+			if err != nil {
+				t.Fatalf("%s: %v", c.insert, err)
+			}
+			id, _ := r.LastInsertId()
+			if id <= last {
+				t.Errorf("%s: number %d given again (more than %d expected)", c.table, id, last)
+			}
+			if _, err := d.ExecContext(ctx, `DELETE FROM `+c.table+` WHERE id = ?`, id); err != nil {
+				t.Fatal(err)
+			}
+			last = id
+		}
+	}
+	// What refers to them still does: removing a song takes its favorite and items with it.
+	if _, err := d.ExecContext(ctx, `DELETE FROM album_entries WHERE track_id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ExecContext(ctx, `DELETE FROM tracks WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(d, `SELECT count(*) FROM favorite_tracks`) + count(d, `SELECT count(*) FROM playlist_items WHERE track_id = 1`); n != 0 {
+		t.Errorf("%d rows left referring to a song removed", n)
+	}
+	if _, err := d.ExecContext(ctx, `INSERT INTO track_assets (track_id, asset_id) VALUES (99, 1)`); err == nil {
+		t.Error("a song that is not there referred to")
 	}
 }

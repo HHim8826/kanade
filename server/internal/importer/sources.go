@@ -261,6 +261,10 @@ func (im *Importer) ScanSource(ctx context.Context, stores SourceStores, id int6
 		for i, k := range gone {
 			refs[i] = ref(k)
 		}
+		// A song with a copy of its file still there is read from that one (review #294).
+		if _, err := im.lib.AssetsElsewhere(ctx, refs, func(r string) bool { return away[r] }); err != nil {
+			return res, err
+		}
 		if res.Gone, err = im.lib.MarkRefsMissing(ctx, refs); err != nil {
 			return res, err
 		}
@@ -302,6 +306,9 @@ func (im *Importer) ScanSource(ctx context.Context, stores SourceStores, id int6
 		for i, o := range changed {
 			refs[i] = ref(o.Key)
 		}
+		if _, err := im.lib.AssetsElsewhere(ctx, refs, func(r string) bool { return away[r] }); err != nil {
+			return res, err
+		}
 		if _, err := im.lib.MarkRefsMissing(ctx, refs); err != nil {
 			return res, err
 		}
@@ -313,6 +320,15 @@ func (im *Importer) ScanSource(ctx context.Context, stores SourceStores, id int6
 		}
 		res.Changed = len(changed)
 		queue = append(queue, changed...)
+	}
+	// Songs missing whose bytes a source has are read from there: a copy found now, or left when the
+	// file they were read from went before copies were looked for (review #294).
+	if !held {
+		healed, err := im.lib.MissingElsewhere(ctx)
+		if err != nil {
+			return res, err
+		}
+		res.Back += healed
 	}
 	if res.Covers, err = im.followCovers(ctx, b, st, pictures, partial, held); err != nil {
 		return res, err

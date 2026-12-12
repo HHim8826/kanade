@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -446,5 +447,140 @@ func TestRemovingTheBackupPlace(t *testing.T) {
 	}
 	if names, _ := os.ReadDir(filepath.Join(root, backup.Folder)); len(names) != 1 {
 		t.Fatalf("the copies there: %v", names)
+	}
+}
+
+// A source's file replaced where it is by other bytes of the same size, not scanned since, is not
+// played as the song the library read, nor kept under its checksum (review #293); put back, it
+// plays as it was.
+func TestSourceReplacedInPlace(t *testing.T) {
+	s, h, token := storageServer(t)
+	data, err := os.ReadFile("../media/testdata/tone-notag.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := storagetest.NewS3(t)
+	const key = "Album/01 Song.mp3"
+	fake.Put(key, data)
+	if rec := do(t, h, "POST", "/api/v1/storage", token, map[string]any{"kind": "s3", "name": "S3", "mode": "source",
+		"config": map[string]string{"endpoint": fake.URL, "bucket": fake.Bucket},
+		"secret": map[string]string{"access_key_id": fake.AccessKey, "secret_access_key": fake.SecretKey}}); rec.Code != http.StatusCreated {
+		t.Fatalf("add: %d %s", rec.Code, rec.Body)
+	}
+	go s.importer.Run(t.Context())
+	if rec := do(t, h, "POST", "/api/v1/storage/1/scan", token, nil); rec.Code != http.StatusAccepted {
+		t.Fatalf("scan: %d %s", rec.Code, rec.Body)
+	}
+	var asset int64
+	for deadline := time.Now().Add(10 * time.Second); asset == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("not imported")
+		}
+		s.db.QueryRow(`SELECT id FROM assets WHERE state = 'verified'`).Scan(&asset)
+	}
+	play := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", fmt.Sprintf("/api/v1/stream/%d", asset), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	other := bytes.Clone(data)
+	for i := len(other) / 2; i < len(other)/2+64; i++ {
+		other[i] ^= 0x5a
+	}
+	fake.Put(key, other)
+	if rec := play(); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"reason":"gone"`) {
+		t.Fatalf("other bytes there: %d, %d bytes of %s", rec.Code, rec.Body.Len(), rec.Header().Get("Content-Type"))
+	}
+	fake.Put(key, data)
+	if rec := play(); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), data) {
+		t.Fatalf("put back: %d, the bytes asked for %v", rec.Code, bytes.Equal(rec.Body.Bytes(), data))
+	}
+}
+
+// A song whose file a source has twice, in two folders or in two sources, is not lost while a copy
+// is left (review #294): the file read gone, it is read from the other; the source removed, it
+// stays, with its favorite, and plays.
+func TestSongKeptByCopies(t *testing.T) {
+	s, h, token := storageServer(t)
+	data, err := os.ReadFile("../media/testdata/tone-notag.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.importer.Run(t.Context())
+	addSource := func(name string, files ...string) (int64, string) {
+		root := t.TempDir()
+		for _, f := range files {
+			os.MkdirAll(filepath.Dir(filepath.Join(root, f)), 0o755)
+			os.WriteFile(filepath.Join(root, f), data, 0o644)
+		}
+		cfg, _ := json.Marshal(map[string]string{"root": root})
+		rec := do(t, h, "POST", "/api/v1/storage", token, map[string]any{"kind": "local", "name": name, "mode": "source", "config": json.RawMessage(cfg)})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("add: %d %s", rec.Code, rec.Body)
+		}
+		return decode[storeInfo](t, rec.Body).ID, root
+	}
+	scan := func(id int64) {
+		t.Helper()
+		if rec := do(t, h, "POST", fmt.Sprintf("/api/v1/storage/%d/scan", id), token, nil); rec.Code != http.StatusAccepted {
+			t.Fatalf("scan: %d %s", rec.Code, rec.Body)
+		}
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			var busy int
+			s.db.QueryRow(`SELECT count(*) FROM source_files WHERE state = 'queued'`).Scan(&busy)
+			v := decode[storageView](t, do(t, h, "GET", "/api/v1/storage", token, nil).Body)
+			running := false
+			for _, st := range v.Stores {
+				running = running || st.Running
+			}
+			if !running && busy == 0 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("scan not done")
+			}
+		}
+	}
+	songs := func() (n int) {
+		s.db.QueryRow(`SELECT count(*) FROM tracks`).Scan(&n)
+		return
+	}
+	plays := func(track int64) int {
+		var asset int64
+		s.db.QueryRow(`SELECT asset_id FROM track_assets WHERE track_id = ?`, track).Scan(&asset)
+		return do(t, h, "GET", fmt.Sprintf("/api/v1/stream/%d", asset), token, nil).Code
+	}
+
+	// Two folders of one source.
+	one, root := addSource("NAS", "Album/770.mp3", "Second/extra.mp3")
+	scan(one)
+	var track int64
+	s.db.QueryRow(`SELECT id FROM tracks`).Scan(&track)
+	if songs() != 1 || track == 0 || plays(track) != 200 {
+		t.Fatalf("imported: %d songs, playing %d", songs(), plays(track))
+	}
+	do(t, h, "PUT", fmt.Sprintf("/api/v1/favorites/tracks/%d", track), token, nil)
+	var first string
+	s.db.QueryRow(`SELECT file_ref FROM assets`).Scan(&first)
+	os.Rename(filepath.Join(root, strings.SplitN(first, ":", 3)[2]), filepath.Join(t.TempDir(), "away.mp3"))
+	scan(one)
+	if code := plays(track); code != 200 {
+		t.Fatalf("the copy left not played: %d", code)
+	}
+
+	// The same file in another source: removing the first keeps the song.
+	two, _ := addSource("USB", "Music/same.mp3")
+	scan(two)
+	rec := do(t, h, "DELETE", fmt.Sprintf("/api/v1/storage/%d", one), token, nil)
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"songs":0}` {
+		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
+	}
+	var fav int
+	s.db.QueryRow(`SELECT count(*) FROM favorite_tracks WHERE track_id = ?`, track).Scan(&fav)
+	if songs() != 1 || fav != 1 || plays(track) != 200 {
+		t.Fatalf("after removing a source: %d songs, favorite %d, playing %d", songs(), fav, plays(track))
 	}
 }

@@ -512,12 +512,13 @@ addEventListener('pagehide', () => report(false, true));
 // whole library is a source of its own (playLibraryShuffle), not a kind of shuffle (review 2.9).
 // playQueue plays items from index, in place of the queue. Songs put in the queue by hand and not
 // played yet would be lost: the toast can bring that queue back, where it was (review 2.10).
-export function playQueue(items, index = 0) {
+// playQueue plays items from index; with autoplay false it only puts them in the queue, paused.
+export function playQueue(items, index = 0, autoplay = true) {
   if (!items.length || routed('playQueue', { items, index })) return;
   const s = player.get();
   const was = s.queue.some((q, i) => i > s.index && q.added)
     && { queue: s.queue, index: s.index, original: s.original, radio: s.radio, at: Math.round(now() * 1000) };
-  replaceQueue(items, index);
+  replaceQueue(items, index, autoplay);
   if (was) toast('已換成新的播放佇列，原本手動加入的歌不在了', 'info', { label: '復原', onClick: () => bringBack(was) });
 }
 
@@ -529,18 +530,27 @@ function bringBack(was) {
   load(was.index);
 }
 
-function replaceQueue(items, index) {
+function replaceQueue(items, index, autoplay = true) {
   gen++;
   const list = tag(items);
   const s = player.get();
   if (s.shuffle) {
     const first = list[index];
     player.set({ original: list, queue: [first, ...shuffleRest(list, first)], index: 0, radio: null, radioError: null });
-    load(0);
+    load(0, autoplay);
     return;
   }
   player.set({ queue: list, index, original: null, radio: null, radioError: null });
-  load(index);
+  load(index, autoplay);
+}
+
+// intent is a request for songs to play begun now (a random album, the whole library at random, a
+// smart playlist), asked once they come (review #297): stale, another queue began meanwhile or the
+// player was stopped and cleared (they are dropped); held, the listener paused meanwhile (they are
+// queued, not played).
+export function intent() {
+  const my = gen, paused = pauses;
+  return { stale: () => my !== gen, held: () => pauses !== paused };
 }
 
 // ---- songs from the whole library (reviews #72, #73) ----
@@ -571,7 +581,7 @@ function pickQ(s, kind) {
 
 export async function playLibraryShuffle(kind = 'music') {
   if (routed('shuffle', { kind })) return true;
-  const my = ++gen;
+  const my = ++gen, paused = pauses;
   const s = player.get();
   try {
     const list = await get(`/tracks/random?n=3&kind=${kind}${pickQ(s, kind)}&not=${recentIds(s).join(',')}`);
@@ -581,7 +591,7 @@ export async function playLibraryShuffle(kind = 'music') {
       return false;
     }
     player.set({ queue: tag(list.map(fromTrack).map(autoItem)), index: 0, original: null, radio: { kind, chosen: true }, radioError: null });
-    load(0);
+    load(0, pauses === paused); // paused meanwhile: queued, not played (review #297)
     return true;
   } catch (e) {
     if (my === gen) toast(e.message, 'error');
@@ -593,7 +603,7 @@ export async function playLibraryShuffle(kind = 'music') {
 // leaving out the songs just played. It is whether it began, as playLibraryShuffle.
 export async function playSmart(id, name) {
   if (routed('smart', { id, name })) return true;
-  const my = ++gen;
+  const my = ++gen, paused = pauses;
   const s = player.get();
   try {
     const list = await get(`/playlists/${id}/next?n=3&not=${recentIds(s).join(',')}`);
@@ -604,7 +614,7 @@ export async function playSmart(id, name) {
     }
     player.set({ queue: tag(list.map(fromTrack).map(autoItem)), index: 0, original: null,
       radio: { kind: 'music', playlist: id, name, chosen: true }, radioError: null });
-    load(0);
+    load(0, pauses === paused);
     return true;
   } catch (e) {
     if (my === gen) toast(e.message, 'error');

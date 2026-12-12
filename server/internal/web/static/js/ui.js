@@ -1,4 +1,4 @@
-import { h } from '../vendor/preact.module.js';
+import { Fragment, h } from '../vendor/preact.module.js';
 import { useEffect, useErrorBoundary, useLayoutEffect, useRef, useState } from '../vendor/hooks.module.js';
 import htm from '../vendor/htm.module.js';
 import { coverURL } from './api.js';
@@ -278,6 +278,7 @@ export function toast(message, kind = 'info', action = null) {
   const id = ++toastSeq;
   toasts.set((s) => ({ list: [...s.list, { id, message, kind, action }] }));
   setTimeout(() => dropToast(id), action ? 8000 : kind === 'error' ? 6000 : 3500);
+  return id; // for dropToast
 }
 
 export function Toasts() {
@@ -482,17 +483,26 @@ export function useLayer(ref, close, focus, hold) {
 }
 
 // ---- dialog ----
-// showDialog(render) puts one dialog on screen; render receives close().
+// showDialog(render) puts one dialog on screen; render receives close(). That close closes this
+// dialog only: called late (a save answered after it was left, its "discard" toast), it leaves the
+// dialog opened since alone (review #299).
 
-const dialogs = createStore({ render: null });
+const dialogs = createStore({ dialog: null });
+let dialogSeq = 0;
 
 export function showDialog(render) {
-  dialogs.set({ render });
+  const dialog = { id: ++dialogSeq };
+  const close = () => {
+    if (dialogs.get().dialog === dialog) dialogs.set({ dialog: null });
+  };
+  dialog.render = () => render(close);
+  dialogs.set({ dialog });
 }
 
 export function DialogHost() {
-  const { render } = useStore(dialogs);
-  return render ? render(() => dialogs.set({ render: null })) : null;
+  const { dialog } = useStore(dialogs);
+  // keyed: another dialog of the same kind starts afresh, nothing of the one before kept
+  return dialog ? html`<${Fragment} key=${dialog.id}>${dialog.render()}<//>` : null;
 }
 
 // A dialog something was typed or chosen in stays open when the page around it is tapped, or on a
@@ -503,17 +513,19 @@ export function DialogHost() {
 // dialog says it is changed (dirty, #281).
 export function Dialog({ title, onClose, children, actions, wide, dirty }) {
   const box = useRef(null);
-  const touched = useRef(false), downOutside = useRef(false), told = useRef(0);
+  const touched = useRef(false), downOutside = useRef(false), told = useRef(0), toastID = useRef(0);
   const [nudged, setNudged] = useState(0);
   const hold = () => {
     if (!touched.current && !dirty) return false;
     setNudged((n) => n + 1);
     if (Date.now() - told.current > 8000) { // one toast up at a time
       told.current = Date.now();
-      toast('還有輸入的內容沒存，所以沒有關閉', 'info', { label: '捨棄並關閉', onClick: onClose });
+      toastID.current = toast('還有輸入的內容沒存，所以沒有關閉', 'info', { label: '捨棄並關閉', onClick: onClose });
     }
     return true;
   };
+  // Its "discard" goes with it (review #299).
+  useEffect(() => () => { if (toastID.current) dropToast(toastID.current); }, []);
   useLayer(box, onClose, undefined, hold);
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && onClose();

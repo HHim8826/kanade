@@ -10,7 +10,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/db"
 )
 
-func newStore(t *testing.T) *Store {
+func newStore(t testing.TB) *Store {
 	t.Helper()
 	d, err := db.Open(context.Background(), filepath.Join(t.TempDir(), "db.sqlite"))
 	if err != nil {

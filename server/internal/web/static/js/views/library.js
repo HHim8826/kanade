@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { get } from '../api.js';
 import { addToPlaylist, toggleFav, useFav } from '../actions.js';
-import { clock, enqueue, fromEntry, fromTrack, playLibraryShuffle, playNext, playQueue, player, shuffled, toggle } from '../player.js';
+import { clock, enqueue, fromEntry, fromTrack, intent, playLibraryShuffle, playNext, playQueue, player, shuffled, toggle } from '../player.js';
 import { driveOnly, places } from '../places.js';
 import { go, href, keepInAddress, parseHash } from '../router.js';
 import { useStore } from '../store.js';
@@ -74,13 +74,18 @@ function LastPlayedCard({ item }) {
 }
 
 async function playRandomAlbum() {
+  // Stopped and cleared, or another queue begun, while it is picked: dropped; paused: queued, not
+  // played (review #297).
+  const asked = intent();
   try {
     const { id } = await get('/albums/random');
     const a = await get('/albums/' + id);
-    playQueue(a.entries.map((e) => fromEntry(e, a)), 0); // stay on this page; the album is a tap away in the player
-    toast(`正在播放：${a.title}`, 'info', { label: '前往專輯', onClick: () => go('album/' + id) });
+    if (asked.stale()) return;
+    const held = asked.held();
+    playQueue(a.entries.map((e) => fromEntry(e, a)), 0, !held); // stay on this page; the album is a tap away in the player
+    toast(held ? `已排入「${a.title}」，按播放開始` : `正在播放：${a.title}`, 'info', { label: '前往專輯', onClick: () => go('album/' + id) });
   } catch (e) {
-    toast(e.status === 404 ? '曲庫還沒有專輯' : e.message, 'error');
+    if (!asked.stale()) toast(e.status === 404 ? '曲庫還沒有專輯' : e.message, 'error');
   }
 }
 

@@ -3,6 +3,8 @@ package stream
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -689,5 +691,61 @@ func TestMovedKeepsTheCopy(t *testing.T) {
 	c.mu.Unlock()
 	if !old || moved {
 		t.Fatalf("a file not cached whole: under the old reference %v, the new %v", old, moved)
+	}
+}
+
+// Other bytes of the same size at a source's place, replaced there since the library read it
+// (review #293), are not kept as the content asked for: not held out whole, nor copied for a
+// re-encoding, which ends in ErrChanged; the next request fetches it anew, the right bytes then.
+func TestOtherBytesNotKeptAsAsked(t *testing.T) {
+	const size = 3*blockSize + 10
+	const id = "s3:1:Album/01.flac"
+	c, src := newCache(t, size, 64<<20, 0)
+	right := bytes.Clone(src.data)
+	sum := sha256.Sum256(right)
+	version := hex.EncodeToString(sum[:])
+	wrong := bytes.Clone(right)
+	wrong[size/2] ^= 0xff
+	src.put(wrong)
+
+	var b bytes.Buffer
+	if err := c.Copy(context.Background(), &b, id, version, size); !errors.Is(err, ErrChanged) {
+		t.Fatalf("copy of other bytes: %v", err)
+	}
+	if _, _, ok := c.Hold(id, version); ok {
+		t.Fatal("other bytes held out as the content asked for")
+	}
+	rec := httptest.NewRecorder()
+	c.Serve(rec, httptest.NewRequest("GET", "/x", nil), id, size, "audio/flac", version)
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		c.mu.Lock()
+		cf := c.files[id]
+		c.mu.Unlock()
+		if cf == nil {
+			break // dropped once checked
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("other bytes kept")
+		}
+	}
+
+	src.put(right)
+	b.Reset()
+	if err := c.Copy(context.Background(), &b, id, version, size); err != nil || !bytes.Equal(b.Bytes(), right) {
+		t.Fatalf("copy of the right bytes: %v", err)
+	}
+	if path, release, ok := c.Hold(id, version); !ok {
+		t.Fatal("the right bytes not held out")
+	} else if got, _ := os.ReadFile(path); !bytes.Equal(got, right) {
+		t.Fatal("held out other bytes")
+	} else {
+		release()
+	}
+
+	// Straight from the source when the cache has no room, checked all the same.
+	small, src2 := newCache(t, size, size-1, 0)
+	src2.put(wrong)
+	if err := small.Copy(context.Background(), io.Discard, id, version, size); !errors.Is(err, ErrChanged) {
+		t.Fatalf("copy past the cache: %v", err)
 	}
 }

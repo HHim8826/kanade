@@ -10,6 +10,8 @@ package stream
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -142,6 +144,10 @@ type file struct {
 	// version is the content cached (the asset's SHA-256): a request for other content at the same
 	// place (a source's file imported again with other bytes) has the copy dropped and fetched anew.
 	version string
+	// whole is every block there and checked to be that content (verify); checked is closed once
+	// verify has told, either way.
+	whole   bool
+	checked chan struct{}
 }
 
 // errFull means the file does not fit in the budget beside the files in use.
@@ -183,7 +189,8 @@ func (c *Cache) acquire(id, version string, size int64) (*file, error) {
 		return nil, err
 	}
 	blocks := int((size + blockSize - 1) / blockSize)
-	cf := &file{c: c, id: id, version: version, size: size, f: f, have: make([]bool, blocks), missing: blocks, lastUse: time.Now(), readers: 1}
+	cf := &file{c: c, id: id, version: version, size: size, f: f, have: make([]bool, blocks), missing: blocks, lastUse: time.Now(), readers: 1,
+		checked: make(chan struct{})}
 	cf.cond = sync.NewCond(&cf.mu)
 	c.files[id] = cf
 	if c.Heads != nil {
@@ -221,9 +228,7 @@ func (cf *file) seed(head []byte) {
 		}
 	}
 	if cf.missing == 0 {
-		if cf.c.OnWhole != nil {
-			go cf.c.OnWhole(cf.id)
-		}
+		go cf.verify()
 		return
 	}
 	if !cf.coveredLocked(blocks) {
@@ -276,14 +281,24 @@ func (c *Cache) Hold(id, version string) (path string, release func(), ok bool) 
 		}
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	cf, found := c.files[id]
-	if !found {
+	c.mu.Unlock()
+	if found {
+		cf.mu.Lock()
+		all := cf.missing == 0
+		cf.mu.Unlock()
+		if all {
+			<-cf.checked // a moment: its checksum is being made (verify)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cf, found = c.files[id]; !found {
 		return "", nil, false
 	}
 	cf.mu.Lock()
 	defer cf.mu.Unlock()
-	if cf.missing > 0 || cf.stale || cf.version != version {
+	if !cf.whole || cf.stale || cf.version != version {
 		return "", nil, false
 	}
 	cf.readers++
@@ -464,7 +479,7 @@ func (c *Cache) Moved(from, to string) {
 	}
 	cf.mu.Lock()
 	defer cf.mu.Unlock()
-	if cf.missing > 0 || cf.stale {
+	if !cf.whole || cf.stale {
 		return
 	}
 	for _, fl := range cf.fillers {
@@ -654,8 +669,8 @@ func (cf *file) fill(ctx context.Context, fl *filler) {
 		cf.mu.Lock()
 		if !cf.have[blk] {
 			cf.have[blk] = true
-			if cf.missing--; cf.missing == 0 && cf.c.OnWhole != nil {
-				go cf.c.OnWhole(cf.id)
+			if cf.missing--; cf.missing == 0 {
+				go cf.verify()
 			}
 		}
 		cf.failures = 0
@@ -663,6 +678,62 @@ func (cf *file) fill(ctx context.Context, fl *filler) {
 		cf.cond.Broadcast()
 		cf.mu.Unlock()
 	}
+}
+
+// verify checks a file cached whole is the content asked for, its SHA-256, before it is handed out
+// whole (Hold) or told of (OnWhole) (review #293): a source's file replaced where it is by other
+// bytes of the same size would otherwise be kept, and played and re-encoded, as the one the library
+// read. Other content is dropped, never handed out again; the next request fetches it anew.
+func (cf *file) verify() {
+	ok := true
+	if isSHA256(cf.version) {
+		h := sha256.New()
+		_, err := io.Copy(h, io.NewSectionReader(cf.f, 0, cf.size))
+		ok = err == nil && hex.EncodeToString(h.Sum(nil)) == cf.version
+	}
+	c := cf.c
+	c.mu.Lock()
+	cf.mu.Lock()
+	if ok {
+		cf.whole = true
+	} else {
+		cf.lastErr = ErrChanged
+	}
+	close(cf.checked)
+	cf.mu.Unlock()
+	if !ok {
+		c.log.Warn("stream cache: other content than the library read", "file", cf.id)
+		if c.files[cf.id] == cf {
+			c.forgetLocked(cf.id)
+		}
+	}
+	c.mu.Unlock()
+	if ok && c.OnWhole != nil {
+		c.OnWhole(cf.id)
+	}
+}
+
+// isSHA256 says whether a version is a SHA-256 (hex), which a file's content can be checked to have.
+func isSHA256(v string) bool {
+	if len(v) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(v)
+	return err == nil
+}
+
+// copyChecked copies n bytes of r to w, ending in ErrChanged when they are not content version (a
+// SHA-256): a file read straight from its source or where it is (review #293).
+func copyChecked(w io.Writer, r io.Reader, n int64, version string) (int64, error) {
+	if !isSHA256(version) {
+		return io.Copy(w, io.LimitReader(r, n))
+	}
+	h := sha256.New()
+	got, err := io.Copy(io.MultiWriter(w, h), io.LimitReader(r, n))
+	if err == nil && got == n && hex.EncodeToString(h.Sum(nil)) != version {
+		err = ErrChanged
+	}
+	return got, err
 }
 
 // await waits until block blk is cached, starting a download for it when none will reach it, and
@@ -852,7 +923,7 @@ func (c *Cache) Copy(ctx context.Context, w io.Writer, id, version string, size 
 			return err
 		}
 		defer f.Close()
-		_, err := io.Copy(w, f)
+		_, err := copyChecked(w, f, size, version)
 		return err
 	}
 	cf, err := c.acquire(id, version, size)
@@ -863,7 +934,7 @@ func (c *Cache) Copy(ctx context.Context, w io.Writer, id, version string, size 
 			return err
 		}
 		defer resp.Body.Close()
-		n, err := io.Copy(w, io.LimitReader(resp.Body, size))
+		n, err := copyChecked(w, resp.Body, size, version)
 		c.Stats.SourceBytes.Add(n)
 		if err == nil && n < size {
 			err = io.ErrUnexpectedEOF
@@ -874,7 +945,21 @@ func (c *Cache) Copy(ctx context.Context, w io.Writer, id, version string, size 
 		return err
 	}
 	defer c.release(cf)
-	return cf.copyRange(ctx, w, 0, size-1)
+	if err := cf.copyRange(ctx, w, 0, size-1); err != nil {
+		return err
+	}
+	// All of it went through the cache: it ends once checked (verify), as what is made of it is kept.
+	select {
+	case <-cf.checked:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	cf.mu.Lock()
+	defer cf.mu.Unlock()
+	if !cf.whole {
+		return ErrChanged
+	}
+	return nil
 }
 
 // Unavailable answers 503 for a file that cannot be read now, with why as JSON ({"error",

@@ -82,6 +82,11 @@ const (
 
 // vocalsSQL is what song t is (VocalsYes...), with the arguments it takes; with by, also why, as
 // "class:reason" (VocalsByUser...).
+//
+// What a song not sure of goes by is worked out once a query, for every song at once, not again for
+// each song (review #298): the songs with an instrumental of them on an album (twins), and those of
+// a single album whose other songs are mostly sung or mostly instrumental (votes). A song of several
+// albums goes by the songs of all of them, each once, asked for it alone (few are).
 func vocalsSQL(by bool) (string, []any) {
 	t := currentThresholds()
 	is := func(class, reason string) string {
@@ -95,32 +100,50 @@ func vocalsSQL(by bool) (string, []any) {
 		user, unknown = "t.vocals || ':"+VocalsByUser+"'", "':'"
 	}
 	args := []any{t.Talk, t.Hi, t.Lo}
+	// told is what song u is by the user or the model's scores alone: yes, no, talk or NULL.
+	told := `CASE WHEN u.vocals != '' THEN u.vocals ELSE (SELECT CASE WHEN w.talk >= ? THEN 'talk'
+		WHEN w.voice >= ? THEN 'yes' WHEN w.voice < ? THEN 'no' END
+		FROM vocals w WHERE w.asset_id = ` + fileSQL("u") + ` AND w.voice IS NOT NULL) END`
 	notSure := is(VocalsMaybe, VocalsByModel)
 	if t.Album {
-		// the songs of its albums but itself and instrumentals by their titles, told apart as the
-		// user said or the model's scores; a song with fewer, or none most alike, stays not sure
-		album := `(SELECT CASE WHEN count(*) >= ` + strconv.Itoa(albumMajorityFrom) + ` THEN CASE
-				WHEN sum(c = 'yes') >= ` + strconv.FormatFloat(albumMajorityShare, 'f', -1, 64) + ` * count(*) THEN 'yes'
-				WHEN sum(c = 'no') >= ` + strconv.FormatFloat(albumMajorityShare, 'f', -1, 64) + ` * count(*) THEN 'no' END END
-			FROM (SELECT DISTINCT u.id, CASE WHEN u.vocals != '' THEN u.vocals ELSE (SELECT CASE WHEN w.talk >= ? THEN 'talk'
-					WHEN w.voice >= ? THEN 'yes' WHEN w.voice < ? THEN 'no' END
-					FROM vocals w WHERE w.asset_id = ` + fileSQL("u") + ` AND w.voice IS NOT NULL) END AS c
+		from := strconv.Itoa(albumMajorityFrom)
+		share := strconv.FormatFloat(albumMajorityShare, 'f', -1, 64)
+		// The songs of a single album, and what most of its other songs are: songs of music but
+		// instrumentals by their titles, each once, told apart. The song itself is not among them:
+		// it is not sure (else this is not asked).
+		votes := func(class string) string {
+			return `t.id IN (SELECT o.track_id FROM (SELECT track_id, min(album_id) AS album_id FROM album_entries
+				GROUP BY track_id HAVING count(DISTINCT album_id) = 1) o
+				JOIN (SELECT album_id, sum(c = 'yes') AS yes, sum(c = 'no') AS no FROM (SELECT DISTINCT e.album_id, u.id, ` + told + ` AS c
+						FROM album_entries e JOIN tracks u ON u.id = e.track_id WHERE u.kind = 'music' AND u.variant != 'instrumental')
+					WHERE c IN ('yes', 'no') GROUP BY album_id) v ON v.album_id = o.album_id
+				WHERE v.yes + v.no >= ` + from + ` AND v.` + class + ` >= ` + share + ` * (v.yes + v.no))`
+		}
+		// a song of several albums: the songs of them all but itself, each once
+		several := `(SELECT CASE WHEN count(*) >= ` + from + ` THEN CASE
+				WHEN sum(c = 'yes') >= ` + share + ` * count(*) THEN 'yes'
+				WHEN sum(c = 'no') >= ` + share + ` * count(*) THEN 'no' END END
+			FROM (SELECT DISTINCT u.id, ` + told + ` AS c
 				FROM album_entries e JOIN album_entries f ON f.album_id = e.album_id AND f.track_id != e.track_id
 				JOIN tracks u ON u.id = f.track_id
 				WHERE e.track_id = t.id AND u.kind = 'music' AND u.variant != 'instrumental')
 			WHERE c IN ('yes', 'no'))`
+		album := `CASE WHEN ` + votes("yes") + ` THEN 'yes' WHEN ` + votes("no") + ` THEN 'no'
+			WHEN (SELECT count(DISTINCT album_id) FROM album_entries WHERE track_id = t.id) > 1 THEN ` + several + ` END`
 		if by {
-			album += ` || ':` + VocalsByAlbum + `'`
+			album = `(` + album + `) || ':` + VocalsByAlbum + `'`
 		}
 		notSure = `coalesce(` + album + `, ` + notSure + `)`
-		args = append(args, t.Talk, t.Hi, t.Lo)
+		args = append(args, t.Talk, t.Hi, t.Lo, t.Talk, t.Hi, t.Lo, t.Talk, t.Hi, t.Lo)
 	}
+	// The songs with an instrumental of them (the same title) on an album, from the instrumentals.
+	twins := `t.id IN (SELECT e.track_id FROM tracks u CROSS JOIN album_entries f CROSS JOIN album_entries e
+		CROSS JOIN tracks x WHERE u.variant = 'instrumental' AND u.title_key != '' AND f.track_id = u.id
+		AND e.album_id = f.album_id AND e.track_id != u.id AND x.id = e.track_id AND x.title_key = u.title_key)`
 	q := `(CASE WHEN t.vocals != '' THEN ` + user + ` WHEN t.variant = 'instrumental' THEN ` + is(VocalsNo, VocalsByTitle) + `
 	ELSE coalesce((SELECT CASE WHEN v.talk >= ? THEN ` + is(VocalsTalk, VocalsByModel) + `
 		WHEN v.voice >= ? THEN ` + is(VocalsYes, VocalsByModel) + ` WHEN v.voice < ? THEN ` + is(VocalsNo, VocalsByModel) + `
-		WHEN t.title_key != '' AND EXISTS (SELECT 1 FROM album_entries e
-			JOIN album_entries f ON f.album_id = e.album_id AND f.track_id != e.track_id JOIN tracks u ON u.id = f.track_id
-			WHERE e.track_id = t.id AND u.variant = 'instrumental' AND u.title_key = t.title_key) THEN ` + is(VocalsYes, VocalsByTwin) + `
+		WHEN t.title_key != '' AND ` + twins + ` THEN ` + is(VocalsYes, VocalsByTwin) + `
 		WHEN EXISTS (SELECT 1 FROM lyrics l WHERE l.track_id = t.id) THEN ` + is(VocalsYes, VocalsByLyrics) + `
 		ELSE ` + notSure + ` END
 		FROM vocals v WHERE v.asset_id = ` + trackFileSQL + ` AND v.voice IS NOT NULL), ` + unknown + `) END)`

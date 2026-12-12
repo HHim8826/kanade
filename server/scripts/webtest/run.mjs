@@ -316,6 +316,178 @@ async function songInfo(page, token) {
   ok(still && !(await page.$('.now-playing .np-info-card')) && !!(await page.$('.now-playing .np-cover')), 'it stays turned over, and turns back to the cover');
 }
 
+// holding keeps the requests take says to until let go: their answers come late, as on a slow
+// network. Let go, it says how many it held.
+async function holding(page, take) {
+  const held = [];
+  const on = (req) => {
+    if (req.isInterceptResolutionHandled()) return;
+    if (take(req)) held.push(req);
+    else req.continue();
+  };
+  await page.setRequestInterception(true);
+  page.on('request', on);
+  return async () => {
+    page.off('request', on);
+    for (const r of held) await r.continue();
+    await sleep(300);
+    await page.setRequestInterception(false);
+    return held.length;
+  };
+}
+
+// Answers that come late, and choices made with buttons (reviews #295, #296, #297, #299): a dialog
+// changed with its buttons is kept from a tap outside; a save answered after its dialog was left,
+// or that dialog's "discard" toast, does not close the next one; the vocals settings read once,
+// and two changes saved one after the other both hold; songs picked while the player was paused
+// do not play, nor once it was stopped and cleared.
+async function lateAnswers(page, token) {
+  const album = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
+  await at(page, 'album/' + album.id);
+  const choose = (label) => page.evaluate((l) => [...document.querySelectorAll('[role=dialog] [role=radio]')].find((b) => b.textContent.trim() === l).click(), label);
+  const chosen = (label) => page.evaluate((l) => [...document.querySelectorAll('[role=dialog] [role=radio]')].find((b) => b.textContent.trim() === l)?.getAttribute('aria-checked'), label);
+  const button = (label) => page.evaluate((l) => [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === l).click(), label);
+  const outside = async () => {
+    await page.mouse.click(4, 450);
+    await sleep(300);
+  };
+  const menuItem = async (text) => {
+    await page.evaluate((t) => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent.includes(t)).click(), text);
+    await page.waitForSelector('[role=dialog] .choices', { timeout: 5000 });
+  };
+  const songVocals = async (i) => {
+    const box = await (await page.$$('main .tracks .track-main'))[i].boundingBox();
+    await page.mouse.click(box.x + 60, box.y + 10, { button: 'right' });
+    await sleep(300);
+    await menuItem('人聲判定');
+  };
+  const escape = async () => {
+    await page.keyboard.press('Escape');
+    await sleep(300);
+  };
+
+  // #295: the album's songs said sung, then a tap outside: kept, the choice too.
+  await page.evaluate(() => document.querySelector('.album-info .actions [aria-label="更多"]').click());
+  await sleep(300);
+  await menuItem('人聲判定');
+  await choose('有人聲');
+  await outside();
+  ok(!!(await page.$('[role=dialog] .choices')) && (await chosen('有人聲')) === 'true', 'the album\'s songs said sung stay chosen on a tap outside (#295)');
+  await escape();
+
+  // #299: one song's dialog changed and left, its "discard" toast up; another song's opened.
+  await songVocals(0);
+  await choose('有人聲');
+  await outside();
+  const toastUp = !!(await page.$('.toast-action'));
+  await button('取消');
+  await sleep(300);
+  await songVocals(1);
+  await choose('說話');
+  const discard = await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.toast-action')].find((x) => x.textContent.includes('捨棄'));
+    b?.click();
+    return !!b;
+  });
+  await sleep(300);
+  ok(toastUp && !discard && (await chosen('說話')) === 'true', `the first dialog's "discard" goes with it: up ${toastUp}, still there ${discard} (#299)`);
+  await escape();
+  // ... and its save answered once the other is open.
+  await songVocals(0);
+  await choose('有人聲');
+  const letSave = await holding(page, (r) => r.method() === 'PUT' && /\/api\/v1\/tracks\/\d+\/vocals$/.test(r.url()));
+  await button('儲存');
+  await sleep(300);
+  await escape();
+  await songVocals(1);
+  await choose('說話');
+  const saved = await letSave();
+  await sleep(500);
+  ok(saved === 1 && (await chosen('說話')) === 'true', `a save answered late does not close the next dialog: held ${saved} (#299)`);
+  await escape();
+  const songs = (await api('GET', '/tracks?limit=50', undefined, token)).filter((t) => ['Paper Window', 'Stairwell'].includes(t.title));
+  await api('POST', '/tracks/vocals', { tracks: songs.map((t) => t.id), vocals: '' }, token);
+
+  // #296: the settings read once; the album switch saved, and before its answer the threshold.
+  let reads = 0;
+  const count = (r) => { if (r.method() === 'GET' && /\/api\/v1\/vocals$/.test(r.url())) reads++; };
+  await page.evaluate(() => { location.hash = '#/settings?s=playback'; });
+  page.on('request', count);
+  await page.reload();
+  await page.waitForSelector('main .page > *', { timeout: 10000 });
+  await sleep(1500);
+  const opened = reads; // reads after the writes: one more, as they were answered out of turn
+  const letAlbum = await holding(page, (r) => r.method() === 'PUT' && /\/api\/v1\/vocals$/.test(r.url()) && (r.postData() || '').includes('album'));
+  await page.evaluate(() => {
+    const c = [...document.querySelectorAll('.section-title')].find((x) => x.textContent.trim() === '人聲偵測').nextElementSibling;
+    [...c.querySelectorAll('label.toggle-row')].find((l) => l.textContent.includes('跟著同一張專輯')).querySelector('input').click();
+    const i = [...c.querySelectorAll('label.num-field')].find((l) => l.textContent.includes('判定為有人聲')).querySelector('input');
+    i.value = '65';
+    i.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await sleep(300);
+  await page.evaluate(() => {
+    const c = [...document.querySelectorAll('.section-title')].find((x) => x.textContent.trim() === '人聲偵測').nextElementSibling;
+    [...c.querySelectorAll('.actions button')].find((b) => b.textContent.trim() === '儲存').click();
+  });
+  await sleep(800);
+  const albumHeld = await letAlbum();
+  await sleep(500);
+  page.off('request', count);
+  const cfg = (await api('GET', '/vocals', undefined, token)).config;
+  const shown = await page.evaluate(() => {
+    const c = [...document.querySelectorAll('.section-title')].find((x) => x.textContent.trim() === '人聲偵測').nextElementSibling;
+    return [...c.querySelectorAll('label.toggle-row')].find((l) => l.textContent.includes('跟著同一張專輯')).querySelector('input').checked;
+  });
+  ok(opened === 1 && albumHeld === 1 && cfg.album === true && cfg.hi === 0.65 && shown,
+    `the vocals settings: read ${opened} time(s) on opening, album answered late ${albumHeld}, then ${JSON.stringify({ album: cfg.album, hi: cfg.hi, shown })} (#296)`);
+  await api('PUT', '/vocals', { album: false, hi: 0.6 }, token);
+
+  // #297: an album picked at random while the player was paused is queued, not played; picked while
+  // it was stopped and cleared, dropped.
+  await at(page, '');
+  const home = (text) => page.evaluate((t) => [...document.querySelectorAll('main button')].find((b) => b.textContent.includes(t)).click(), text);
+  await home('全曲庫隨機播放'); // plays on and on
+  await sleep(1500);
+  const barNow = () => page.evaluate(() => ({ play: !!document.querySelector('.player-bar [aria-label="播放"]'), pause: !!document.querySelector('.player-bar [aria-label="暫停"]'),
+    toast: [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' ') }));
+  const pauseBar = () => page.evaluate(() => {
+    const b = document.querySelector('.player-bar [aria-label="暫停"]');
+    b?.click();
+    return !!b;
+  });
+  const letShuffle = await holding(page, (r) => r.url().includes('/api/v1/tracks/random'));
+  await home('全曲庫隨機播放');
+  await sleep(300);
+  const pausedFirst = await pauseBar();
+  await sleep(300);
+  const shuffled = await letShuffle();
+  await sleep(1500);
+  const afterShuffle = await barNow();
+  ok(pausedFirst && shuffled >= 1 && afterShuffle.play && !afterShuffle.pause, `the whole library picked while paused: not played: ${JSON.stringify({ ...afterShuffle, toast: undefined })} (#297)`);
+  await page.evaluate(() => document.querySelector('.player-bar [aria-label="播放"]').click());
+  await sleep(1500);
+  let letPick = await holding(page, (r) => r.url().includes('/api/v1/albums/random'));
+  await home('隨便聽一張');
+  await sleep(300);
+  const paused = await pauseBar();
+  await sleep(300);
+  let picked = await letPick();
+  await sleep(1500);
+  const bar = await barNow();
+  ok(paused && picked === 1 && bar.play && !bar.pause && bar.toast.includes('已排入'), `picked while paused: queued, not played: ${JSON.stringify(bar)} (#297)`);
+  letPick = await holding(page, (r) => r.url().includes('/api/v1/albums/random'));
+  await home('隨便聽一張');
+  await sleep(300);
+  await page.evaluate(() => document.querySelector('.player-bar [aria-label="播放佇列"]').click());
+  await sleep(800);
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '停止並清空').click());
+  await sleep(500);
+  picked = await letPick();
+  await sleep(1500);
+  ok(picked === 1 && !(await page.$('.player-bar:not(.elsewhere)')), 'picked while stopped and cleared: dropped (#297)');
+}
+
 // A page left open offers a new release when it is looked at again, and only a new one; a backup
 // place the server refuses is not shown as chosen.
 async function leftOpen(page) {
@@ -768,6 +940,7 @@ try {
   await shuffle(o.page, token);
   await vocals(o.page, token);
   await songInfo(o.page, token);
+  await lateAnswers(o.page, token);
   await leftOpen(o.page);
   await flows(o.page, token);
   await second(o.page, token);

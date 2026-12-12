@@ -3,6 +3,8 @@ package library
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"testing"
 )
 
@@ -279,4 +281,238 @@ func TestTitleKey(t *testing.T) {
 	if got := TitleKey("Song", VariantInstrumental); got != "song" { // its version note says so
 		t.Errorf("by the note: %q", got)
 	}
+}
+
+// What songs are, worked out once a query for all of them (review #298), is what the rules say of
+// each, on a library at random: songs on one album or several, twice on one, marked by the user,
+// instrumentals of others, with lyrics or not, the album majority on and off.
+func TestVocalsByTheRules(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	t.Cleanup(func() { SetVocalThresholds(DefaultVocalThresholds) })
+	r := rand.New(rand.NewPCG(298, 1))
+	type song struct {
+		id, asset           int64
+		kind, variant, mark string
+		key                 string
+		scored              bool
+		voice, talk         float64
+		lyrics              bool
+		albums              []int64
+	}
+	exec := func(q string, args ...any) int64 {
+		t.Helper()
+		res, err := s.db.ExecContext(ctx, q, args...)
+		if err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		id, _ := res.LastInsertId()
+		return id
+	}
+	var albums []int64
+	for i := range 8 {
+		albums = append(albums, exec(`INSERT INTO albums (title, created_at, updated_at) VALUES (?, 1, 1)`, fmt.Sprint("A", i)))
+	}
+	keys := []string{"", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q"}
+	var songs []*song
+	for i := range 240 {
+		so := &song{kind: "music", key: keys[r.IntN(len(keys))]}
+		// The first album: three mostly sung, three mostly instrumental, two mixed.
+		home := albums[r.IntN(len(albums))]
+		lean := 0.5
+		switch slices.Index(albums, home) / 3 {
+		case 0:
+			lean = 1
+		case 1:
+			lean = 0
+		}
+		if r.IntN(30) == 0 {
+			so.kind = "spoken"
+		}
+		if r.IntN(12) == 0 {
+			so.variant = "instrumental"
+		}
+		if r.IntN(12) == 0 {
+			so.mark = []string{VocalsYes, VocalsNo, VocalsTalk}[r.IntN(3)]
+		}
+		so.scored = r.IntN(10) < 9
+		switch {
+		case r.IntN(3) == 0:
+			so.voice = 0.3 + r.Float64()*0.3 // not sure
+		case r.Float64() < lean:
+			so.voice = 0.6 + r.Float64()*0.4
+		default:
+			so.voice = r.Float64() * 0.3
+		}
+		if so.variant == "instrumental" {
+			so.voice = r.Float64() * 0.3 // as an instrumental scores
+		}
+		so.talk = r.Float64() * 0.105
+		so.lyrics = r.IntN(15) == 0
+		so.id = exec(`INSERT INTO tracks (title, created_at, updated_at, kind, variant, vocals, title_key) VALUES (?, 1, 1, ?, ?, ?, ?)`,
+			fmt.Sprint("T", i), so.kind, so.variant, so.mark, so.key)
+		so.asset = exec(`INSERT INTO assets (sha256, size, format, codec, file_ref, state, created_at) VALUES (?, 1, 'flac', 'flac', ?, 'verified', 1)`,
+			fmt.Sprint("sha", i), fmt.Sprint("ref", i))
+		exec(`INSERT INTO track_assets (track_id, asset_id) VALUES (?, ?)`, so.id, so.asset)
+		if so.scored {
+			exec(`INSERT INTO vocals (asset_id, voice, share, speech, talk, model, analyzed_at) VALUES (?, ?, ?, 0, ?, 'm', 1)`,
+				so.asset, so.voice, so.voice, so.talk)
+		}
+		if so.lyrics {
+			exec(`INSERT INTO lyrics (track_id, source, text, updated_at) VALUES (?, 'file', 'la', 1)`, so.id)
+		}
+		// most on one album (some twice on it), a third on two or three
+		in := []int64{home}
+		for r.IntN(4) == 0 && len(in) < 3 {
+			if al := albums[r.IntN(len(albums))]; !slices.Contains(in, al) {
+				in = append(in, al)
+			}
+		}
+		for k, al := range in {
+			so.albums = append(so.albums, al)
+			exec(`INSERT INTO album_entries (album_id, track_id, asset_id, disc_no, track_no, created_at) VALUES (?, ?, ?, 1, ?, 1)`,
+				al, so.id, so.asset, i*10+k)
+			if r.IntN(15) == 0 {
+				exec(`INSERT INTO album_entries (album_id, track_id, asset_id, disc_no, track_no, created_at) VALUES (?, ?, ?, 2, ?, 1)`,
+					al, so.id, so.asset, i*10+k)
+			}
+		}
+		songs = append(songs, so)
+	}
+	on := func(so *song, al int64) bool { return slices.Contains(so.albums, al) }
+	for _, th := range []VocalThresholds{DefaultVocalThresholds, {Lo: 0.3, Hi: 0.6, Talk: 0.1, Album: true}} {
+		SetVocalThresholds(th)
+		told := func(u *song) string {
+			switch {
+			case u.mark != "":
+				return u.mark
+			case !u.scored:
+				return ""
+			case u.talk >= th.Talk:
+				return VocalsTalk
+			case u.voice >= th.Hi:
+				return VocalsYes
+			case u.voice < th.Lo:
+				return VocalsNo
+			}
+			return ""
+		}
+		want := func(so *song) string {
+			switch {
+			case so.mark != "":
+				return so.mark + ":" + VocalsByUser
+			case so.variant == "instrumental":
+				return VocalsNo + ":" + VocalsByTitle
+			case !so.scored:
+				return ":"
+			case so.talk >= th.Talk, so.voice >= th.Hi, so.voice < th.Lo:
+				return told(so) + ":" + VocalsByModel
+			}
+			for _, u := range songs {
+				if so.key != "" && u != so && u.variant == "instrumental" && u.key == so.key && slices.ContainsFunc(so.albums, func(al int64) bool { return on(u, al) }) {
+					return VocalsYes + ":" + VocalsByTwin
+				}
+			}
+			if so.lyrics {
+				return VocalsYes + ":" + VocalsByLyrics
+			}
+			if th.Album {
+				yes, no := 0, 0
+				for _, u := range songs {
+					if u == so || u.kind != "music" || u.variant == "instrumental" || !slices.ContainsFunc(so.albums, func(al int64) bool { return on(u, al) }) {
+						continue
+					}
+					switch told(u) {
+					case VocalsYes:
+						yes++
+					case VocalsNo:
+						no++
+					}
+				}
+				if n := float64(yes + no); n >= albumMajorityFrom {
+					if float64(yes) >= albumMajorityShare*n {
+						return VocalsYes + ":" + VocalsByAlbum
+					}
+					if float64(no) >= albumMajorityShare*n {
+						return VocalsNo + ":" + VocalsByAlbum
+					}
+				}
+			}
+			return VocalsMaybe + ":" + VocalsByModel
+		}
+		byAlbum := 0
+		for _, so := range songs {
+			v, err := s.TrackVocals(ctx, so.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := v.Class + ":" + v.By
+			if w := want(so); got != w {
+				t.Errorf("album %v: song %d (albums %v) is %s, want %s", th.Album, so.id, so.albums, got, w)
+			}
+			if v.By == VocalsByAlbum {
+				byAlbum++
+			}
+		}
+		if th.Album && byAlbum == 0 {
+			t.Error("no song went by its album: the test tells nothing of it")
+		}
+	}
+}
+
+// A library of 30,000 songs with a compilation of 3,000, a fifth of them not sure, the album
+// majority on (review #298): picking three sung songs, and counting the whole library, look at each
+// song's album once, not once a song.
+func BenchmarkVocalsBigAlbum(b *testing.B) {
+	ctx := context.Background()
+	s := newStore(b)
+	b.Cleanup(func() { SetVocalThresholds(DefaultVocalThresholds) })
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	const songs, big = 30_000, 3_000
+	for i := range songs/12 + 1 {
+		tx.ExecContext(ctx, `INSERT INTO albums (id, title, created_at, updated_at) VALUES (?, ?, 1, 1)`, i+1, fmt.Sprint("A", i))
+	}
+	for i := range songs {
+		id := i + 1
+		album := 1 + (i-big)/12 + 1 // the rest twelve an album
+		if i < big {
+			album = 1
+		}
+		voice := []float64{0.9, 0.1, 0.45, 0.8, 0.2}[i%5] // a fifth not sure
+		for _, q := range []struct {
+			sql  string
+			args []any
+		}{
+			{`INSERT INTO tracks (id, title, created_at, updated_at, title_key) VALUES (?, ?, 1, 1, ?)`, []any{id, fmt.Sprint("T", i), fmt.Sprint("t", i)}},
+			{`INSERT INTO assets (id, sha256, size, format, codec, file_ref, state, created_at) VALUES (?, ?, 1, 'flac', 'flac', ?, 'verified', 1)`, []any{id, fmt.Sprint("s", i), fmt.Sprint("r", i)}},
+			{`INSERT INTO track_assets (track_id, asset_id) VALUES (?, ?)`, []any{id, id}},
+			{`INSERT INTO album_entries (album_id, track_id, asset_id, track_no, created_at) VALUES (?, ?, ?, ?, 1)`, []any{album, id, id, id}},
+			{`INSERT INTO vocals (asset_id, voice, share, speech, talk, model, analyzed_at) VALUES (?, ?, ?, 0, 0, 'm', 1)`, []any{id, voice, voice}},
+		} {
+			if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	SetVocalThresholds(VocalThresholds{Lo: 0.3, Hi: 0.6, Talk: 0.1, Album: true})
+	b.Run("random", func(b *testing.B) {
+		for b.Loop() {
+			if list, err := s.Random(ctx, RandomQuery{N: 3, Kind: "music", Plain: true, Vocals: []string{VocalsYes}}); err != nil || len(list) != 3 {
+				b.Fatal(len(list), err)
+			}
+		}
+	})
+	b.Run("counts", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := s.VocalCounts(ctx, "m"); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

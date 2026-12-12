@@ -1,4 +1,4 @@
-import { useEffect, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
 import { driveOnly } from '../places.js';
 import { Dialog, ErrorBox, Spinner, fmtBytes, html, radioKeys, rove, showDialog, toast } from '../ui.js';
@@ -18,14 +18,39 @@ export function VocalSettings() {
   const [st, setSt] = useState(null);
   const [error, setError] = useState(null);
   const [form, setForm] = useState(null); // threads and thresholds being edited
-  const load = () => get('/vocals').then((v) => { setSt(v); setError(null); }, setError);
-  const busy = st && ((st.download && st.download.running) || (st.scan && st.scan.running));
+  // Each read and write is numbered, and only the answer to the latest is shown: a read answered
+  // late does not take back what was saved since (review #296). Reads wait for writes. Writes
+  // answered out of turn (the server may take them in another order) are read again once all of
+  // them are.
+  const seq = useRef(0), writing = useRef(0);
+  const load = () => {
+    const n = ++seq.current;
+    return get('/vocals').then((v) => { if (n === seq.current && !writing.current) { setSt(v); setError(null); } },
+      (err) => { if (n === seq.current && !writing.current) setError(err); });
+  };
+  const busy = !!st && !!((st.download && st.download.running) || (st.scan && st.scan.running));
+  useEffect(() => { load(); }, []);
   useEffect(() => {
-    load();
     const t = setInterval(() => document.visibilityState === 'visible' && load(), busy ? 3000 : 30000);
     return () => clearInterval(t);
   }, [busy]);
-  const act = (p) => p.then((v) => { setSt(v); return v; }, (err) => toast(err.message, 'error'));
+  // act writes what changed only, and shows the state the server answers with.
+  const act = (p) => {
+    const n = ++seq.current;
+    writing.current++;
+    const done = (latest) => {
+      writing.current--;
+      if (!latest && !writing.current) load();
+    };
+    return p.then((v) => {
+      if (n === seq.current) setSt(v);
+      done(n === seq.current);
+      return v;
+    }, (err) => {
+      done(false);
+      toast(err.message, 'error');
+    });
+  };
   if (error) return html`<h2 class="section-title">人聲偵測</h2><${ErrorBox} error=${error} onRetry=${load} />`;
   if (!st) return html`<h2 class="section-title">人聲偵測</h2><div class="card pad"><${Spinner} /></div>`;
   const c = st.config || { on: false, threads: 2, lo: 0.3, hi: 0.6, talk: 0.1 };
@@ -36,9 +61,9 @@ export function VocalSettings() {
   const ok = num('threads') >= 1 && num('threads') <= st.max_threads && num('lo') >= 0 && num('hi') <= 100 && num('lo') <= num('hi')
     && num('talk') > 0 && num('talk') <= 100;
   const changed = form && (num('threads') !== c.threads || num('lo') !== pct(c.lo) || num('hi') !== pct(c.hi) || num('talk') !== pct(c.talk));
-  const save = () => act(api('PUT', '/vocals', { ...c, threads: num('threads'), lo: num('lo') / 100, hi: num('hi') / 100, talk: num('talk') / 100 }))
+  const save = () => act(api('PUT', '/vocals', { threads: num('threads'), lo: num('lo') / 100, hi: num('hi') / 100, talk: num('talk') / 100 }))
     .then((v) => { if (v) { setForm(null); toast('已儲存人聲偵測設定'); } });
-  const turn = (on) => act(api('PUT', '/vocals', { ...c, on }));
+  const turn = (on) => act(api('PUT', '/vocals', { on }));
   const left = n.unknown;
   const why = {
     not_connected: '沒有連線 Google Drive，這次略過了 Drive 上的歌；連線後按「繼續分析」。',
@@ -79,7 +104,7 @@ export function VocalSettings() {
       <label class="toggle-row">
         <span class="grow"><span class="title">不確定的歌跟著同一張專輯判定</span>
           <span class="sub">同一張專輯至少 4 首已判定、其中八成以上是同一類時，模型不確定的歌也算成那一類。原聲帶裡的主題曲可能因此被當成純伴奏。</span></span>
-        <input type="checkbox" role="switch" checked=${!!c.album} onChange=${(e) => act(api('PUT', '/vocals', { ...c, album: e.target.checked }))} />
+        <input type="checkbox" role="switch" checked=${!!c.album} onChange=${(e) => act(api('PUT', '/vocals', { album: e.target.checked }))} />
       </label>
       <div class="form-grid">
         ${field('threads', '同時使用的 CPU 核心', '個', 1, st.max_threads, `1 到 ${st.max_threads}；越多越快，但會佔用伺服器`)}
@@ -113,7 +138,8 @@ function VocalsDialog({ item, close, onDone }) {
     get(`/tracks/${item.trackId}/vocals`).then((r) => { setV(r); setPick(r.set); }, setError);
   }, [item.trackId]);
   const save = () => api('PUT', `/tracks/${item.trackId}/vocals`, { vocals: pick }).then(() => {
-    toast(pick ? `已標記為${CLASSES[pick]}` : '已改回自動判斷');
+    // the song named: the answer may come once another song's dialog is open (review #299)
+    toast(pick ? `已把「${item.title}」標記為${CLASSES[pick]}` : `「${item.title}」已改回自動判斷`);
     close();
     if (onDone) onDone();
   }, (err) => toast(err.message, 'error'));
@@ -163,6 +189,9 @@ function VocalsBatch({ ids, title, close }) {
   useEffect(() => {
     post('/tracks/vocals/count', { tracks: ids }).then((c) => { setN(c); setOnlyNotSure(c.maybe > 0); }, setError);
   }, []);
+  // Chosen with buttons, which send no input: changed from what it opened with, it is kept from a tap
+  // outside or a back gesture (review #295).
+  const dirty = !!n && (pick !== 'no' || onlyNotSure !== n.maybe > 0);
   const songs = n ? n.yes + n.no + n.maybe + n.talk + n.unknown : 0;
   const only = onlyNotSure && pick !== '' && n && n.maybe > 0;
   const save = () => {
@@ -174,7 +203,7 @@ function VocalsBatch({ ids, title, close }) {
   };
   const options = [['yes', '有人聲'], ['no', '純伴奏'], ['talk', '說話'], ['', '改回自動判斷']];
   const tab = rove(options.map(([k]) => k), pick);
-  return html`<${Dialog} title=${`人聲判定：${title}`} onClose=${close}
+  return html`<${Dialog} title=${`人聲判定：${title}`} onClose=${close} dirty=${dirty}
     actions=${html`<button class="btn text" onClick=${close}>取消</button>
       <button class="btn filled" disabled=${!n || !songs || busy} onClick=${save}>儲存</button>`}>
     ${error ? html`<${ErrorBox} error=${error} />` : !n ? html`<${Spinner} />` : !songs ? html`<p>這些都不是音樂類的歌，不做人聲判定。</p>` : html`

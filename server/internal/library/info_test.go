@@ -74,3 +74,40 @@ func TestTrackInfo(t *testing.T) {
 		t.Errorf("a song not there: %v %v", in, err)
 	}
 }
+
+// A file's origin is the import that put it in the library, not a later one that found it had it
+// already (review #301); with that history cleared, none is said.
+func TestTrackInfoOrigin(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	a := verifiedAsset(t, s, "o1")
+	p, err := s.Publish(ctx, a, EntryInput{Title: "Song", Artist: "Singer", Album: "Album"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := func(source string, at int64, rel, state string) {
+		t.Helper()
+		r, err := s.db.ExecContext(ctx, `INSERT INTO import_batches (kind, source, state, created_at) VALUES ('local', ?, 'done', ?)`, source, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := r.LastInsertId()
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO import_items (batch_id, local_path, rel_path, state, asset_id, updated_at)
+			VALUES (?, '', ?, ?, ?, ?)`, b, rel, state, a, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch("Original", 100, "one.flac", "published")
+	batch("OtherFolder", 200, "copy.flac", "duplicate")
+	info, err := s.TrackInfo(ctx, p.TrackID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := info.Files[0].Origin; o == nil || o.Source != "Original" || o.Path != "one.flac" || o.At != 100 {
+		t.Fatalf("origin: %+v", o)
+	}
+	s.db.ExecContext(ctx, `DELETE FROM import_batches WHERE source = 'Original'`)
+	if info, err = s.TrackInfo(ctx, p.TrackID); err != nil || info.Files[0].Origin != nil {
+		t.Fatalf("history cleared: %+v %v", info.Files[0].Origin, err)
+	}
+}
