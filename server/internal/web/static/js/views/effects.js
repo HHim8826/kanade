@@ -56,11 +56,11 @@ export function EffectsPanel({ first }) {
     tabindex=${presetTab(key)} disabled=${!e.eq} onClick=${() => pick(key)}>${label}</button>`;
   const pickChoice = (label, list, value, set, tip) => {
     const tab = rove(list.map(([k]) => k), value);
-    return html`<${Tip} className="sub tip-line" tip=${tip}>${label}<//>
+    return html`<div class="setting"><${Tip} className="sub tip-line" tip=${tip}>${label}<//>
     <div class="choices" role="radiogroup" aria-label=${label} onKeyDown=${radioKeys}>
       ${list.map(([k, text]) => html`<button key=${k} type="button" class="choice" role="radio" aria-checked=${value === k} tabindex=${tab(k)}
         onClick=${() => set(k)}>${text}</button>`)}
-    </div>`;
+    </div></div>`;
   };
   return html`<div class="effects">
     ${e.unsupported && html`<div class="error-box" role="alert"><span>這個瀏覽器無法處理音效；播放照常，不受影響。</span></div>`}

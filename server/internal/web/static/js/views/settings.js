@@ -330,11 +330,11 @@ function PlaybackSettings() {
   useEffect(askLite, []);
   const choices = (label, list, value, pick, tip) => {
     const tab = rove(list.map(([k]) => k), value);
-    return html`<${Tip} className="sub tip-line" tip=${tip}>${label}<//>
+    return html`<div class="setting"><${Tip} className="sub tip-line" tip=${tip}>${label}<//>
     <div class="choices" role="radiogroup" aria-label=${label} onKeyDown=${radioKeys}>
       ${list.map(([k, text]) => html`<button key=${k} type="button" class="choice" role="radio" aria-checked=${value === k} tabindex=${tab(k)}
         onClick=${() => pick(k)}>${text}</button>`)}
-    </div>`;
+    </div></div>`;
   };
   const resume = (kind, k) => setPrefs({ resume: { ...s.resume, [kind]: k } });
   const where = '首頁的「繼續播放／繼續收聽」一定從記錄的位置開始，循環再播時一定從頭開始。';
@@ -386,16 +386,16 @@ function Appearance() {
   const themeTab = rove(themes.map(([k]) => k), t.theme), modeTab = rove(modes.map(([k]) => k), t.mode);
   return html`<${Tip} as="h2" className="section-title" tip="這些設定存在這個瀏覽器。">外觀<//>
     <div class="card pad">
-      <div class="sub">配色</div>
+      <div class="setting"><div class="sub">配色</div>
       <div class="choices" role="radiogroup" aria-label="配色" onKeyDown=${radioKeys}>
         ${themes.map(([k, label]) => html`<button key=${k} type="button" class="choice" role="radio" aria-checked=${t.theme === k}
           tabindex=${themeTab(k)} onClick=${() => choose({ theme: k })}><span class=${'swatch ' + k}></span>${label}</button>`)}
-      </div>
-      <div class="sub">明暗</div>
+      </div></div>
+      <div class="setting"><div class="sub">明暗</div>
       <div class="choices" role="radiogroup" aria-label="明暗" onKeyDown=${radioKeys}>
         ${modes.map(([k, label]) => html`<button key=${k} type="button" class="choice" role="radio" aria-checked=${t.mode === k}
           tabindex=${modeTab(k)} onClick=${() => choose({ mode: k })}>${label}</button>`)}
-      </div>
+      </div></div>
       <${Toggle} label="分頁標題顯示播放進度" sub=${`站名後面加上播放狀態、進度和歌名：「${siteName()} · ▶ 1:23 / 3:45 · 歌名」。`}
         checked=${info} onChange=${setTitleInfo} />
     </div>`;
@@ -449,12 +449,12 @@ function SiteSettings({ first }) {
       <${SiteName} value=${typed} v=${v} busy=${busy} setName=${setName} />
       ${tooLong && html`<p class="hint tight state-failed">${siteReasons.name}</p>`}
       <div class="actions"><button class="btn filled" disabled=${busy || name === null || typed.trim() === v.name || tooLong} onClick=${saveName}>儲存站名</button></div>
-      <${Tip} className="sub tip-line" tip="PNG、JPEG 或 WebP，短邊至少 64 像素，取中間的正方形。已安裝的 App：Android 和電腦版 Chrome 通常一天內更新名稱與圖示；iPhone 主畫面上的要刪掉重新加入。">圖示<//>
+      <div class="setting"><${Tip} className="sub tip-line" tip="PNG、JPEG 或 WebP，短邊至少 64 像素，取中間的正方形。已安裝的 App：Android 和電腦版 Chrome 通常一天內更新名稱與圖示；iPhone 主畫面上的要刪掉重新加入。">圖示<//>
       <div class="site-icon-row">
         <img class="site-icon" src=${v.icon ? iconURL(v.icon, 192) : builtInIcon()} alt=${v.icon ? '目前的圖示' : '預設圖示'} />
         <${FilePick} label="上傳圖片" icon="upload" accept="image/png,image/jpeg,image/webp" onPick=${pick} disabled=${busy} />
         ${v.icon && html`<button class="btn text" disabled=${busy} onClick=${() => change('DELETE', '/site/icon', undefined, '已恢復預設圖示')}>恢復預設</button>`}
-      </div>
+      </div></div>
     </div>`;
 }
 
@@ -844,7 +844,7 @@ function SettingsSection({ id, onLogout }) {
   }, [id]);
   const head = html`<${PageTitle} up=${['settings', '設定']}>${label}<//>`;
   if (!first.data) return html`<section>${head}<${Spinner} /></section>`;
-  return html`<section>${head}<${SettingsPage} first=${first.data} onLogout=${onLogout} section=${id} /></section>`;
+  return html`<section class="settings">${head}<${SettingsPage} first=${first.data} onLogout=${onLogout} section=${id} /></section>`;
 }
 
 function SettingsPage({ first, onLogout, section }) {

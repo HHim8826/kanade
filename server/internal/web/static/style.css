@@ -829,6 +829,15 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .toggle-row:not(label) { cursor: auto; } /* a row with a button, not a switch */
 /* Switches that refine the one above them (shuffling only sung songs: which others too). */
 .sub-toggles { margin: -8px 0 8px 4px; padding-left: 16px; border-left: 2px solid var(--outline-variant); }
+/* Settings, titles only (D15): a faint line between one setting and the next, so that they do not
+   run together (Leo, 2026-12-12). A setting is a switch's row, a field, a grid of fields, or a
+   .setting: a label with its choices. */
+.settings { --row-line: color-mix(in srgb, var(--on-surface) 10%, transparent); }
+.settings :is(.card.pad:not(.store-row), .effects, .sub-toggles) > .toggle-row { padding: 12px 0; }
+.settings :is(.card.pad:not(.store-row), .effects, .sub-toggles) > * + :is(.toggle-row, .setting, .field, .form-grid) {
+  border-top: 1px solid var(--row-line); padding-top: 12px; }
+.settings .setting > .choices { margin-bottom: 12px; }
+.settings .effects > .divider { display: none; } /* the equalizer's row has the line */
 /* Storage locations (#99): a card each. */
 .store-head { display: flex; align-items: center; gap: 12px; width: 100%; }
 .store-row:not(.open) { padding-top: 12px; padding-bottom: 12px; }
