@@ -405,7 +405,7 @@ export function Categorize({ ids, close, onDone }) {
         <input type="checkbox" checked=${st === 'all'} ref=${(el) => el && (el.indeterminate = st === 'some')} onChange=${() => toggle(c)} />
         <span class="grow"><span>${c.name}</span><span class="sub">${status(c)}</span></span><span class="sub">共 ${c.albums} 張</span></label></li>`;
     })}</ul>` : html`<p class="sub">還沒有分類，在下面輸入名稱新增一個。</p>`}
-    <${Field} label="新增分類並放入" value=${fresh} onInput=${setFresh} placeholder="例如：狼と香辛料" />
+    <${Field} label="新增分類並放入" value=${fresh} onInput=${setFresh} placeholder="分類名稱" />
     ${existing && html`<div class="hint-row"><span class="hint">已有「${existing.name}」，不會再新增一個。</span>
       <button class="btn tonal" onClick=${useExisting}>放入這個分類</button></div>`}
     ${changes.length > 0 && html`<div class="change-summary" aria-live="polite"><b>儲存後會：</b>

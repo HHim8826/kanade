@@ -1,5 +1,5 @@
 import { Fragment, h } from '../vendor/preact.module.js';
-import { useEffect, useErrorBoundary, useLayoutEffect, useRef, useState } from '../vendor/hooks.module.js';
+import { useEffect, useErrorBoundary, useId, useLayoutEffect, useRef, useState } from '../vendor/hooks.module.js';
 import htm from '../vendor/htm.module.js';
 import { coverURL } from './api.js';
 import { href } from './router.js';
@@ -90,6 +90,138 @@ export function Icon({ name, size = 24, label }) {
 export function IconButton({ icon, label, onClick, disabled, filled, size = 24, className = '', pressed }) {
   return html`<button class=${'icon-btn' + (filled ? ' filled' : '') + (className ? ' ' + className : '')} type="button" title=${label}
     aria-label=${label} aria-pressed=${pressed} onClick=${onClick} disabled=${disabled}><${Icon} name=${icon} size=${size} /></button>`;
+}
+
+// Tips (Leo, 2026-12-12): a setting shows its title only; what it does shows when asked, floating
+// over what is below so nothing on the page moves: with a mouse while the pointer is on it, from the
+// keyboard while it has focus, on a touch screen when the ⓘ by its title is tapped (tapped again, or
+// anywhere else, it goes). Esc hides it. Screen readers read it as the description of the control,
+// or of the ⓘ. What is the case now (a warning, a value in use) is no tip: it stays on the page.
+//
+// t = useTip(text, control): t.host is the class of the element hovered, t.at that of the element
+// the tip hangs under (often the same), t.mark the ⓘ, t.tip the text and t.by its id, for the
+// control's aria-describedby. With control, the control's focus shows the tip and the ⓘ is only
+// for touch; without, the ⓘ is a button of its own for the keyboard too.
+export function useTip(text, control) {
+  const id = useId();
+  if (!text) return { host: '', at: '', mark: null, tip: null, by: undefined };
+  return {
+    host: ' has-tip', at: ' tip-at', by: id,
+    mark: control
+      ? html`<button type="button" class="tip-mark" tabindex="-1" aria-hidden="true" onClick=${tipToggle}><${Icon} name="info" size=${18} /></button>`
+      : html`<button type="button" class="tip-mark" aria-label="說明" aria-describedby=${id} onClick=${tipToggle}><${Icon} name="info" size=${18} /></button>`,
+    // Hidden from screen readers where it is: read as the description of what it is about instead,
+    // and not part of the name of a control its label holds.
+    tip: html`<span class="tip" id=${id} aria-hidden="true" onClick=${tipClick}>${text}</span>`,
+  };
+}
+
+// Tip is a heading, a line or a label with a tip: tip says what it is about (none, none shown).
+export function Tip({ as = 'div', className = '', tip, children }) {
+  const t = useTip(tip);
+  return h(as, { class: (className + t.host + t.at).trim() || undefined }, children, t.mark, t.tip);
+}
+
+// Toggle is a switch in a row: its title, its tip (sub), and note, what is the case now (a warning
+// that holds here), shown always.
+export function Toggle({ label, sub, note, checked, onChange, disabled }) {
+  const t = useTip(sub, true);
+  const id = useId();
+  return html`<label class=${'toggle-row' + t.host}>
+    <span class="grow"><span class=${'tip-line' + t.at}><span class="title" id=${id}>${label}</span>${t.mark}${t.tip}</span>${
+      note && html`<span class="sub note">${note}</span>`}</span>
+    <input type="checkbox" role="switch" aria-labelledby=${id} aria-describedby=${t.by} checked=${checked} disabled=${disabled}
+      onChange=${(e) => onChange(e.target.checked)} />
+  </label>`;
+}
+
+// Labeled is a labelled field (a select, a text) with a tip and a note (what is the case now).
+export function Labeled({ label, tip, note, className = '', children }) {
+  const t = useTip(tip, true);
+  const ref = useRef();
+  useEffect(() => {
+    const c = t.by && ref.current && ref.current.querySelector('input, select, textarea');
+    if (c) c.setAttribute('aria-describedby', t.by);
+  });
+  return html`<label ref=${ref} class=${'field' + t.host + t.at + (className ? ' ' + className : '')}><span class="tip-line">${label}${t.mark}</span>${
+    children}${note && html`<span class="hint tight">${note}</span>`}${t.tip}</label>`;
+}
+
+// ActionRow is a row like a switch's with something else at its end (a button).
+export function ActionRow({ label, sub, note, children }) {
+  const t = useTip(sub);
+  return html`<div class=${'toggle-row' + t.host}>
+    <span class="grow"><span class=${'tip-line' + t.at}><span class="title">${label}</span>${t.mark}${t.tip}</span>${
+      note && html`<span class="sub note">${note}</span>`}</span>
+    ${children}
+  </div>`;
+}
+
+// NumberField is a whole number (or with step, a decimal) with its unit; hint is its tip, note what
+// is the case now (what it uses), shown always.
+export function NumberField({ label, value, unit, min, max, step = 1, onInput, hint, note }) {
+  const t = useTip(hint, true);
+  const id = useId();
+  return html`<label class=${'field num-field' + t.host + t.at}><span class="tip-line" id=${id}>${label}${t.mark}</span>
+    <span class="with-unit"><input type="number" inputmode=${step < 1 ? 'decimal' : 'numeric'} min=${min} max=${max} step=${step}
+      aria-labelledby=${id} aria-describedby=${t.by} value=${value} onInput=${(e) => onInput(e.target.value)} /><span class="unit">${unit}</span></span>
+    ${note && html`<span class="hint tight">${note}</span>`}${t.tip}</label>`;
+}
+
+function tipHost(el) {
+  return el && el.closest ? el.closest('.has-tip') : null;
+}
+
+// tipPlace puts a tip above its title when below would run under the bottom of the window.
+function tipPlace(host) {
+  const at = host.classList.contains('tip-at') ? host : host.querySelector('.tip-at') || host;
+  host.classList.toggle('tip-up', at.getBoundingClientRect().bottom > innerHeight * 0.62);
+}
+
+function tipToggle(e) {
+  e.preventDefault(); // in a switch's row: not the switch
+  e.stopPropagation();
+  const host = tipHost(e.currentTarget);
+  const open = !host.classList.contains('tip-open');
+  for (const o of document.querySelectorAll('.tip-open')) o.classList.remove('tip-open');
+  host.classList.remove('tip-hush');
+  if (open) {
+    tipPlace(host);
+    host.classList.add('tip-open');
+  }
+}
+
+// A tap or click on a tip closes it and does not reach the switch whose row it is in (a link in it
+// still works).
+function tipClick(e) {
+  if (e.target.closest('a, button')) return;
+  e.preventDefault();
+  tipHost(e.currentTarget)?.classList.remove('tip-open');
+}
+
+if (typeof document !== 'undefined') {
+  let over = null;
+  document.addEventListener('pointerover', (e) => {
+    const host = tipHost(e.target);
+    for (const h of document.querySelectorAll('.tip-hush')) if (!h.contains(e.target)) h.classList.remove('tip-hush');
+    if (host && host !== over && e.pointerType === 'mouse') tipPlace(host);
+    over = host;
+  });
+  document.addEventListener('focusin', (e) => {
+    const host = tipHost(e.target);
+    for (const h of document.querySelectorAll('.tip-hush')) if (!h.contains(e.target)) h.classList.remove('tip-hush');
+    if (host) tipPlace(host);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    for (const h of document.querySelectorAll('.tip-open')) if (!h.contains(e.target)) h.classList.remove('tip-open');
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    for (const h of document.querySelectorAll('.tip-open, .has-tip:hover, .has-tip:focus-within')) {
+      h.classList.remove('tip-open');
+      h.classList.add('tip-hush');
+    }
+  });
 }
 
 // FilePick opens a file chooser from a button of the theme: a real button, so Tab, Enter and Space

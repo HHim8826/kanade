@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
 import { go, href, keepInAddress, parseHash } from '../router.js';
 import { siteName } from '../site.js';
-import { Dialog, Empty, ErrorBox, Icon, Spinner, copyText, html, radioKeys, showDialog, toast } from '../ui.js';
+import { Dialog, Empty, ErrorBox, Icon, Spinner, Tip, copyText, html, radioKeys, showDialog, toast } from '../ui.js';
 import { confirmDialog, useLibRev, useRunner } from './organize.js';
 import { WorkImage, workLine } from './works.js';
 
@@ -172,9 +172,8 @@ export function BangumiAccount({ first }) {
   const ready = info && info.app_id && info.has_secret;
   const dirty = info && (id !== (info.app_id || '') || secret !== '');
   const copy = () => copyText(info.redirect_uri).then(() => toast('已複製'), () => toast('無法複製，請手動選取', 'error'));
-  return html`<h2 class="section-title">Bangumi 帳號</h2>
+  return html`<${Tip} as="h2" className="section-title" tip="連結後，可以在專輯頁管理音樂條目的收藏（想聽、聽過、評分、標籤、吐槽），在曲庫的「Bangumi」分頁看收藏和曲庫有沒有。只有按儲存時才寫到 Bangumi。">Bangumi 帳號<//>
     <div class="card pad">
-      <div class="sub">連結你的 Bangumi 帳號後，可以在專輯頁管理它的音樂條目收藏（想聽、聽過、評分、標籤、吐槽），在曲庫的「Bangumi」分頁看你的收藏和曲庫有沒有。只有你按儲存時才會寫到 Bangumi。</div>
       <${ErrorBox} error=${error} onRetry=${load} />
       ${!info && !error && html`<${Spinner} />`}
       ${info && html`<details class="app-setup" open=${!ready}>

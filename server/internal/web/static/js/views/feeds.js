@@ -261,7 +261,7 @@ function SourceDialog({ src, close, reload }) {
             ${nyaaCategories.map(([k, label]) => html`<option value=${k}>${label}</option>`)}</select></label>
           <label class="field">篩選<select value=${nyaa.f} onChange=${(e) => setNyaa({ ...nyaa, f: e.target.value })}>
             ${nyaaFilters.map(([k, label]) => html`<option value=${k}>${label}</option>`)}</select></label>
-          <label class="field">關鍵字<input value=${nyaa.q} placeholder="例如 ARIA、水樹奈々" onInput=${(e) => setNyaa({ ...nyaa, q: e.target.value })} /></label>
+          <label class="field">關鍵字<input value=${nyaa.q} placeholder="作品、歌手等關鍵字" onInput=${(e) => setNyaa({ ...nyaa, q: e.target.value })} /></label>
         </div>
         <button type="button" class="btn tonal" onClick=${applyNyaa}>套用到下面的網址</button>
       </div>`}
@@ -269,8 +269,8 @@ function SourceDialog({ src, close, reload }) {
         <label class="field">名稱<input value=${f.name} required maxlength="200" onInput=${set('name')} /></label>
         <label class="field">更新間隔（分鐘，至少 10）<input type="number" min="10" max="1440" value=${f.interval} onInput=${set('interval')} /></label>
         <label class="field span">RSS 網址<input value=${f.url} required placeholder="https://…" onInput=${set('url')} /></label>
-        <label class="field">包含規則<textarea rows="3" value=${f.include} placeholder=${'例如\nflac aria\nflac 水樹奈々'} onInput=${set('include')}></textarea></label>
-        <label class="field">排除規則<textarea rows="3" value=${f.exclude} placeholder=${'例如\nmp3\nremake'} onInput=${set('exclude')}></textarea></label>
+        <label class="field">包含規則<textarea rows="3" value=${f.include} placeholder="要有的詞，每行一條" onInput=${set('include')}></textarea></label>
+        <label class="field">排除規則<textarea rows="3" value=${f.exclude} placeholder="要排除的詞，每行一條" onInput=${set('exclude')}></textarea></label>
         <p class="hint span tight">每行一條；同一行的詞都出現才算符合，任一行符合即可。不分大小寫、全半形與平假名／片假名。排除規則優先。</p>
         <label class="check-field span"><input type="checkbox" checked=${f.enabled} onChange=${set('enabled')} />定時更新</label>
         <label class="check-field span"><input type="checkbox" checked=${f.auto} onChange=${set('auto')} />自動下載符合包含規則的新條目</label>

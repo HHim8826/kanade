@@ -5,7 +5,7 @@ import { api, get, post } from '../api.js';
 import { keepPlaces, loadPlaces, places } from '../places.js';
 import { useStore } from '../store.js';
 import { confirmDialog, Field, textDialog, useRunner } from './organize.js';
-import { Dialog, ErrorBox, Icon, copyText, fmtBytes, html, showDialog, toast, useLoad } from '../ui.js';
+import { Dialog, ErrorBox, Icon, Labeled, Toggle, copyText, fmtBytes, html, showDialog, toast, useLoad, useTip } from '../ui.js';
 import { moveFiles } from './moves.js';
 
 const kinds = { local: '資料夾', s3: 'R2／S3', onedrive: 'OneDrive' };
@@ -55,17 +55,19 @@ function scanLine(st) {
 // CategoryField picks the category a source's albums go in when they are imported (#92).
 function CategoryField({ value, onChange, disabled, field }) {
   const cats = useLoad(() => get('/categories').then((v) => v.categories), []);
+  const has = cats.data && cats.data.length > 0;
+  const tip = has ? '只影響之後匯入的專輯；已在曲庫的，可以在曲庫的專輯頁依來源篩選後全選加入。' : '';
+  const note = has ? '' : '還沒有分類；可以在曲庫的「分類」建立。';
+  const t = useTip(field ? '' : tip, true);
   if (!cats.data) return null;
-  const pick = html`<select value=${String(value || 0)} disabled=${disabled} onChange=${(e) => onChange(Number(e.target.value))}>
+  const pick = html`<select value=${String(value || 0)} disabled=${disabled} aria-describedby=${t.by} onChange=${(e) => onChange(Number(e.target.value))}>
     <option value="0">不放進分類</option>
     ${cats.data.map((c) => html`<option key=${c.id} value=${String(c.id)}>${c.name}</option>`)}
   </select>`;
-  const hint = cats.data.length
-    ? '只影響之後匯入的專輯；已在曲庫的，可以在曲庫的專輯頁依來源篩選後全選加入。'
-    : '還沒有分類；可以在曲庫的「分類」建立。';
   return field
-    ? html`<label class="field">匯入的專輯放進分類${pick}<span class="hint tight">${hint}</span></label>`
-    : html`<div class="store-category"><label class="select-field">新匯入的專輯放進分類${pick}</label><span class="sub">${hint}</span></div>`;
+    ? html`<${Labeled} label="匯入的專輯放進分類" tip=${tip} note=${note}>${pick}<//>`
+    : html`<div class=${'store-category' + t.host + t.at}><label class="select-field">新匯入的專輯放進分類${t.mark}${pick}</label>${
+      note && html`<span class="sub">${note}</span>`}${t.tip}</div>`;
 }
 
 // shortState is a location's state in a few words, for its row closed.
@@ -148,10 +150,8 @@ function StoreRow({ st, isDefault, onChange }) {
       ${(st.use.songs > 0 || st.mode === 'managed') && html`<span class="sub">曲庫有 ${st.use.songs} 首歌在這裡${st.use.bytes ? `（${fmtBytes(st.use.bytes)}）` : ''}${st.use.missing ? html`，<span class="state-failed">${st.use.missing} 首遺失</span>` : ''}</span>`}
       ${scanLine(st)}
     </div>
-    ${st.mode === 'source' && scanned && html`<label class="toggle-row">
-      <span class="grow"><span class="title">自動匯入新檔案</span><span class="sub">每 6 小時掃描一次：新的檔案直接匯入，不見的標成遺失、回來的恢復。</span></span>
-      <input type="checkbox" role="switch" checked=${st.auto_scan} disabled=${busy} onChange=${(e) => auto(e.target.checked)} />
-    </label>`}
+    ${st.mode === 'source' && scanned && html`<${Toggle} label="自動匯入新檔案" sub="每 6 小時掃描一次：新的檔案直接匯入，不見的標成遺失、回來的恢復。"
+      checked=${st.auto_scan} disabled=${busy} onChange=${auto} />`}
     ${st.mode === 'source' && html`<${CategoryField} value=${st.category} disabled=${busy} onChange=${categorize} />`}
     <div class="actions">
       ${od && !st.signed_in && html`<button class="btn filled" onClick=${connect}><${Icon} name="cloud" />連線 OneDrive</button>`}
@@ -254,13 +254,11 @@ export function StorageLocations({ first }) {
   const drive = v.drive || {};
   const defaultOffline = v.default === 'drive' ? !drive.connected : (managed.find((s) => String(s.id) === v.default) || {}).state !== 'ok';
   return html`<div class="card pad">
-      <label class="field">新匯入的音樂存到
+      <${Labeled} label="新匯入的音樂存到" tip="上傳、下載與轉檔完成的音樂、封面、CUE 和 LOG 都存到這裡。只影響之後的匯入，已在曲庫的歌留在原處。">
         <select value=${v.default} disabled=${busy} onChange=${(e) => setDefault(e.target.value)}>
           <option value="drive">Google Drive${drive.connected ? '' : '（尚未連線）'}</option>
           ${managed.map((s) => html`<option value=${String(s.id)}>${s.name}（${kinds[s.kind]}）</option>`)}
-        </select>
-        <span class="hint tight">上傳、下載與轉檔完成的音樂、封面、CUE 和 LOG 都存到這裡。只影響之後的匯入，已在曲庫的歌留在原處。</span>
-      </label>
+        </select><//>
       ${defaultOffline && html`<div class="task-error">${v.default === 'drive'
         ? '還沒連線 Google Drive：匯入會失敗。請連線 Google Drive，或新增一個存放位置並選它。'
         : '這個位置目前無法使用：匯入會失敗，直到它恢復。'}${v.stores.some((s) => s.mode === 'source')

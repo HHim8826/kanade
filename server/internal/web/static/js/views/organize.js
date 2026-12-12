@@ -290,8 +290,8 @@ function AlbumEditor({ album, close }) {
     <div class="form-grid">
       <${Field} label="專輯名稱" value=${f.title} onInput=${set('title')} wide />
       <${Field} label="專輯歌手" value=${f.album_artist} onInput=${set('album_artist')} />
-      <${Field} label="日期" value=${f.date} onInput=${set('date')} placeholder="2006-06-21" />
-      <${Field} label="型號" value=${f.catalog} onInput=${set('catalog')} placeholder="VICL-61905" />
+      <${Field} label="日期" value=${f.date} onInput=${set('date')} placeholder="年-月-日" />
+      <${Field} label="型號" value=${f.catalog} onInput=${set('catalog')} placeholder="CD 上的型號" />
       <${Field} label="版本" value=${f.edition} onInput=${set('edition')} placeholder="初回限定盤、Remaster…" />
       <${KindPicker} value=${f.kind} onChange=${set('kind')} allowKeep />
       <${Field} label="別名（每行一個）" value=${f.aliases} onInput=${set('aliases')} multiline rows=${2} wide />
@@ -510,7 +510,7 @@ function Identify({ album, close }) {
     <form class="form-grid" onSubmit=${search}>
       <${Field} label="專輯名稱" value=${q.title} onInput=${(v) => setQ({ ...q, title: v })} wide />
       <${Field} label="歌手" value=${q.artist} onInput=${(v) => setQ({ ...q, artist: v })} />
-      <${Field} label="型號" value=${q.catalog} onInput=${(v) => setQ({ ...q, catalog: v })} placeholder="例如 VICL-61905" />
+      <${Field} label="型號" value=${q.catalog} onInput=${(v) => setQ({ ...q, catalog: v })} placeholder="CD 上的型號" />
       <div class="span"><button class="btn tonal" disabled=${busy || (!q.title.trim() && !q.catalog.trim())}><${Icon} name="search" />搜尋</button></div>
     </form>
     <${ErrorBox} error=${error} />
@@ -740,7 +740,7 @@ function FolderAlbumsDialog({ groups, close }) {
   return html`<${Dialog} title="依資料夾整理專輯" wide onClose=${close} actions=${html`
       <button class="btn text" onClick=${close}>取消</button>
       <button class="btn filled" disabled=${busy || !chosen.length} onClick=${submit}>整理 ${chosen.length} 個資料夾（${songs} 首）</button>`}>
-    <p class="hint">這些歌曲的檔案沒有專輯標籤，但資料夾說明了它們屬於哪張專輯：同一資料夾的其他檔案已在某張專輯裡的，就加入那張（例如 Disc1 的廣播加入 Disc2 已有的專輯）；整個資料夾都沒有標籤的，以資料夾名稱建立新專輯。碟號取自 Disc 資料夾，曲序取自檔名（例如 DUE01 是第 1 首）；沒有歌手的歌曲會填上專輯歌手。之後下載到同一資料夾的檔案也會歸到同一張。可在修改紀錄撤回。</p>
+    <p class="hint">這些歌曲的檔案沒有專輯標籤，但資料夾說明了它們屬於哪張專輯：同一資料夾的其他檔案已在某張專輯裡的，就加入那張（例如 Disc1 的廣播加入 Disc2 已有的專輯）；整個資料夾都沒有標籤的，以資料夾名稱建立新專輯。碟號取自 Disc 資料夾，曲序取自檔名裡的數字；沒有歌手的歌曲會填上專輯歌手。之後下載到同一資料夾的檔案也會歸到同一張。可在修改紀錄撤回。</p>
     <div class="file-tools">
       <button class="btn text" onClick=${() => setRows((rs) => rs.map((r) => ({ ...r, on: true })))}>全選</button>
       <button class="btn text" onClick=${() => setRows((rs) => rs.map((r) => ({ ...r, on: false })))}>全不選</button></div>
@@ -901,7 +901,7 @@ export function SameArtists() {
   const name = (x) => html`<a class="link" href=${href(`artist/${x.id}?name=${encodeURIComponent(x.name)}`)}>${x.name}</a><span class="sub"> · ${x.tracks} 首</span>`;
   return html`<section>
     <${PageTitle} up=${up}>同一位歌手<//>
-    <p class="hint">這些名字看起來是同一個人的不同寫法（羅馬字和假名、姓名順序、大小寫）。合併後歌曲標籤不變，之後匯入的歌也會算在保留的名字；可在修改紀錄撤回。只寫漢字的名字（例如 茅原実里 和 Minori Chihara）讀音沒辦法自動判斷，請在歌手頁的「⋯ › 和其他歌手合併…」自己合併。</p>
+    <p class="hint">這些名字看起來是同一個人的不同寫法（羅馬字和假名、姓名順序、大小寫）。合併後歌曲標籤不變，之後匯入的歌也會算在保留的名字；可在修改紀錄撤回。只寫漢字的名字讀音沒辦法自動判斷，請在歌手頁的「⋯ › 和其他歌手合併…」自己合併。</p>
     ${data.loading && !d ? html`<${Spinner} />` : html`<${ErrorBox} error=${data.error} onRetry=${data.reload} />`}
     ${d && !d.pairs.length && html`<${Empty} icon="person">沒有看起來是同一位的歌手。<//>`}
     ${d && d.pairs.length > 0 && html`<ul class="same-pairs">${d.pairs.map((p) => html`<li key=${pairKey(p)} class="card pad same-pair">

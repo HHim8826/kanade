@@ -858,6 +858,31 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .facts dd.break { overflow-wrap: anywhere; }
 .facts dd.mono { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 12px; }
 .card > .hint.tight { margin-bottom: 12px; }
+/* Tips (Leo, 2026-12-12; ui.js useTip): the title only, what it does when asked. The tip floats
+   under (or, low in the window, over) what it is about, over what follows, so nothing moves. */
+.tip-at { position: relative; }
+.tip { display: none; position: absolute; z-index: 40; left: 0; top: calc(100% + 4px); width: max-content;
+  max-width: min(460px, 100%, calc(100vw - 32px)); padding: 10px 12px; border-radius: var(--radius-s);
+  background: var(--surface-container-high); color: var(--on-surface); border: 1px solid var(--outline-variant);
+  box-shadow: 0 4px 16px rgb(0 0 0 / .2);
+  font-size: 13px; font-weight: 400; line-height: 1.55; letter-spacing: normal; white-space: normal; overflow-wrap: anywhere;
+  text-align: start; cursor: auto; }
+.tip-up .tip { top: auto; bottom: calc(100% + 4px); }
+@media (hover: hover) { .has-tip:hover .tip { display: block; animation: tip-in .12s ease-out .25s backwards; } }
+.has-tip:has(:focus-visible) .tip, .has-tip.tip-open .tip { display: block; }
+.has-tip.tip-hush .tip { display: none; }
+@keyframes tip-in { from { opacity: 0; } }
+/* The ⓘ: on a touch screen, by the title; with a mouse, only when the keyboard reaches it. */
+.tip-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px;
+  margin: -4px 0 -4px 2px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--on-surface-variant);
+  cursor: pointer; vertical-align: middle; font: inherit; }
+.tip-mark:focus-visible { outline: 2px solid var(--primary); }
+.tip-open .tip-mark { color: var(--primary); }
+@media (hover: hover) {
+  .tip-mark:not(:focus-visible) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); }
+}
+.tip-line { display: flex; align-items: center; min-width: 0; }
+.tip-line > .title { min-width: 0; }
 
 /* ---- selecting several albums or songs (review #83) ---- */
 .select-bar { position: sticky; bottom: 0; z-index: 15; margin: 16px -8px 0; padding: 8px 12px 12px; border-radius: var(--radius-m);

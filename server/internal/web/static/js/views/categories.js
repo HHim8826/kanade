@@ -27,7 +27,7 @@ export function CategoriesTab({ data }) {
   const add = () => showDialog((close) => html`<${NameCategory} close=${close} taken=${data.categories.map((c) => c.name)} />`);
   return html`<div class="section-head"><span class="grow sub">${data.categories.length
       ? `${data.categories.length} 個分類；同一張專輯可以放在多個分類，分類不會改動專輯本身。`
-      : '用分類把同一部作品或系列的專輯放在一起，例如「海貓」「ARIA」。'}</span>
+      : '用分類把同一部作品或系列的專輯放在一起。'}</span>
       <button class="btn tonal" onClick=${add}><${Icon} name="add" />新增分類</button></div>
     <div class="grid">
       ${data.categories.map((c) => html`<a key=${c.id} class="card album-card category-card" href=${href('category/' + c.id)}>

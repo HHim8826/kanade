@@ -17,7 +17,8 @@ import { applySite, builtInIcon, iconURL, setTitleInfo, site, siteName, usePageT
 import { loadTheme, modes, setTheme, themes } from '../theme.js';
 import { useStore } from '../store.js';
 import { StatsTimeZone } from './stats.js';
-import { Dialog, ErrorBox, FilePick, copyText, Icon, IconButton, PageTitle, Spinner, fmtBytes, html, radioKeys, rove, showDialog, toast, useLoad } from '../ui.js';
+import { ActionRow, Dialog, ErrorBox, FilePick, Labeled, NumberField, Tip, Toggle, copyText, Icon, IconButton, PageTitle, Spinner, fmtBytes, html, radioKeys, rove,
+  showDialog, toast, useLoad } from '../ui.js';
 
 const when = (ms) => (ms ? new Date(ms).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '還沒有');
 
@@ -99,24 +100,26 @@ function Backups() {
   }[b.reason] || b.error);
   const drive = !b || b.place === 'drive';
   const at = drive ? ' Google Drive 的「Kanade/backups」' : `「${b.where || '已移除的位置'}」的 backups 資料夾`;
-  return html`<h2 class="section-title">資料庫備份</h2>
+  return html`<${Tip} as="h2" className="section-title" tip=${html`歌單、收藏、聆聽記錄、修改紀錄和各種授權都在資料庫裡，儲存位置上只有音檔。每天自動備份到${at}，保留最近 ${
+      b ? b.keep : 14} 份。備份含授權、金鑰和密碼雜湊，請存在只有自己能讀的地方。<br />還原：下載備份檔放進伺服器資料目錄的 backups/，再執行 <code>sudo kanade-manager restore</code>。`}>資料庫備份<//>
     <div class="card pad">
       ${!data.data && data.loading && html`<${Spinner} />`}
       <${ErrorBox} error=${data.error} onRetry=${data.reload} />
-      <div class="sub">專輯分組、修改紀錄、歌單、收藏、書籤、聆聽記錄和各種授權都在資料庫裡，儲存位置上只有音檔。每天自動備份一份到${at}，保留最近 ${b ? b.keep : 14} 份，較舊的移到那裡的垃圾桶。備份含 Google 與其他位置的授權、金鑰和密碼雜湊：請存在只有自己能讀的地方。</div>
-      ${b && (managed.length > 0 || !drive) && html`<label class="field">備份存到
-        <select value=${b.place} disabled=${placing} onChange=${(e) => choose(e.target.value)}>
-          <option value="drive">Google Drive</option>
-          ${managed.map((st) => html`<option value=${String(st.id)}>${st.name}</option>`)}
-          ${!drive && !managed.some((st) => String(st.id) === b.place) && html`<option value=${b.place}>（已移除的位置）</option>`}
-        </select>
-        <span class="hint tight">放在和音樂不同的地方，其中一個帳號出事時另一邊還在。</span>
-      </label>`}
+      ${b && (managed.length > 0 || !drive) && html`<${BackupPlace} b=${b} managed=${managed} drive=${drive} placing=${placing} choose=${choose} />`}
       ${b && html`<div class="sub">上次備份：${b.last ? `${when(b.last)}（${b.name}）` : '還沒有'}${b.kept > 0 ? `；那裡有 ${b.kept} 份` : ''}</div>`}
       ${why && html`<div class="task-error">上次備份失敗${b.error_at ? `（${when(b.error_at)}）` : ''}：${why}</div>`}
-      <div class="sub">還原：從${drive ? ' Drive ' : '備份的位置'}下載備份檔，放進伺服器資料目錄的 backups/ 資料夾，再執行 <code>sudo kanade-manager restore</code>。</div>
       <div class="actions"><button class="btn tonal" disabled=${!b || busy} onClick=${now}><${Icon} name="backup" />${busy ? '備份中…' : '立即備份'}</button></div>
     </div>`;
+}
+
+// BackupPlace picks where the backups go: best not where the music is.
+function BackupPlace({ b, managed, drive, placing, choose }) {
+  return html`<${Labeled} label="備份存到" tip="放在和音樂不同的地方，其中一個帳號出事時另一邊還在。">
+    <select value=${b.place} disabled=${placing} onChange=${(e) => choose(e.target.value)}>
+      <option value="drive">Google Drive</option>
+      ${managed.map((st) => html`<option value=${String(st.id)}>${st.name}</option>`)}
+      ${!drive && !managed.some((st) => String(st.id) === b.place) && html`<option value=${b.place}>（已移除的位置）</option>`}
+    </select><//>`;
 }
 
 // DriveSync: the change feed, the full check and the inbox (P2-6), and how often they run (#77).
@@ -149,11 +152,11 @@ function DriveSync({ first, conf }) {
     }
   };
   const res = s.last_full_result;
-  return html`<h2 class="section-title">與 Drive 同步</h2>
+  return html`<${Tip} as="h2" className="section-title" tip=${`每 ${d.check_minutes} 分鐘檢查 Drive 的變更：在 Drive 刪除、移到垃圾桶或被改寫的曲庫檔案會標成「遺失」（曲庫資料不刪），還原後自動恢復。完整對帳會逐一檢查所有檔案。`}>與 Drive 同步<//>
     <div class="card pad">
       ${!sync.data && sync.loading && html`<${Spinner} />`}
       <${ErrorBox} error=${sync.error} onRetry=${sync.reload} />
-      <div class="sub">每 ${d.check_minutes} 分鐘檢查 Drive 的變更：在 Drive 刪除、移到垃圾桶或內容被改寫的曲庫檔案會標成「遺失」（曲庫資料不刪），還原成原本的內容後自動恢復。上次檢查：${when(s.last_checked)}</div>
+      <div class="sub">上次檢查：${when(s.last_checked)}</div>
       ${s.last_error && html`<div class="task-error">${s.last_error}</div>`}
       ${s.trash_pending > 0 && html`<div class="sub state-failed">${s.trash_pending} 個已永久刪除的檔案還沒移到 Drive 垃圾桶，會自動重試${s.trash_error ? `（上次錯誤：${s.trash_error}）` : ''}。</div>`}
       ${s.baseline_pending && html`<div class="sub state-failed">基準對帳尚未完成：開始同步或變更紀錄過期後，會自動做一次完整對帳；完成前，之前就已在 Drive 刪除的檔案可能還沒標出。</div>`}
@@ -161,11 +164,9 @@ function DriveSync({ first, conf }) {
       <div class="actions"><button class="btn tonal" disabled=${s.full_running} onClick=${reconcile}><${Icon} name="refresh" />${s.full_running ? '對帳中…' : '完整對帳'}</button>
         <a class="btn text" href=${href('missing')}>遺失的檔案</a></div>
     </div>
-    <h2 class="section-title">Drive 收件匣</h2>
+    <${Tip} as="h2" className="section-title" tip="把音樂放進 Google Drive 的「Kanade/inbox」資料夾（可含資料夾、CUE、歌詞、封面、ZIP），會直接在 Drive 上歸檔進曲庫，不必重新上傳。曲庫已有的檔案移到「inbox/重複」，處理完剩下的原始檔移到「inbox/已處理」，都不刪除。">Drive 收件匣<//>
     <div class="card pad">
-      <div class="sub">把音樂（可含資料夾、CUE、LOG、歌詞、封面、ZIP）放進 Google Drive 的「Kanade/inbox」資料夾，會直接在 Drive 上歸檔進曲庫，不必經伺服器重新上傳；曲庫已有的檔案會移到「inbox/重複」，處理完剩下的原始檔（如已轉檔的 WAV、歌詞、封面）移到「inbox/已處理」，都不會刪除。${d.auto_inbox
-        ? `每 ${d.check_minutes} 分鐘自動檢查；${d.settle_minutes ? `剛放進來的資料夾會等 ${d.settle_minutes} 分鐘沒有新檔案才匯入` : '新檔案下次檢查就匯入'}。`
-        : '自動匯入已關閉：按「立即檢查收件匣」才會匯入。'}上次檢查：${when(s.last_inbox)}</div>
+      <div class="sub">上次檢查：${when(s.last_inbox)}${d.auto_inbox ? '' : '；自動匯入已關閉'}</div>
       <div class="actions"><button class="btn tonal" onClick=${inbox}><${Icon} name="download" />立即檢查收件匣</button></div>
       <${DriveTiming} conf=${conf} />
     </div>`;
@@ -191,22 +192,6 @@ async function saveSection(conf, path, body, done) {
 
 const num = (v) => (v === '' ? NaN : Number(v));
 
-// Toggle is a switch with its label and, below, what it means.
-function Toggle({ label, sub, checked, onChange, disabled }) {
-  return html`<label class="toggle-row">
-    <span class="grow"><span class="title">${label}</span>${sub && html`<span class="sub">${sub}</span>`}</span>
-    <input type="checkbox" role="switch" checked=${checked} disabled=${disabled} onChange=${(e) => onChange(e.target.checked)} />
-  </label>`;
-}
-
-// NumberField is a whole number (or with step, a decimal) with its unit.
-function NumberField({ label, value, unit, min, max, step = 1, onInput, hint }) {
-  return html`<label class="field num-field"><span>${label}</span>
-    <span class="with-unit"><input type="number" inputmode=${step < 1 ? 'decimal' : 'numeric'} min=${min} max=${max} step=${step}
-      value=${value} onInput=${(e) => onInput(e.target.value)} /><span class="unit">${unit}</span></span>
-    ${hint && html`<span class="hint tight">${hint}</span>`}</label>`;
-}
-
 // DriveTiming: whether the inbox is imported by itself, how often Drive is looked at, and how long
 // an inbox folder must go without new files (review #77).
 function DriveTiming({ conf }) {
@@ -217,13 +202,13 @@ function DriveTiming({ conf }) {
   const save = () => saveSection(conf, '/settings/drive',
     { auto_inbox: v.auto_inbox, check_minutes: num(v.check_minutes), settle_minutes: num(v.settle_minutes) }, '已儲存 Drive 同步設定');
   return html`<div class="settings-form">
-    <${Toggle} label="自動匯入收件匣" sub="關閉後收件匣只在按「立即檢查收件匣」時匯入；Drive 變更與垃圾桶的同步照常進行。"
+    <${Toggle} label="自動匯入收件匣" sub="關閉後只在按「立即檢查收件匣」時匯入；Drive 變更的同步照常進行。"
       checked=${v.auto_inbox} onChange=${(on) => set({ auto_inbox: on })} />
     <div class="form-grid">
       <${NumberField} label="檢查間隔" unit="分鐘" min="1" max="1440" value=${v.check_minutes} onInput=${(x) => set({ check_minutes: x })}
-        hint="檢查 Drive 的變更與收件匣" />
+        hint="多久檢查一次 Drive 的變更與收件匣。" />
       <${NumberField} label="收件匣等待時間" unit="分鐘" min="0" max="1440" value=${v.settle_minutes} onInput=${(x) => set({ settle_minutes: x })}
-        hint="資料夾這段時間沒有新檔案才匯入，避免還在複製的專輯被拆開" />
+        hint="資料夾這段時間沒有新檔案才匯入，避免還在複製的專輯被拆開。" />
     </div>
     <div class="actions"><button class="btn filled" disabled=${!changed || !ok} onClick=${save}>儲存</button></div>
   </div>`;
@@ -242,27 +227,25 @@ function DownloadSettings({ conf }) {
     seed: v.seed, seed_ratio: n('seed_ratio'), seed_hours: n('seed_hours'), local_links: !!v.local_links,
   }, '已儲存下載設定');
   const forever = v.seed && !n('seed_ratio') && !n('seed_hours');
-  return html`<h2 class="section-title">下載</h2>
+  return html`<${Tip} as="h2" className="section-title" tip="儲存後立即套用到進行中的下載。重新啟動服務後，做種中的下載會繼續做種。">下載<//>
     <div class="card pad settings-form">
       <div class="form-grid">
-        <${NumberField} label="下載速度上限" unit="KB/s" min="0" value=${v.down_kib} onInput=${(x) => set({ down_kib: x })} hint="0 為不限速" />
-        <${NumberField} label="上傳速度上限" unit="KB/s" min="0" value=${v.up_kib} onInput=${(x) => set({ up_kib: x })} hint="0 為不限速" />
+        <${NumberField} label="下載速度上限" unit="KB/s" min="0" value=${v.down_kib} onInput=${(x) => set({ down_kib: x })} hint="0 為不限速。" />
+        <${NumberField} label="上傳速度上限" unit="KB/s" min="0" value=${v.up_kib} onInput=${(x) => set({ up_kib: x })} hint="0 為不限速。" />
         <${NumberField} label="同時下載" unit="個" min="1" max="5" value=${v.concurrent} onInput=${(x) => set({ concurrent: x })}
-          hint="同時下載的種子仍共用暫存空間，放不下的會等待" />
+          hint="同時下載的種子共用暫存空間，放不下的會等待。" />
         <${NumberField} label="每個種子的連線數上限" unit="個" min="1" max="500" value=${v.max_peers} onInput=${(x) => set({ max_peers: x })} />
       </div>
-      <${Toggle} label="下載完成後做種" sub="做種時檔案留在伺服器；停止後，已存進曲庫的檔案才會清除，沒存進去的會保留。"
+      <${Toggle} label="下載完成後做種" sub="做種時檔案留在伺服器；停止後，已存進曲庫的檔案才清除，沒存進去的保留。分享率或時間先達到的就停止，都設 0 時一直做種到在任務頁停止。"
         checked=${v.seed} onChange=${(on) => set({ seed: on })} />
       ${v.seed && html`<div class="form-grid">
         <${NumberField} label="分享率達到時停止" unit="倍" min="0" step="0.1" value=${v.seed_ratio} onInput=${(x) => set({ seed_ratio: x })}
-          hint="上傳量 ÷ 下載量；0 為不看分享率" />
+          hint="上傳量 ÷ 下載量；0 為不看分享率。" />
         <${NumberField} label="做種時間達到時停止" unit="小時" min="0" value=${v.seed_hours} onInput=${(x) => set({ seed_hours: x })}
-          hint="從下載完成算起；0 為不限時間" />
+          hint="從下載完成算起；0 為不限時間。" />
       </div>`}
-      <p class="hint">${forever ? '分享率與時間都不限：會一直做種，直到在任務頁按「停止做種」。'
-        : v.seed ? '分享率或時間先達到的就停止。' : '下載完成、交給匯入後就停止，不做種。'}
-        速度與連線數立即套用到進行中的下載；同時下載數與做種條件在 2 秒內套用到所有下載。重新啟動服務後，做種中的下載會繼續做種。</p>
-      <${Toggle} label="允許從區網下載" sub="貼上的連結與 RSS 可以連到私人網段（例如家裡的 NAS）。這台機器自己的位址與雲端的中繼資料位址一律不會連。"
+      ${forever && html`<p class="hint tight">分享率與時間都不限：會一直做種，直到在任務頁按「停止做種」。</p>`}
+      <${Toggle} label="允許從區網下載" sub="貼上的連結與 RSS 可以連到私人網段（例如家裡的 NAS）。這台機器自己的位址和雲端的中繼資料位址一律不連。"
         checked=${!!v.local_links} onChange=${(on) => set({ local_links: on })} />
       <div class="actions"><button class="btn filled" disabled=${!changed || !ok} onClick=${save}>儲存</button></div>
     </div>`;
@@ -294,7 +277,7 @@ function StorageSettings({ conf, status }) {
     }
     setBusy(false);
   };
-  const pinned = (k) => r.pinned.includes(k) && html`<span class="hint tight state-failed">目前由啟動參數 ${flagName[k]} 指定為 ${r.now[k]}；不帶這個參數重新啟動後才使用這裡的值。</span>`;
+  const pinned = (k) => r.pinned.includes(k) && html`<span class="hint tight state-failed">目前由啟動參數 ${flagName[k]} 指定為 ${r.now[k]}，不帶這個參數重新啟動後才用這裡的值。</span>`;
   const sv = data.server;
   const disk = status && status.disk;
   return html`<h2 class="section-title">快取與暫存</h2>
@@ -302,25 +285,27 @@ function StorageSettings({ conf, status }) {
       <div class="form-grid">
         <div>
           <${NumberField} label="播放快取上限" unit="MB" min="64" value=${v.cache_mib} onInput=${(x) => set({ cache_mib: x })}
-            hint=${`目前用了 ${fmtBytes(r.usage.cache_bytes || 0)}。串流時從 Google Drive 或雲端儲存讀到的部分暫存在這裡，重播較快；伺服器上的資料夾直接讀取，不佔快取。「預先讀取歌曲開頭」另外最多用 128 MB，也算在這裡。`} />${pinned('cache_mib')}
+            note=${`目前用了 ${fmtBytes(r.usage.cache_bytes || 0)}`}
+            hint="從 Google Drive 或雲端儲存串流的部分暫存在這裡，重播較快；伺服器上的資料夾直接讀取，不佔快取。「預先讀取歌曲開頭」另外最多用 128 MB，也算在內。清除播放快取不會動到曲庫的音樂。" />${pinned('cache_mib')}
         </div>
         <div>
           <${NumberField} label="暫存空間上限" unit="MB" min="256" value=${v.staging_mib} onInput=${(x) => set({ staging_mib: x })}
-            hint=${`目前用了或預留 ${fmtBytes(r.usage.staging_bytes || 0)}。下載、上傳與匯入共用，超過時下載會分批進行。`} />${pinned('staging_mib')}
+            note=${`目前用了或預留 ${fmtBytes(r.usage.staging_bytes || 0)}`}
+            hint="下載、上傳與匯入共用，超過時下載分批進行。改小時，進行中的工作保留已預留的空間。" />${pinned('staging_mib')}
         </div>
         <div>
           <${NumberField} label="磁碟保留空間" unit="GB" min="1" value=${v.reserve_gib} onInput=${(x) => set({ reserve_gib: x })}
-            hint=${`磁碟剩下不到這麼多時，先清播放快取，再暫停下載與上傳。${disk ? `目前剩 ${fmtBytes(disk.free_bytes)}。` : ''}`} />${pinned('reserve_gib')}
+            note=${disk && `目前剩 ${fmtBytes(disk.free_bytes)}`}
+            hint="磁碟剩下不到這麼多時，先清播放快取，再暫停下載與上傳。" />${pinned('reserve_gib')}
         </div>
       </div>
-      <p class="hint">儲存後立即套用；已在進行的下載、上傳與匯入保留它們預留的空間，新的照新上限。清除播放快取只刪快取，曲庫的音樂與還沒匯入的檔案不受影響。</p>
       <div class="actions">
         <button class="btn filled" disabled=${!changed || !ok} onClick=${save}>儲存</button>
         <button class="btn tonal" disabled=${busy || !r.usage.cache_bytes} onClick=${trim}><${Icon} name="delete" />清除播放快取</button>
       </div>
     </div>
     <div class="card pad">
-      <div class="title">伺服器</div>
+      <${Tip} className="tip-line" tip=${html`在伺服器上執行 <code>sudo kanade-manager config</code> 修改公開網址與監聽位址，<code>sudo kanade-manager tools</code> 安裝 aria2 與 FFmpeg，重新啟動後生效。`}><span class="title">伺服器</span><//>
       <dl class="facts">
         <dt>公開網址</dt><dd class="break">${sv.public_url || '（未設定）'}</dd>
         <dt>監聽位址</dt><dd>${sv.listen}</dd>
@@ -328,7 +313,6 @@ function StorageSettings({ conf, status }) {
         <dt>aria2</dt><dd class="break">${sv.aria2 || '沒有（BitTorrent 下載停用）'}</dd>
         <dt>FFmpeg</dt><dd class="break">${sv.ffmpeg || '沒有（轉檔與 CUE 切割停用）'}</dd>
       </dl>
-      <p class="hint tight">在伺服器上用 <code>sudo kanade-manager config</code> 修改公開網址與監聽位址、<code>sudo kanade-manager tools</code> 安裝 aria2 與 FFmpeg，重新啟動後生效。</p>
     </div>`;
 }
 
@@ -344,50 +328,48 @@ function PlaybackSettings() {
     lite: useStore(player, (p) => p.lite), liteServer: useStore(player, (p) => p.liteServer), liteGrow: useStore(player, (p) => p.liteGrow),
   };
   useEffect(askLite, []);
-  const choices = (label, list, value, pick) => {
+  const choices = (label, list, value, pick, tip) => {
     const tab = rove(list.map(([k]) => k), value);
-    return html`<div class="sub">${label}</div>
+    return html`<${Tip} className="sub tip-line" tip=${tip}>${label}<//>
     <div class="choices" role="radiogroup" aria-label=${label} onKeyDown=${radioKeys}>
       ${list.map(([k, text]) => html`<button key=${k} type="button" class="choice" role="radio" aria-checked=${value === k} tabindex=${tab(k)}
         onClick=${() => pick(k)}>${text}</button>`)}
     </div>`;
   };
   const resume = (kind, k) => setPrefs({ resume: { ...s.resume, [kind]: k } });
-  return html`<h2 class="section-title">播放</h2>
+  const where = '首頁的「繼續播放／繼續收聽」一定從記錄的位置開始，循環再播時一定從頭開始。';
+  return html`<${Tip} as="h2" className="section-title" tip="這些設定存在這個瀏覽器。">播放<//>
     <div class="card pad">
-      <${Toggle} label="隨機播放" sub="打亂目前佇列的順序（與播放列的按鈕相同）。要從整個曲庫隨機挑歌，用首頁或曲庫的「全曲庫隨機播放」，或播放頁「⋯」選單裡的同名項目。"
+      <${Toggle} label="隨機播放" sub="打亂目前佇列的順序，和播放列的按鈕相同。要從整個曲庫隨機挑歌，用首頁或曲庫的「全曲庫隨機播放」。"
         checked=${s.shuffle} onChange=${(on) => setMode(modeOf(on, s.repeat))} />
-      ${choices('循環（與播放列的按鈕相同）', [['off', '不循環'], ['all', '列表循環'], ['one', '單曲循環']], s.repeat, (k) => setMode(modeOf(s.shuffle, k)))}
-      <${Toggle} label="隨機播放時略過伴奏與短版" sub="標題或版本說明寫著 Instrumental、Off Vocal、カラオケ、TV size、Short ver. 這類的歌不會被抽到；整個佇列都是這種歌時照常播放。從下一次隨機播放開始生效。"
+      ${choices('循環', [['off', '不循環'], ['all', '列表循環'], ['one', '單曲循環']], s.repeat, (k) => setMode(modeOf(s.shuffle, k)), '和播放列的按鈕相同。')}
+      <${Toggle} label="隨機播放時略過伴奏與短版" sub="標題或版本寫著 Instrumental、Off Vocal、カラオケ、TV size、Short ver. 等的歌不會被抽到；整個佇列都是這種歌時照常播放。下次隨機播放起生效。"
         checked=${s.plain} onChange=${(on) => setPrefs({ plain: on })} />
-      <${Toggle} label="全曲庫隨機播放只放有人聲的歌" sub="依下面「人聲偵測」的結果，加上標題與你在歌曲「⋯」選單的標記；聽起來像廣播劇或談話的不放。也用在播完後自動接續。沒有符合的歌時照常播放。從下一次隨機播放開始生效。"
+      <${Toggle} label="全曲庫隨機播放只放有人聲的歌" sub="依「人聲偵測」的結果、標題和你在歌曲選單的標記；廣播劇與談話不放。播完後自動接續也照這個挑。沒有符合的歌時照常播放。"
         checked=${s.sung} onChange=${(on) => setPrefs({ sung: on })} />
       ${s.sung && html`<div class="sub-toggles">
-        <${Toggle} label="也放不確定的歌" sub="模型判斷介於兩個門檻之間的歌。" checked=${s.sungMaybe} onChange=${(on) => setPrefs({ sungMaybe: on })} />
-        <${Toggle} label="也放還沒分析的歌" sub="人聲偵測還沒分析到，或沒有開啟時，這些歌照常會被抽到。" checked=${s.sungUnknown} onChange=${(on) => setPrefs({ sungUnknown: on })} />
+        <${Toggle} label="也放不確定的歌" sub="人聲偵測判斷介於兩個門檻之間的歌。" checked=${s.sungMaybe} onChange=${(on) => setPrefs({ sungMaybe: on })} />
+        <${Toggle} label="也放還沒分析的歌" sub="人聲偵測還沒分析到，或沒有開啟時的歌。" checked=${s.sungUnknown} onChange=${(on) => setPrefs({ sungUnknown: on })} />
       </div>`}
-      <${Toggle} label="播完後自動接續" sub="佇列（專輯、歌單）播完後，從曲庫隨機挑歌接著播；自己加入的歌先播。列表循環時照常從頭再播。"
+      <${Toggle} label="播完後自動接續" sub="專輯或歌單播完後，從曲庫隨機挑歌接著播；自己加入的歌先播。列表循環時照常從頭再播。"
         checked=${s.autoContinue} onChange=${(on) => setPrefs({ autoContinue: on })} />
-      ${choices('音樂：點一首歌時', [['start', '從頭播放'], ['resume', '從上次停下的地方']], s.resume.music, (k) => resume('music', k))}
-      ${choices('廣播劇與談話：點一集時', [['resume', '從上次停下的地方'], ['start', '從頭播放']], s.resume.spoken, (k) => resume('spoken', k))}
-      <p class="hint tight">首頁的「繼續播放／繼續收聽」一定從記錄的位置開始；單曲與列表循環再播一次時一定從頭開始。</p>
-      <${Toggle} label="預先載入下一首" sub="播放時先讓伺服器從 Google Drive 或雲端儲存讀好下一首的開頭，切歌較快；網路流量有限時可以關閉。"
+      ${choices('音樂：點一首歌時', [['start', '從頭播放'], ['resume', '從上次停下的地方']], s.resume.music, (k) => resume('music', k), where)}
+      ${choices('廣播劇與談話：點一集時', [['resume', '從上次停下的地方'], ['start', '從頭播放']], s.resume.spoken, (k) => resume('spoken', k), where)}
+      <${Toggle} label="預先載入下一首" sub="播放時先讓伺服器讀好下一首的開頭，切歌較快；網路流量有限時可以關閉。"
         checked=${s.preload} onChange=${(on) => setPrefs({ preload: on })} />
-      <${Toggle} label="預先讀取歌曲開頭" sub="打開專輯或歌單時，以及佇列接下來的幾首，先讓伺服器讀好每首歌開頭幾秒，點歌、跳歌時少等雲端回應（約快半秒）。只影響伺服器讀取的資料，不會用到這台裝置的流量。"
+      <${Toggle} label="預先讀取歌曲開頭" sub="打開專輯、歌單時和佇列接下來的幾首，先讓伺服器讀好開頭幾秒，點歌、跳歌時約快半秒。用的是伺服器的流量，不是這台裝置的。"
         checked=${s.warm} onChange=${(on) => setPrefs({ warm: on })} />
-      <${Toggle} label="無縫播放" sub="每首歌最後半分鐘先載入下一首，在結束的瞬間接上，現場錄音、組曲這類連續的專輯中間不會斷。單曲循環、睡眠定時「這首播完停」、從上次停下的地方繼續的歌，照一般方式換歌。"
+      <${Toggle} label="無縫播放" sub="每首歌最後半分鐘先載入下一首，結束時立即接上，現場錄音、組曲不會斷。單曲循環、睡眠定時「這首播完停」和從上次停下處繼續的歌照一般方式換歌。"
         checked=${s.gapless} onChange=${(on) => setPrefs({ gapless: on })} />
-      <${Toggle} label="省流模式" sub=${`歌曲轉成 Opus 128k 串流，每小時約 58 MB（FLAC 約 350 MB），一般聆聽很難聽出差別。從下一首開始生效；128k 這類較小的 MP3 照原檔播放。也可以在播放頁的「⋯」選單切換。${
-          !canOpus ? '這個瀏覽器不能播放 Opus，開了也會播放原檔。' : s.liteServer === false ? '伺服器的 FFmpeg 不支援 Opus，開了也會播放原檔。' : ''}`}
+      <${Toggle} label="省流模式" sub="歌曲轉成 Opus 128k 串流，每小時約 58 MB（FLAC 約 350 MB），一般聆聽難以分辨。下一首起生效；本來就小的 MP3 照原檔播放。播放頁的「⋯」選單也能切換。"
+        note=${!canOpus ? '這個瀏覽器不能播放 Opus，開了也會播放原檔。' : s.liteServer === false ? '伺服器的 FFmpeg 不支援 Opus，開了也會播放原檔。' : ''}
         checked=${s.lite} onChange=${(on) => setPrefs({ lite: on })} />
-      <${Toggle} label="省流模式：邊轉檔邊播放" sub=${`還沒轉好的歌不用等整首轉完，大約一秒就開始播；轉好之前，進度列用曲庫記錄的長度。關閉時等整首轉好才播（約 3 到 4 秒）。${
-          canGrow ? '' : '這個瀏覽器（Safari，或 iPhone、iPad 上的瀏覽器）需要整首轉好才能播，開了也照舊等候。'}`}
+      <${Toggle} label="省流模式：邊轉檔邊播放" sub="還沒轉好的歌約一秒就開始播，轉好之前進度列用曲庫記錄的長度。關閉時等整首轉好才播（約 3 到 4 秒）。"
+        note=${canGrow ? '' : '這個瀏覽器（Safari，或 iPhone、iPad 上的瀏覽器）要整首轉好才能播，開了也照舊等候。'}
         checked=${s.liteGrow} disabled=${!s.lite} onChange=${(on) => setPrefs({ liteGrow: on })} />
-      <div class="toggle-row">
-        <span class="grow"><span class="title">鍵盤快捷鍵</span><span class="sub">空白鍵播放／暫停、← → 倒退快轉、↑ ↓ 調音量、/ 搜尋；隨時按 ? 查看全部。</span></span>
+      <${ActionRow} label="鍵盤快捷鍵" sub="空白鍵播放／暫停、← → 倒退快轉、↑ ↓ 調音量、/ 搜尋；隨時按 ? 查看全部。">
         <button class="btn tonal" onClick=${showShortcuts}>查看</button>
-      </div>
-      <p class="hint tight">這些設定存在這個瀏覽器。</p>
+      <//>
     </div>`;
 }
 
@@ -402,7 +384,7 @@ function Appearance() {
     setTheme(next);
   };
   const themeTab = rove(themes.map(([k]) => k), t.theme), modeTab = rove(modes.map(([k]) => k), t.mode);
-  return html`<h2 class="section-title">外觀</h2>
+  return html`<${Tip} as="h2" className="section-title" tip="這些設定存在這個瀏覽器。">外觀<//>
     <div class="card pad">
       <div class="sub">配色</div>
       <div class="choices" role="radiogroup" aria-label="配色" onKeyDown=${radioKeys}>
@@ -414,9 +396,8 @@ function Appearance() {
         ${modes.map(([k, label]) => html`<button key=${k} type="button" class="choice" role="radio" aria-checked=${t.mode === k}
           tabindex=${modeTab(k)} onClick=${() => choose({ mode: k })}>${label}</button>`)}
       </div>
-      <${Toggle} label="分頁標題顯示播放進度" sub=${`在分頁標題的站名後面顯示播放狀態、進度和歌名，例如「${siteName()} · ▶ 1:23 / 3:45 · 歌名」。`}
+      <${Toggle} label="分頁標題顯示播放進度" sub=${`站名後面加上播放狀態、進度和歌名：「${siteName()} · ▶ 1:23 / 3:45 · 歌名」。`}
         checked=${info} onChange=${setTitleInfo} />
-      <p class="hint tight">這些設定存在這個瀏覽器。</p>
     </div>`;
 }
 
@@ -465,20 +446,22 @@ function SiteSettings({ first }) {
   };
   return html`<h2 class="section-title">網站</h2>
     <div class="card pad">
-      <label class="field"><span>站名</span>
-        <input value=${typed} placeholder=${v.default} maxlength="64" disabled=${busy} onInput=${(e) => setName(e.target.value)} /></label>
+      <${SiteName} value=${typed} v=${v} busy=${busy} setName=${setName} />
       ${tooLong && html`<p class="hint tight state-failed">${siteReasons.name}</p>`}
-      <p class="hint tight">分頁標題、安裝的 App、登入頁、首頁與隱私權政策、Discord 狀態和新增的 passkey 都會用這個名稱；留空恢復為「${v.default}」。</p>
-      <p class="hint tight">Google 的品牌檢查會比對 OAuth 同意畫面上的應用程式名稱和首頁：改了站名，也要到 Google Auth Platform 把應用程式名稱改成一樣。Discord 狀態的「正在聽 ○○」以 Discord 應用程式的名稱為準，也要到 Developer Portal 一起改。已建立的 passkey 仍顯示建立時的名稱，照常可用。</p>
       <div class="actions"><button class="btn filled" disabled=${busy || name === null || typed.trim() === v.name || tooLong} onClick=${saveName}>儲存站名</button></div>
-      <div class="sub">圖示</div>
+      <${Tip} className="sub tip-line" tip="PNG、JPEG 或 WebP，短邊至少 64 像素，取中間的正方形。已安裝的 App：Android 和電腦版 Chrome 通常一天內更新名稱與圖示；iPhone 主畫面上的要刪掉重新加入。">圖示<//>
       <div class="site-icon-row">
         <img class="site-icon" src=${v.icon ? iconURL(v.icon, 192) : builtInIcon()} alt=${v.icon ? '目前的圖示' : '預設圖示'} />
         <${FilePick} label="上傳圖片" icon="upload" accept="image/png,image/jpeg,image/webp" onPick=${pick} disabled=${busy} />
         ${v.icon && html`<button class="btn text" disabled=${busy} onClick=${() => change('DELETE', '/site/icon', undefined, '已恢復預設圖示')}>恢復預設</button>`}
       </div>
-      <p class="hint tight">PNG、JPEG 或 WebP，短邊至少 64 像素；會取中間的正方形，做成分頁、手機主畫面和 App 用的各種大小。已安裝的 App：Android 和電腦版 Chrome 通常一天內會更新名稱與圖示（可能會先詢問）；iPhone 主畫面上的要刪掉重新加入。</p>
     </div>`;
+}
+
+// SiteName is the site's name, with what uses it and what to change elsewhere with it as its tip.
+function SiteName({ value, v, busy, setName }) {
+  return html`<${Labeled} label="站名" tip=${`分頁標題、App、登入頁、Discord 狀態和新增的 passkey 都用這個名稱，留空恢復為「${v.default}」。改了之後，Google Auth Platform 的應用程式名稱和 Discord 應用程式的名稱也要改成一樣；已建立的 passkey 照常可用。`}>
+    <input value=${value} placeholder=${v.default} maxlength="64" disabled=${busy} onInput=${(e) => setName(e.target.value)} /><//>`;
 }
 
 // deviceName guesses a name for a passkey made on this device.
@@ -516,8 +499,7 @@ function Passkeys({ first }) {
   });
   const list = data.data || [];
   return html`<div class="card pad">
-    <div class="title">Passkey</div>
-    <div class="sub">加入 passkey 後，登入頁會出現「使用 passkey 登入」，用裝置的指紋、臉部或螢幕鎖定登入，不必輸入密碼；密碼仍然可以使用。</div>
+    <${Tip} className="tip-line" tip="加入後，登入頁會出現「使用 passkey 登入」，用裝置的指紋、臉部或螢幕鎖定登入，不必輸入密碼；密碼仍然可以用。"><span class="title">Passkey</span><//>
     <${ErrorBox} error=${data.error} onRetry=${data.reload} />
     ${list.length > 0 && html`<ul class="list passkeys">${list.map((p) => html`<li key=${p.id} class="row">
       <${Icon} name="passkey" />
@@ -558,8 +540,7 @@ function Logins({ first, onLogout }) {
   const list = data.data || [];
   const others = list.filter((v) => !v.current).length;
   return html`<div class="card pad">
-    <div class="title">登入中的裝置</div>
-    <div class="sub">登入 90 天後會自動登出。最後活動時間每小時更新一次。</div>
+    <${Tip} className="tip-line" tip="登入 90 天後自動登出。最後活動時間每小時更新一次。"><span class="title">登入中的裝置</span><//>
     <${ErrorBox} error=${data.error} onRetry=${data.reload} />
     ${list.length > 0 && html`<ul class="list passkeys">${list.map((v) => html`<li key=${v.id} class="row">
       <${Icon} name=${v.current ? 'check' : 'devices'} />
@@ -852,11 +833,14 @@ function SettingsSection({ id, onLogout }) {
   // second round made the wait long enough for the spinner to flicker), and the linked accounts, so
   // Discord's answer does not push Bangumi's down (review 3.2).
   const first = useLoad(async () => {
-    const [status, drive, passkeys, sessions, conf, named, storage, synced, discord, bangumi] = await Promise.all([read('/status'), read('/drive'),
-      read('/passkeys'), read('/sessions'), read('/settings'), read('/site'), read('/storage'), read('/drive/sync'),
-      ...(id === 'linked' ? [read('/discord'), read('/bangumi/account')] : [])]);
+    // The vocal detection and the loudness too, on the playback page: shown later, they pushed down
+    // what is below them, as the place gone back to (review 2026-12-12).
+    const [status, drive, passkeys, sessions, conf, named, storage, synced, discord, bangumi, vocals, loudness] = await Promise.all([read('/status'),
+      read('/drive'), read('/passkeys'), read('/sessions'), read('/settings'), read('/site'), read('/storage'), read('/drive/sync'),
+      ...(id === 'linked' ? [read('/discord'), read('/bangumi/account')] : [null, null]),
+      ...(id === 'playback' ? [read('/vocals'), read('/loudness/scan')] : [])]);
     const sync = drive.data && drive.data.status.connected ? synced : null;
-    return { status, drive, passkeys, sessions, conf, sync, named, storage, discord, bangumi };
+    return { status, drive, passkeys, sessions, conf, sync, named, storage, discord, bangumi, vocals, loudness };
   }, [id]);
   const head = html`<${PageTitle} up=${['settings', '設定']}>${label}<//>`;
   if (!first.data) return html`<section>${head}<${Spinner} /></section>`;
@@ -885,10 +869,10 @@ function SettingsPage({ first, onLogout, section }) {
       <${Backups} />`,
     playback: () => html`
       <${PlaybackSettings} />
-      <${VocalSettings} />
+      <${VocalSettings} first=${first.vocals} />
       <${DevicesSettings} />
       <h2 class="section-title">音效</h2>
-      <div class="card pad"><${EffectsPanel} /></div>
+      <div class="card pad"><${EffectsPanel} first=${first.loudness} /></div>
       <${StatsTimeZone} />`,
     look: () => html`
       <${Appearance} />

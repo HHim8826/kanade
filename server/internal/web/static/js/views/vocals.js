@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
 import { driveOnly } from '../places.js';
-import { Dialog, ErrorBox, Spinner, fmtBytes, html, radioKeys, rove, showDialog, toast } from '../ui.js';
+import { Dialog, ErrorBox, NumberField, Spinner, Tip, Toggle, fmtBytes, html, radioKeys, rove, showDialog, toast } from '../ui.js';
 
 // Vocal detection: whether each song has a singing voice, told by a model the server runs, for
 // shuffling and smart playlists; a drama or a talk not marked as one is told apart too (talk). The
@@ -14,9 +14,10 @@ const SECONDS_A_SONG = 8;
 const pct = (v) => Math.round(v * 100);
 const hours = (s) => (s < 3600 ? `${Math.max(1, Math.round(s / 60))} 分鐘` : `${(s / 3600).toFixed(1)} 小時`);
 
-export function VocalSettings() {
-  const [st, setSt] = useState(null);
-  const [error, setError] = useState(null);
+// first is the page's first read of the settings ({ data } or { error }), if it made one.
+export function VocalSettings({ first }) {
+  const [st, setSt] = useState(first ? first.data || null : null);
+  const [error, setError] = useState(first ? first.error || null : null);
   const [form, setForm] = useState(null); // threads and thresholds being edited
   // Each read and write is numbered, and only the answer to the latest is shown: a read answered
   // late does not take back what was saved since (review #296). Reads wait for writes. Writes
@@ -29,7 +30,7 @@ export function VocalSettings() {
       (err) => { if (n === seq.current && !writing.current) setError(err); });
   };
   const busy = !!st && !!((st.download && st.download.running) || (st.scan && st.scan.running));
-  useEffect(() => { load(); }, []);
+  useEffect(() => { if (!first) load(); }, []);
   useEffect(() => {
     const t = setInterval(() => document.visibilityState === 'visible' && load(), busy ? 3000 : 30000);
     return () => clearInterval(t);
@@ -76,49 +77,38 @@ export function VocalSettings() {
     room: '暫存空間不夠複製某些檔案，下次分析時會再試。',
     model: '模型檔不見了或不完整；關閉再開啟會重新下載。',
   }[scan.reason] || scan.error;
-  const field = (k, label, unit, min, max, hint) => html`<label class="field num-field"><span>${label}</span>
-    <span class="with-unit"><input type="number" inputmode="numeric" min=${min} max=${max} value=${f[k]}
-      onInput=${(e) => setForm({ ...f, [k]: e.target.value })} /><span class="unit">${unit}</span></span>
-    ${hint && html`<span class="hint tight">${hint}</span>`}</label>`;
-  return html`<h2 class="section-title">人聲偵測</h2>
+  const field = (k, label, unit, min, max, hint) => html`<${NumberField} label=${label} unit=${unit} min=${min} max=${max} value=${f[k]}
+    onInput=${(x) => setForm({ ...f, [k]: x })} hint=${hint} />`;
+  const heading = '門檻改了立即套用，不必重新分析。標題寫著 Instrumental、Off Vocal、カラオケ 等的歌一律算純伴奏。在歌曲或專輯的「⋯」選單可以手動標記，手動標記優先於模型。';
+  return html`<${Tip} as="h2" className="section-title" tip=${heading}>人聲偵測<//>
     <div class="card pad settings-form">
-      <label class="toggle-row">
-        <span class="grow"><span class="title">辨識歌曲有沒有人聲</span>
-          <span class="sub">在伺服器上逐首分析，結果用在「隨機播放只放有人聲的歌」和智慧歌單的「人聲」條件。第一次開啟會下載模型檔（${fmtBytes(st.model_bytes || 0)}），不需要安裝其他程式。標成廣播劇或談話的不分析；沒標到的會依說話聲認出來，不算有人聲。</span></span>
-        <input type="checkbox" role="switch" checked=${c.on} disabled=${!st.available && !c.on} onChange=${(e) => turn(e.target.checked)} />
-      </label>
+      <${Toggle} label="辨識歌曲有沒有人聲" sub=${`在伺服器上逐首分析，用在「只放有人聲的歌」和智慧歌單的「人聲」條件。第一次開啟會下載模型檔（${fmtBytes(st.model_bytes || 0)}），不必安裝其他程式。標成廣播劇或談話的不分析，沒標到的依說話聲認出來。`}
+        checked=${c.on} disabled=${!st.available && !c.on} onChange=${turn} />
       ${!st.available && html`<p class="hint">伺服器沒有安裝 FFmpeg，無法分析歌曲；裝好之後就能開啟。</p>`}
       ${dl && dl.running && html`<p class="sub">正在下載模型…${dl.size ? ` ${Math.floor((dl.got / dl.size) * 100)}%` : ''}</p>`}
       ${dl && !dl.running && dl.error && html`<p class="hint state-failed">模型下載失敗：${dl.error}。關閉再開啟可以重試。</p>`}
       <div class="measured">
-        <span class="sub">${songs} 首歌：有人聲 ${n.yes}、純伴奏 ${n.no}、不確定 ${n.maybe}、說話 ${n.talk}、還沒分析 ${n.unknown}${n.set ? `（其中 ${n.set} 首是手動標記）` : ''}${n.failed ? `；${n.failed} 個檔案無法分析` : ''}</span>
+        <${Tip} as="span" className="sub tip-line" tip=${`還沒分析的歌從${driveOnly() ? ' Google Drive ' : '歌曲所在的位置'}逐首讀取，只讀不存；伺服器啟動一分鐘後與每六小時自動繼續。「說話」是聽起來像廣播劇或談話的音檔，不放進「只放有人聲的歌」，可以用智慧歌單的「人聲：說話」找出來。`}>${songs} 首歌：有人聲 ${n.yes}、純伴奏 ${n.no}、不確定 ${n.maybe}、說話 ${n.talk}、還沒分析 ${n.unknown}${n.set ? `（其中 ${n.set} 首是手動標記）` : ''}${n.failed ? `；${n.failed} 個檔案無法分析` : ''}<//>
         ${c.on && st.model && (scan.running
           ? html`<button class="btn text" onClick=${() => act(post('/vocals/scan', { run: false }))}>停止</button>`
           : html`${left > 0 && html`<button class="btn text" onClick=${() => act(post('/vocals/scan', { run: true }))}>繼續分析</button>`}
               ${n.failed > 0 && html`<button class="btn text" onClick=${() => act(post('/vocals/scan', { run: true, failed: true }))}>重試無法分析的</button>`}`)}
       </div>
       ${scan.running && html`<p class="hint tight">正在分析（這次 ${scan.done} 首${scan.failed ? `，${scan.failed} 首失敗` : ''}）。剩下的約需 ${hours((left * SECONDS_A_SONG) / c.threads)}。</p>`}
-      ${c.on && !scan.running && left > 0 && st.model && html`<p class="hint tight">還沒分析的歌會從${driveOnly() ? ' Google Drive ' : '歌曲所在的位置'}逐首讀取，只讀不存；播放時已完整快取的歌直接從快取分析。伺服器啟動一分鐘後與每六小時會自動繼續。</p>`}
       ${why && html`<p class="hint tight">${why}</p>`}
-      ${n.talk > 0 && html`<p class="hint tight">「說話」的 ${n.talk} 首聽起來像廣播劇或談話，可能是匯入時沒標好的音檔；它們不會放進「只放有人聲的歌」，可以用智慧歌單的「人聲：說話」條件找出來。</p>`}
-      <label class="toggle-row">
-        <span class="grow"><span class="title">不確定的歌跟著同一張專輯判定</span>
-          <span class="sub">同一張專輯至少 4 首已判定、其中八成以上是同一類時，模型不確定的歌也算成那一類。原聲帶裡的主題曲可能因此被當成純伴奏。</span></span>
-        <input type="checkbox" role="switch" checked=${!!c.album} onChange=${(e) => act(api('PUT', '/vocals', { album: e.target.checked }))} />
-      </label>
+      <${Toggle} label="不確定的歌跟著同一張專輯判定" sub="同一張專輯至少 4 首已判定、八成以上是同一類時，不確定的歌也算成那一類。原聲帶裡的主題曲可能因此被當成純伴奏。"
+        checked=${!!c.album} onChange=${(on) => act(api('PUT', '/vocals', { album: on }))} />
       <div class="form-grid">
-        ${field('threads', '同時使用的 CPU 核心', '個', 1, st.max_threads, `1 到 ${st.max_threads}；越多越快，但會佔用伺服器`)}
-        ${field('hi', '判定為有人聲', '% 以上', 0, 100, '歌裡最像有人聲的一成片段，模型認為有人聲的機率')}
-        ${field('lo', '判定為純伴奏', '% 以下', 0, 100, '介於兩者之間的算「不確定」；預設兩者相同，模型不留不確定的歌')}
-        ${field('talk', '判定為說話', '% 以上', 1, 100, '聽起來像說話的片段比例；歌曲很少超過 3%')}
+        ${field('threads', '同時使用的 CPU 核心', '個', 1, st.max_threads, `1 到 ${st.max_threads}；越多越快，但會佔用伺服器。`)}
+        ${field('hi', '判定為有人聲', '% 以上', 0, 100, '歌裡最像有人聲的一成片段，模型認為有人聲的機率。饒舌與很小聲的和聲容易被當成純伴奏。')}
+        ${field('lo', '判定為純伴奏', '% 以下', 0, 100, '介於兩者之間的算「不確定」；預設兩者相同，不留不確定的歌。不確定的歌如果同專輯有它的伴奏版或已有歌詞，算有人聲。')}
+        ${field('talk', '判定為說話', '% 以上', 1, 100, '聽起來像說話的片段比例，歌曲很少超過 3%。說話的判定先於人聲；背景音樂很大的廣播劇認不出來時可以調低。')}
       </div>
-      <p class="hint">門檻改了立即套用，不必重新分析。說話的判定先於人聲：背景音樂很大聲的廣播劇可能認不出來，可以把「判定為說話」調低，或逐首標記。標題寫著 Instrumental、Off Vocal、カラオケ 這類的歌一律算純伴奏。模型不確定的歌（兩個門檻之間），如果同一張專輯有它的伴奏版（同一首歌，標題寫著 Instrumental 這類），或已經有歌詞，就算有人聲。在歌曲的「⋯」選單選「人聲判定…」可以逐首更正；專輯的「⋯」選單或選取多首歌後可以一次標記。手動標記優先於模型。饒舌與很小聲的和聲容易被當成純伴奏。</p>
       <div class="actions">
         <button class="btn filled" disabled=${!changed || !ok} onClick=${save}>儲存</button>
         ${st.model && !c.on && html`<button class="btn text" onClick=${() => act(api('DELETE', '/vocals/model'))}>刪除模型檔</button>`}
       </div>
-      <p class="hint tight">模型：Essentia 的 YAMNet 與 voice/instrumental 分類器判斷人聲，YAMNet 的 Speech 類別判斷說話，© Music Technology Group, Universitat Pompeu Fabra，
-        以創用 CC 姓名標示-非商業性授權提供，限非商業用途。模型不隨 Kanade 發佈，開啟時從 essentia.upf.edu 下載並檢查 SHA-256。</p>
+      <${Tip} as="p" className="hint tight tip-line" tip="Essentia 的 YAMNet 與 voice/instrumental 分類器判斷人聲，YAMNet 的 Speech 類別判斷說話。模型不隨 Kanade 發佈，開啟時從 essentia.upf.edu 下載並檢查 SHA-256。">模型 © Music Technology Group, Universitat Pompeu Fabra，創用 CC 姓名標示-非商業性授權，限非商業用途。<//>
     </div>`;
 }
 

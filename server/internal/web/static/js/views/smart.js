@@ -92,7 +92,7 @@ export function SmartEditor({ playlist, close }) {
   return html`<${Dialog} title=${playlist ? '編輯智慧歌單' : '新增智慧歌單'} wide dirty=${dirty} onClose=${close} actions=${html`
       <button class="btn text" onClick=${close}>取消</button>
       <button class="btn filled" disabled=${busy || !name.trim() || incomplete || (preview.key === key && preview.error)} onClick=${submit}>儲存</button>`}>
-    <${Field} label="名稱" value=${name} onInput=${setName} placeholder="例如：ARIA 裡 30 天沒聽的歌" autofocus />
+    <${Field} label="名稱" value=${name} onInput=${setName} placeholder="歌單名稱" autofocus />
     <div class="rule-match">
       <span>符合</span>
       <nav class="seg">${[['all', '全部條件'], ['any', '任一條件']].map(([k, label]) => html`<button key=${k} class=${r.match === k ? 'on' : ''}

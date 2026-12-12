@@ -223,12 +223,54 @@ async function shuffle(page, token) {
   ok(on === true, 'settings: shuffling skips instrumentals, on by default');
 }
 
+// Tips (Leo, 2026-12-12): a setting shows its title only. Its description shows when asked, over
+// what follows so nothing moves: from the keyboard with the switch's focus, on a touch screen (as
+// here: headless, no mouse) with the ⓘ by the title, which does not turn the switch. Screen readers
+// have it as the switch's description; the switch's name is its title.
+async function tips(page) {
+  await at(page, 'settings?s=playback');
+  const look = () => page.evaluate(() => {
+    const row = [...document.querySelectorAll('label.toggle-row')].find((l) => l.textContent.includes('無縫播放'));
+    const input = row.querySelector('input');
+    const tip = document.getElementById(input.getAttribute('aria-describedby') || '-');
+    const name = document.getElementById(input.getAttribute('aria-labelledby') || '-');
+    return {
+      shown: [...document.querySelectorAll('.tip')].filter((t) => getComputedStyle(t).display !== 'none').map((t) => t.textContent.slice(0, 6)),
+      described: !!tip && tip.textContent.includes('最後半分鐘'), name: name && name.textContent,
+      next: Math.round(row.nextElementSibling.getBoundingClientRect().top), checked: input.checked,
+      focused: document.activeElement === input,
+    };
+  });
+  const first = await look();
+  ok(!first.shown.length && first.described && first.name === '無縫播放', 'settings show titles only, each its description for screen readers: ' + JSON.stringify(first));
+  await page.evaluate(() => [...document.querySelectorAll('label.toggle-row')].find((l) => l.textContent.includes('預先讀取歌曲開頭')).querySelector('input').focus());
+  await page.keyboard.press('Tab');
+  await sleep(200);
+  const keyed = await look();
+  ok(keyed.focused && keyed.shown.length === 1 && keyed.shown[0].startsWith('每首歌') && keyed.next === first.next,
+    'from the keyboard, the switch focused shows its description, over what follows: ' + JSON.stringify(keyed));
+  await page.keyboard.press('Escape');
+  await sleep(100);
+  const hushed = await look();
+  await page.evaluate(() => document.activeElement.blur());
+  await page.click('label.toggle-row:nth-of-type(1) .tip-mark'); // the ⓘ, as tapped
+  await sleep(100);
+  await page.evaluate(() => [...document.querySelectorAll('label.toggle-row')].find((l) => l.textContent.includes('無縫播放')).querySelector('.tip-mark').click());
+  await sleep(200);
+  const tapped = await look();
+  await page.click('.page-title');
+  await sleep(200);
+  const away = await look();
+  ok(!hushed.shown.length && tapped.shown.length === 1 && tapped.shown[0].startsWith('每首歌') && tapped.checked === first.checked && tapped.next === first.next && !away.shown.length,
+    'Esc hides it; a tap on the ⓘ shows it alone and leaves the switch, a tap elsewhere hides it: ' + JSON.stringify({ hushed: hushed.shown, tapped, away: away.shown }));
+}
+
 // Vocal detection (v0.3.7): its card in the settings, off; a song said to be talk from its menu
 // is not shuffled among the sung ones.
 async function vocals(page, token) {
   await at(page, 'settings?s=playback');
   const card = await page.evaluate(() => {
-    const h = [...document.querySelectorAll('.section-title')].find((x) => x.textContent.trim() === '人聲偵測');
+    const h = [...document.querySelectorAll('.section-title')].find((x) => x.firstChild.textContent.trim() === '人聲偵測');
     const c = h && h.nextElementSibling;
     return c && { text: c.textContent, on: c.querySelector('input[role=switch]').checked, fields: c.querySelectorAll('input[type=number]').length };
   });
@@ -412,6 +454,7 @@ async function lateAnswers(page, token) {
   let reads = 0;
   const count = (r) => { if (r.method() === 'GET' && /\/api\/v1\/vocals$/.test(r.url())) reads++; };
   await page.evaluate(() => { location.hash = '#/settings?s=playback'; });
+  await sleep(1500); // its reads done: the page reloaded is counted
   page.on('request', count);
   await page.reload();
   await page.waitForSelector('main .page > *', { timeout: 10000 });
@@ -419,7 +462,7 @@ async function lateAnswers(page, token) {
   const opened = reads; // reads after the writes: one more, as they were answered out of turn
   const letAlbum = await holding(page, (r) => r.method() === 'PUT' && /\/api\/v1\/vocals$/.test(r.url()) && (r.postData() || '').includes('album'));
   await page.evaluate(() => {
-    const c = [...document.querySelectorAll('.section-title')].find((x) => x.textContent.trim() === '人聲偵測').nextElementSibling;
+    const c = [...document.querySelectorAll('.section-title')].find((x) => x.firstChild.textContent.trim() === '人聲偵測').nextElementSibling;
     [...c.querySelectorAll('label.toggle-row')].find((l) => l.textContent.includes('跟著同一張專輯')).querySelector('input').click();
     const i = [...c.querySelectorAll('label.num-field')].find((l) => l.textContent.includes('判定為有人聲')).querySelector('input');
     i.value = '95';
@@ -427,7 +470,7 @@ async function lateAnswers(page, token) {
   });
   await sleep(300);
   await page.evaluate(() => {
-    const c = [...document.querySelectorAll('.section-title')].find((x) => x.textContent.trim() === '人聲偵測').nextElementSibling;
+    const c = [...document.querySelectorAll('.section-title')].find((x) => x.firstChild.textContent.trim() === '人聲偵測').nextElementSibling;
     [...c.querySelectorAll('.actions button')].find((b) => b.textContent.trim() === '儲存').click();
   });
   await sleep(800);
@@ -436,7 +479,7 @@ async function lateAnswers(page, token) {
   page.off('request', count);
   const cfg = (await api('GET', '/vocals', undefined, token)).config;
   const shown = await page.evaluate(() => {
-    const c = [...document.querySelectorAll('.section-title')].find((x) => x.textContent.trim() === '人聲偵測').nextElementSibling;
+    const c = [...document.querySelectorAll('.section-title')].find((x) => x.firstChild.textContent.trim() === '人聲偵測').nextElementSibling;
     return [...c.querySelectorAll('label.toggle-row')].find((l) => l.textContent.includes('跟著同一張專輯')).querySelector('input').checked;
   });
   ok(opened === 1 && albumHeld === 1 && cfg.album === true && cfg.hi === 0.95 && shown,
@@ -939,6 +982,7 @@ try {
   await credits(o.page, token);
   await shuffle(o.page, token);
   await vocals(o.page, token);
+  await tips(o.page);
   await songInfo(o.page, token);
   await lateAnswers(o.page, token);
   await leftOpen(o.page);

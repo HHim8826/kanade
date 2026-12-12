@@ -6,7 +6,7 @@ import {
 import { device, deviceName, tab } from '../presence.js';
 import { command, control, controlDevice, devices, endControl, positionOf, send, target } from '../remote.js';
 import { useStore } from '../store.js';
-import { Cover, Dialog, Empty, Icon, IconButton, Spinner, fmtTime, html, openMenu, showDialog, toast, useLayer } from '../ui.js';
+import { Cover, Dialog, Empty, Icon, IconButton, Spinner, Tip, fmtTime, html, openMenu, showDialog, toast, useLayer } from '../ui.js';
 import { confirmDialog, textDialog } from './organize.js';
 
 // The account's other devices (review #138): the devices dialog lists them, to continue here what
@@ -74,13 +74,15 @@ function DevicesDialog({ close }) {
 
 // DevicesSettings is the devices on the settings page: there with nothing playing anywhere too, to
 // name them or have one play.
+const devicesTip = '「在這裡接續」把那台裝置的佇列與播放位置接過來，在這裡開始播放後那台會暫停；「控制」讓這裡的播放列操作那台裝置。手機的瀏覽器在背景或鎖定時，可能收不到遙控。';
+
 export function DevicesSettings() {
-  return html`<h2 class="section-title">播放裝置</h2><div class="card pad"><${DeviceList} /></div>`;
+  return html`<${Tip} as="h2" className="section-title" tip=${devicesTip}>播放裝置<//><div class="card pad"><${DeviceList} tipped /></div>`;
 }
 
 // DeviceList lists this tab and the account's other devices, to continue here what one plays or
 // control it (done: when something was chosen).
-function DeviceList({ done = () => {} }) {
+function DeviceList({ done = () => {}, tipped }) {
   const { list, connected } = useStore(devices);
   const controlled = useStore(control, (c) => c.target);
   useTick(true);
@@ -119,7 +121,7 @@ function DeviceList({ done = () => {} }) {
       </li>`)}
     </ul>
     ${!rest.length && html`<${Empty} icon="devices">還沒有其他裝置。用同一個帳號在手機或另一台電腦登入，就會列在這裡。<//>`}
-    <p class="hint">「在這裡接續」把那台裝置的佇列與播放位置接過來，在這裡開始播放後那台會暫停；「控制」讓這裡的播放列操作那台裝置，在這裡選的歌也會在那台播放。手機的瀏覽器在背景或鎖定時，可能收不到遙控。</p>`;
+    ${!tipped && html`<p class="hint">${devicesTip}</p>`}`;
 }
 
 // ---- continue here ----

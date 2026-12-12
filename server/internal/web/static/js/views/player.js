@@ -593,7 +593,7 @@ function AdjustSearch({ item, onSearch }) {
       <${Field} label="曲名" value=${title} onInput=${setTitle} />
       <${Field} label="歌手" value=${artist} onInput=${setArtist} />
     </div>
-    <${Field} label="或用關鍵字（填了就只用關鍵字搜尋）" value=${q} onInput=${setQ} placeholder="例如：ユーフォリア 牧野由依" />
+    <${Field} label="或用關鍵字（填了就只用關鍵字搜尋）" value=${q} onInput=${setQ} placeholder="曲名、歌手" />
     <div class="actions"><button class="btn tonal" type="submit" disabled=${!q.trim() && !title.trim()}><${Icon} name="search" />搜尋</button></div>
   </form>`;
 }
