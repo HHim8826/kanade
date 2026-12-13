@@ -104,8 +104,9 @@ const (
 // What a song not sure of goes by is worked out once a query, for every song at once, not again for
 // each song (review #298): the songs with an instrumental of them on an album (twins), and those of
 // a single album whose other songs are mostly sung or mostly instrumental (votes). A song of several
-// albums goes by the songs of all of them, each once, asked for it alone (few are).
-func vocalsSQL(by bool) (string, []any) {
+// albums goes by the songs of all of them, each once, asked for it alone (few are). Asked for some
+// songs only (of: one, an album's, those chosen), only their albums are worked out (review #308).
+func vocalsSQL(by bool, of ...int64) (string, []any) {
 	t := currentThresholds()
 	is := func(class, reason string) string {
 		if by {
@@ -133,6 +134,11 @@ func vocalsSQL(by bool) (string, []any) {
 		WHEN w.voice >= ` + cut("w") + ` THEN 'yes' WHEN w.voice < ` + cut("w") + ` THEN 'no' END
 		FROM vocals w WHERE w.asset_id = ` + fileSQL("u") + ` AND w.voice IS NOT NULL) END`
 	notSure := is(VocalsMaybe, VocalsByModel)
+	songs, albums := "", "" // all of them
+	if len(of) > 0 {
+		songs = ` AND track_id IN (` + idList(of) + `)`
+		albums = ` AND e.album_id IN (SELECT album_id FROM album_entries WHERE track_id IN (` + idList(of) + `))`
+	}
 	if t.Album {
 		from := strconv.Itoa(albumMajorityFrom)
 		share := strconv.FormatFloat(albumMajorityShare, 'f', -1, 64)
@@ -140,10 +146,10 @@ func vocalsSQL(by bool) (string, []any) {
 		// instrumentals by their titles, each once, told apart. The song itself is not among them:
 		// it is not sure (else this is not asked).
 		votes := func(class string) string {
-			return `t.id IN (SELECT o.track_id FROM (SELECT track_id, min(album_id) AS album_id FROM album_entries
+			return `t.id IN (SELECT o.track_id FROM (SELECT track_id, min(album_id) AS album_id FROM album_entries WHERE 1` + songs + `
 				GROUP BY track_id HAVING count(DISTINCT album_id) = 1) o
 				JOIN (SELECT album_id, sum(c = 'yes') AS yes, sum(c = 'no') AS no FROM (SELECT DISTINCT e.album_id, u.id, ` + told + ` AS c
-						FROM album_entries e JOIN tracks u ON u.id = e.track_id WHERE u.kind = 'music' AND u.variant NOT IN ('instrumental', 'acappella'))
+						FROM album_entries e JOIN tracks u ON u.id = e.track_id WHERE u.kind = 'music' AND u.variant NOT IN ('instrumental', 'acappella')` + albums + `)
 					WHERE c IN ('yes', 'no') GROUP BY album_id) v ON v.album_id = o.album_id
 				WHERE v.yes + v.no >= ` + from + ` AND v.` + class + ` >= ` + share + ` * (v.yes + v.no))`
 		}
@@ -166,10 +172,16 @@ func vocalsSQL(by bool) (string, []any) {
 			args = append(args, cuts()...)
 		}
 	}
-	// The songs with an instrumental of them (the same title) on an album, from the instrumentals.
+	// The songs with an instrumental of them (the same title) on an album, from the instrumentals; of
+	// some songs, from those songs.
 	twins := `t.id IN (SELECT e.track_id FROM tracks u CROSS JOIN album_entries f CROSS JOIN album_entries e
 		CROSS JOIN tracks x WHERE u.variant = 'instrumental' AND u.title_key != '' AND f.track_id = u.id
 		AND e.album_id = f.album_id AND e.track_id != u.id AND x.id = e.track_id AND x.title_key = u.title_key)`
+	if len(of) > 0 {
+		twins = `t.id IN (SELECT e.track_id FROM album_entries e CROSS JOIN tracks x CROSS JOIN album_entries f CROSS JOIN tracks u
+			WHERE e.track_id IN (` + idList(of) + `) AND x.id = e.track_id AND x.title_key != '' AND f.album_id = e.album_id
+			AND f.track_id != e.track_id AND u.id = f.track_id AND u.variant = 'instrumental' AND u.title_key = x.title_key)`
+	}
 	q := `(CASE WHEN t.vocals != '' THEN ` + user + ` WHEN t.variant = 'instrumental' THEN ` + is(VocalsNo, VocalsByTitle) + `
 	WHEN t.variant = 'acappella' THEN ` + is(VocalsAcappella, VocalsByTitle) + `
 	ELSE coalesce((SELECT CASE WHEN v.talk >= ? THEN ` + is(VocalsTalk, VocalsByModel) + `
@@ -233,18 +245,24 @@ type ToAnalyze struct {
 	DurationMS int64
 }
 
-// Unanalyzed lists the files songs of music play that model has not analyzed (with failed, also
-// those it could not), at most limit, after the asset after.
-func (s *Store) Unanalyzed(ctx context.Context, after int64, limit int, failed bool, model string) ([]ToAnalyze, error) {
+// unanalyzedSQL picks the files songs of music play that a model (the argument) has not analyzed,
+// or with failed, could not either: what a scan analyzes (Unanalyzed) and counts as left
+// (VocalCounts.Pending).
+func unanalyzedSQL(failed bool) string {
 	cond := `(v.asset_id IS NULL OR v.model != ?)`
 	if failed {
 		cond = `(v.asset_id IS NULL OR v.model != ? OR v.voice IS NULL)`
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.file_ref, a.sha256, a.format, a.size, a.duration_ms FROM assets a
-		LEFT JOIN vocals v ON v.asset_id = a.id
-		WHERE a.state = 'verified' AND a.file_ref IS NOT NULL AND a.id > ? AND `+cond+`
-		AND EXISTS (SELECT 1 FROM track_assets ta JOIN tracks t ON t.id = ta.track_id WHERE ta.asset_id = a.id AND t.kind = 'music')
-		ORDER BY a.id LIMIT ?`, after, model, limit)
+	return `FROM assets a LEFT JOIN vocals v ON v.asset_id = a.id
+		WHERE a.state = 'verified' AND a.file_ref IS NOT NULL AND ` + cond + `
+		AND EXISTS (SELECT 1 FROM track_assets ta JOIN tracks t ON t.id = ta.track_id WHERE ta.asset_id = a.id AND t.kind = 'music')`
+}
+
+// Unanalyzed lists the files songs of music play that model has not analyzed (with failed, also
+// those it could not), at most limit, after the asset after.
+func (s *Store) Unanalyzed(ctx context.Context, after int64, limit int, failed bool, model string) ([]ToAnalyze, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.file_ref, a.sha256, a.format, a.size, a.duration_ms `+unanalyzedSQL(failed)+`
+		AND a.id > ? ORDER BY a.id LIMIT ?`, model, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +288,9 @@ type VocalCounts struct {
 	Unknown   int `json:"unknown"`
 	Set       int `json:"set"`    // by the user
 	Failed    int `json:"failed"` // files the model could not analyze
+	// Pending is the files a scan analyzes (Unanalyzed): of songs not analyzed, and of songs the model
+	// before analyzed, which go by its scores until then (review #310).
+	Pending int `json:"pending"`
 }
 
 func (s *Store) VocalCounts(ctx context.Context, model string) (VocalCounts, error) {
@@ -307,7 +328,10 @@ func (s *Store) VocalCounts(ctx context.Context, model string) (VocalCounts, err
 	if err := rows.Err(); err != nil {
 		return c, err
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM vocals WHERE voice IS NULL AND model = ?`, model).Scan(&c.Failed)
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM vocals WHERE voice IS NULL AND model = ?`, model).Scan(&c.Failed); err != nil {
+		return c, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT count(*) `+unanalyzedSQL(false), model).Scan(&c.Pending)
 	return c, err
 }
 
@@ -330,7 +354,7 @@ func (s *Store) TrackVocals(ctx context.Context, trackID int64) (*TrackVocals, e
 	var v TrackVocals
 	var voice, share, speech, talk sql.NullFloat64
 	var errText, model sql.NullString
-	class, args := vocalsSQL(true)
+	class, args := vocalsSQL(true, trackID)
 	var told string
 	err := s.db.QueryRowContext(ctx, `SELECT `+class+`, t.vocals, t.variant, t.kind, v.voice, v.share, v.speech, v.talk, v.error, v.model
 		FROM tracks t LEFT JOIN vocals v ON v.asset_id = `+trackFileSQL+` WHERE t.id = ?`, append(args, trackID)...).
@@ -378,7 +402,7 @@ func (s *Store) TracksVocalCounts(ctx context.Context, ids []int64) (VocalCounts
 	if len(ids) == 0 || len(ids) > maxVocalsBatch {
 		return c, invalid("from 1 to %d songs", maxVocalsBatch)
 	}
-	class, args := vocalsSQL(false)
+	class, args := vocalsSQL(false, ids...)
 	rows, err := s.db.QueryContext(ctx, `SELECT `+class+`, count(*), sum(t.vocals != '') FROM tracks t
 		WHERE t.kind = 'music' AND t.id IN (`+idList(ids)+`) GROUP BY 1`, args...)
 	if err != nil {
@@ -424,7 +448,7 @@ func (s *Store) SetTracksVocals(ctx context.Context, ids []int64, v string, only
 	args := []any{v}
 	q := `UPDATE tracks SET vocals = ? WHERE kind = 'music' AND id IN ` + list
 	if onlyNotSure {
-		class, cargs := vocalsSQL(false)
+		class, cargs := vocalsSQL(false, ids...)
 		q += ` AND id IN (SELECT t.id FROM tracks t WHERE t.id IN ` + list + ` AND ` + class + ` = 'maybe')`
 		args = append(args, cargs...)
 	}

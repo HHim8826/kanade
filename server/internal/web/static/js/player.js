@@ -545,12 +545,34 @@ function replaceQueue(items, index, autoplay = true) {
 }
 
 // intent is a request for songs to play begun now (a random album, the whole library at random, a
-// smart playlist), asked once they come (review #297): stale, another queue began meanwhile or the
-// player was stopped and cleared (they are dropped); held, the listener paused meanwhile (they are
-// queued, not played).
+// smart playlist), asked once they come (review #297): stale, another queue began meanwhile, the
+// player was stopped and cleared, or another device began or ceased to be controlled from here
+// (review #312: they were for where they were asked to play; they are dropped); held, the listener
+// paused meanwhile (they are queued, not played).
 export function intent() {
-  const my = gen, paused = pauses;
-  return { stale: () => my !== gen, held: () => pauses !== paused };
+  const my = gen, paused = pauses, via = remote;
+  return { stale: () => my !== gen || via !== remote, held: () => pauses !== paused };
+}
+
+// randomAlbum plays an album picked at random; with another device controlled, that device is asked
+// to pick and play it (review #312: a pause there meanwhile holds it, and it plays there even if
+// the control ends here). It is the album ({ id, title, held }: only queued, a pause came), or null
+// when asked of another device or dropped (intent).
+export async function randomAlbum() {
+  if (routed('album')) return null;
+  const asked = intent();
+  let a;
+  try {
+    const { id } = await get('/albums/random');
+    a = await get('/albums/' + id);
+  } catch (e) {
+    if (asked.stale()) return null;
+    throw e;
+  }
+  if (asked.stale()) return null;
+  const held = asked.held();
+  playQueue(a.entries.map((e) => fromEntry(e, a)), 0, !held);
+  return { id: a.id, title: a.title, held };
 }
 
 // ---- songs from the whole library (reviews #72, #73) ----

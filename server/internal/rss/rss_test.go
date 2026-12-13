@@ -566,3 +566,30 @@ func TestDisableAutoDuringQueueDrain(t *testing.T) {
 		t.Fatalf("kept starting after auto-download was turned off: %+v %v", r, dl.added)
 	}
 }
+
+// A source's number is not given to another (review #303): a dialog left open on a source deleted
+// since deletes nothing, though a source was added after it.
+func TestDeletedSourceNumberNotGivenAgain(t *testing.T) {
+	ctx := context.Background()
+	s, _, _, feed := newService(t)
+	old, err := s.Create(ctx, SourceInput{Name: str("OldFeed"), URL: str(feed), Enabled: yes(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	added, err := s.Create(ctx, SourceInput{Name: str("NewFeed"), URL: str(feed + "new"), Enabled: yes(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added.ID == old.ID {
+		t.Fatalf("the new source took the number %d", old.ID)
+	}
+	if err := s.Delete(ctx, old.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleting the old source again: %v", err)
+	}
+	if list, err := s.Sources(ctx); err != nil || len(list) != 1 || list[0].Name != "NewFeed" {
+		t.Fatalf("sources %+v %v", list, err)
+	}
+}

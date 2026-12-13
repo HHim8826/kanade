@@ -19,33 +19,41 @@ export function VocalSettings({ first }) {
   const [st, setSt] = useState(first ? first.data || null : null);
   const [error, setError] = useState(first ? first.error || null : null);
   const [form, setForm] = useState(null); // threads and thresholds being edited
-  // Each read and write is numbered, and only the answer to the latest is shown: a read answered
-  // late does not take back what was saved since (review #296). Reads wait for writes. Writes
-  // answered out of turn (the server may take them in another order) are read again once all of
-  // them are.
-  const seq = useRef(0), writing = useRef(0);
+  // A read begun before a write is not shown, nor one begun before a read shown already: a read
+  // answered late does not take back what was saved since (review #296). Reads wait for writes.
+  // Writes answered out of turn (the server may take them in another order) are read again once
+  // all of them are. Reads answered in turn are shown, however slow (review #309).
+  const seq = useRef(0), writes = useRef(0), shown = useRef(0), writing = useRef(0);
   const load = () => {
-    const n = ++seq.current;
-    return get('/vocals').then((v) => { if (n === seq.current && !writing.current) { setSt(v); setError(null); } },
-      (err) => { if (n === seq.current && !writing.current) setError(err); });
+    const n = ++seq.current, w = writes.current;
+    const mine = () => w === writes.current && !writing.current && n > shown.current && (shown.current = n);
+    return get('/vocals').then((v) => { if (mine()) { setSt(v); setError(null); } }, (err) => { if (mine()) setError(err); });
   };
   const busy = !!st && !!((st.download && st.download.running) || (st.scan && st.scan.running));
   useEffect(() => { if (!first) load(); }, []);
+  // One read at a time: the next is asked for a while after the last is answered (review #309).
   useEffect(() => {
-    const t = setInterval(() => document.visibilityState === 'visible' && load(), busy ? 3000 : 30000);
-    return () => clearInterval(t);
+    let timer, over = false;
+    const next = () => {
+      timer = setTimeout(async () => {
+        if (document.visibilityState === 'visible') await load();
+        if (!over) next();
+      }, busy ? 3000 : 30000);
+    };
+    next();
+    return () => { over = true; clearTimeout(timer); };
   }, [busy]);
   // act writes what changed only, and shows the state the server answers with.
   const act = (p) => {
-    const n = ++seq.current;
+    const n = ++writes.current;
     writing.current++;
     const done = (latest) => {
       writing.current--;
       if (!latest && !writing.current) load();
     };
     return p.then((v) => {
-      if (n === seq.current) setSt(v);
-      done(n === seq.current);
+      if (n === writes.current) setSt(v);
+      done(n === writes.current);
       return v;
     }, (err) => {
       done(false);
@@ -65,7 +73,7 @@ export function VocalSettings({ first }) {
   const save = () => act(api('PUT', '/vocals', { threads: num('threads'), lo: num('lo') / 100, hi: num('hi') / 100, talk: num('talk') / 100 }))
     .then((v) => { if (v) { setForm(null); toast('已儲存人聲偵測設定'); } });
   const turn = (on) => act(api('PUT', '/vocals', { on }));
-  const left = n.unknown;
+  const left = n.pending ?? n.unknown; // files, those the model before analyzed too (review #310)
   const why = {
     not_connected: '沒有連線 Google Drive，這次略過了 Drive 上的歌；連線後按「繼續分析」。',
     auth_expired: 'Google Drive 的授權已過期，這次略過了 Drive 上的歌；重新連線後按「繼續分析」。',
@@ -75,6 +83,7 @@ export function VocalSettings({ first }) {
     store_auth: '有個儲存位置的授權失效，這次略過了那裡的歌；到「儲存位置」更新後按「繼續分析」。',
     store: '有些檔案這次沒能從儲存位置讀完，下次分析時會再試。',
     room: '暫存空間不夠複製某些檔案，下次分析時會再試。',
+    changed: '有些檔案和匯入時的內容不同（在原來的位置被換掉了），這次沒有分析；換回原檔，或重新檢查那個儲存位置後再分析。',
     model: '模型檔不見了或不完整；關閉再開啟會重新下載。',
   }[scan.reason] || scan.error;
   const field = (k, label, unit, min, max, hint) => html`<${NumberField} label=${label} unit=${unit} min=${min} max=${max} value=${f[k]}
@@ -88,7 +97,7 @@ export function VocalSettings({ first }) {
       ${dl && dl.running && html`<p class="sub">正在下載模型…${dl.size ? ` ${Math.floor((dl.got / dl.size) * 100)}%` : ''}</p>`}
       ${dl && !dl.running && dl.error && html`<p class="hint state-failed">模型下載失敗：${dl.error}。關閉再開啟可以重試。</p>`}
       <div class="measured">
-        <${Tip} as="span" className="sub tip-line" tip=${`還沒分析的歌從${driveOnly() ? ' Google Drive ' : '歌曲所在的位置'}逐首讀取，只讀不存；伺服器啟動一分鐘後與每六小時自動繼續。「說話」是聽起來像廣播劇或談話的音檔，「清唱」是標題寫著 A Cappella 的版本，兩者都不放進「只放有人聲的歌」，可以用智慧歌單的「人聲」條件找出來。`}>${songs} 首歌：有人聲 ${n.yes}、純伴奏 ${n.no}、不確定 ${n.maybe}、說話 ${n.talk}、清唱 ${n.acappella}、還沒分析 ${n.unknown}${n.set ? `（其中 ${n.set} 首是手動標記）` : ''}${n.failed ? `；${n.failed} 個檔案無法分析` : ''}<//>
+        <${Tip} as="span" className="sub tip-line" tip=${`還沒分析的歌從${driveOnly() ? ' Google Drive ' : '歌曲所在的位置'}逐首讀取，只讀不存；伺服器啟動一分鐘後與每六小時自動繼續。「說話」是聽起來像廣播劇或談話的音檔，「清唱」是標題寫著 A Cappella 的版本，兩者都不放進「只放有人聲的歌」，可以用智慧歌單的「人聲」條件找出來。`}>${songs} 首歌：有人聲 ${n.yes}、純伴奏 ${n.no}、不確定 ${n.maybe}、說話 ${n.talk}、清唱 ${n.acappella}、還沒分析 ${n.unknown}${n.set ? `（其中 ${n.set} 首是手動標記）` : ''}${left !== n.unknown ? `；待分析 ${left} 個檔案` : ''}${n.failed ? `；${n.failed} 個檔案無法分析` : ''}<//>
         ${c.on && st.model && (scan.running
           ? html`<button class="btn text" onClick=${() => act(post('/vocals/scan', { run: false }))}>停止</button>`
           : html`${left > 0 && html`<button class="btn text" onClick=${() => act(post('/vocals/scan', { run: true }))}>繼續分析</button>`}

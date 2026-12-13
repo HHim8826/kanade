@@ -154,7 +154,7 @@ DIR/
 | `POST /stream/{asset_id}/prefetch` | 預載下一首：記成快取的下一首並開始下載，不算播放；下載多或磁碟低時略過，回 204（#175）。`?q=opus128`：改成先轉好省流檔，並放掉原檔的預載 |
 | `DELETE /stream/prefetch` | 放掉預載：已經沒有下一首（或關閉預載、停止並清空），原本預載的那首若沒有請求在讀就停止下載，回 204（#193、#198） |
 | `GET /players`、`GET /players/{pid}/events` | 這個帳號的播放裝置（#138）；分頁的事件流（SSE：`hello` 伺服器時間、`players` 裝置清單、`command`、`ack`），參數 `device`、`name` |
-| `POST /players/{pid}/commands`、`POST /players/{pid}/acks` | 送指令給另一個分頁（`{from, op, args}`，對方沒連線回 409）；分頁回覆收到的指令（`{seq, ok, error, data}`），回覆轉給送出的分頁 |
+| `POST /players/{pid}/commands`、`POST /players/{pid}/acks` | 送指令給另一個分頁（`{from, op, args}`，對方沒連線回 409；全曲庫隨機 `shuffle`、智慧歌單 `smart`、隨機專輯 `album` 由播放的分頁自己挑，#204、#312）；分頁回覆收到的指令（`{seq, ok, error, data}`），回覆轉給送出的分頁 |
 | `PUT /devices/{device}` | 幫自己的瀏覽器取名字（`{name}`，空字串改回瀏覽器自己的名稱） |
 | `GET /covers/{id}?size=N` | 封面縮圖（預設 300，`size=0` 為原圖） |
 | `POST /imports` | `{"path": "..."}` 匯入伺服器上 `imports/`、`downloads/`、`staging/` 內的資料夾；或 `{"upload_group": "..."}` 匯入一組客戶端上傳；`"preview": true` 時分析後等待確認 |
@@ -194,7 +194,7 @@ DIR/
 | `PATCH /albums/{id}` | 編輯專輯與其收錄（`title`、`album_artist`、`date`、`catalog`、`edition`、`kind`、`aliases`、`entries`） |
 | `PUT /albums/{id}/cover` | 以 JPEG／PNG 本體更換封面 |
 | `POST /albums/{id}/merge`、`/split`、`/remove` | 合併到 `into`；拆分 `entries` 為 `title`；移除收錄 |
-| `DELETE /albums/{id}[?tracks=1]` | 移除專輯（可撤回）；`tracks=1` 另永久刪除只在這張專輯的歌曲 |
+| `DELETE /albums/{id}[?tracks=1][&members=…]` | 移除專輯（可撤回）；`tracks=1` 另永久刪除只在這張專輯的歌曲；`members` 是畫面上顯示時專輯清單或專輯頁給的 `members`（曲目的指紋），和現在不同時回 409、什麼都不動（#305） |
 | `GET /albums/{id}/identify`、`GET`／`POST /albums/{id}/identify/{release}` | MusicBrainz 候選；差異；套用勾選的 `keys` |
 | `POST /albums/{id}/vgmdb`、`POST /albums/{id}/vgmdb/apply` | 用戶端從貼上的 VGMdb 專輯頁讀出的 `album`（名稱、專輯歌手、日期、型號、封面網址、各碟曲名與長度）和這張專輯比對，回傳同 MusicBrainz 的差異；套用勾選的 `keys`，勾了封面才從 media.vgm.io 下載 |
 | `GET`／`POST /organize/folders` | 沒有專輯的歌曲中，資料夾說明了專輯的（見下；每個資料夾有 `key` 與來源 `source`）；`{"folders": [{key, title, album_artist}]}` 依資料夾整理，一次可撤回 |
@@ -223,7 +223,7 @@ DIR/
 | `GET`／`PUT /vocals`、`POST /vocals/scan`、`DELETE /vocals/model` | 人聲偵測：設定（`on`、`threads`、門檻 `lo`／`hi`／`talk`）、模型是否已下載與下載進度、掃描狀態、各類歌曲數；開啟時下載模型並掃描；`scan` 開始（`{"run": true, "failed": true}` 也重試失敗的）或停止；刪除模型檔（結果保留） |
 | `GET /tasks/older?kind&before` | 更早的已結束任務，一次一頁（#68） |
 | `POST /albums/merge` | 合併多張專輯到 `into` 或新專輯（`title`、`album_artist`），`sections` 讓每張成為一個區段；`"preview": true` 只回傳計畫 |
-| `POST /albums/edit`、`/albums/remove`、`/tracks/edit`、`/tracks/place`、`/tracks/delete`、`/favorites/batch` | 批次操作（#83）：先檢查所有 ID，一次一筆修改紀錄 |
+| `POST /albums/edit`、`/albums/remove`、`/tracks/edit`、`/tracks/place`、`/tracks/delete`、`/favorites/batch` | 批次操作（#83）：先檢查所有 ID，一次一筆修改紀錄；`/albums/remove` 可帶 `members`（專輯 ID → 顯示時的指紋），任何一張不同就回 409（#305） |
 | `PUT /albums/{id}/sections` | `{"sections": {"碟號": "名稱"}}` 命名區段 |
 | `PUT /downloads/{id}/grouping`、`GET`／`POST /downloads/{id}/collection` | 下載的專輯分組（依標籤、每個資料夾、合集）；已入庫的下載整理成合集：預覽計畫、套用（#82、#87） |
 | `GET /categories[?albums=]`、`POST /categories`、`PATCH`／`DELETE /categories/{id}` | 分類與各自的專輯數、封面；帶 `albums` 時另回每個分類含其中幾張（批次分類用）；新增、改名、刪除（專輯不受影響，可撤回） |

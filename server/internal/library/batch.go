@@ -473,28 +473,33 @@ func (s *Store) EditAlbums(ctx context.Context, ids []int64, f AlbumFields) (int
 
 // RemoveAlbums takes every entry off the albums, as one edit; the songs stay as standalone songs.
 func (s *Store) RemoveAlbums(ctx context.Context, ids []int64) (int64, error) {
+	g, _, err := s.RemoveAlbumsAsShown(ctx, ids, nil)
+	return g, err
+}
+
+// RemoveAlbumsAsShown is RemoveAlbums, an album only if its entries are still those members names
+// (AlbumSummary.Members; none for whatever they are): else nothing is removed and it says
+// ErrChanged (review #305). It says the songs the entries were of.
+func (s *Store) RemoveAlbumsAsShown(ctx context.Context, ids []int64, members map[int64]string) (int64, []int64, error) {
 	if len(ids) == 0 {
-		return 0, invalid("choose albums")
+		return 0, nil, invalid("choose albums")
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("移除 %d 張專輯", len(ids)), func(e *editor) error {
+	var tracks []int64
+	g, err := s.edit(ctx, SourceUser, fmt.Sprintf("移除 %d 張專輯", len(ids)), func(e *editor) error {
 		for _, id := range ids {
 			if _, err := brief(ctx, e.tx, id); err != nil {
 				return err
 			}
 		}
+		tracks = tracks[:0]
 		for _, id := range ids {
-			entries, err := e.entries(id)
-			if err != nil {
+			if err := e.removeAlbum(id, members[id], &tracks); err != nil {
 				return err
-			}
-			for _, en := range entries {
-				if err := e.removeEntry(en.ID); err != nil {
-					return err
-				}
 			}
 		}
 		return nil
 	})
+	return g, tracks, err
 }
 
 // TrackFields are the details several songs get at once; nil leaves a field as it is.

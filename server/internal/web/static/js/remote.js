@@ -1,6 +1,7 @@
 import { ApiError, post } from './api.js';
 import * as P from './player.js';
 import { connected, device, deviceName, tab } from './presence.js';
+import { go } from './router.js';
 import { createStore } from './store.js';
 import { toast } from './ui.js';
 
@@ -34,6 +35,7 @@ const reasons = {
   empty: '沒有在播放',
   none: '沒有找到可以播放的歌',
   bad: '看不懂這個要求',
+  failed: '沒能完成',
 };
 
 // ---- the stream ----
@@ -225,6 +227,13 @@ const ops = {
     if (!(await local(() => P.playSmart(Number(id), String(name || ''))))) fail('none');
     await playing();
   },
+  // An album at random, picked here too (review #312): a pause here while it is picked holds it.
+  album: async () => {
+    const a = await local(() => P.randomAlbum()).catch((e) => fail(e.status === 404 ? 'none' : 'failed'));
+    if (!a) fail('stale');
+    if (!a.held) await playing();
+    return a;
+  },
   snapshot: () => P.snapshot(),
   // release pauses this tab for the device that took its playback over: only while it still plays
   // the queue taken (nothing else played here since) at the song taken or the one after. Its sleep
@@ -342,6 +351,10 @@ function route(op, args = {}) {
       break;
     case 'playQueue':
       quietly(command('playQueue', around(args.items, args.index)));
+      break;
+    case 'album':
+      quietly(command('album', {}).then((a) => a && toast(a.held ? `「${name}」已排入「${a.title}」，按播放開始` : `「${name}」正在播放：${a.title}`,
+        'info', { label: '前往專輯', onClick: () => go('album/' + a.id) })));
       break;
     case 'enqueue':
     case 'playNext': {

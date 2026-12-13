@@ -16,6 +16,8 @@ import (
 var (
 	ErrNotFound = errors.New("not found")
 	ErrInvalid  = errors.New("invalid request")
+	// ErrChanged is for what was asked about having changed since it was shown (review #305).
+	ErrChanged = errors.New("changed since it was shown")
 )
 
 // ---- favorites ----

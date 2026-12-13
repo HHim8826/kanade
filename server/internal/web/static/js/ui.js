@@ -101,14 +101,16 @@ export function IconButton({ icon, label, onClick, disabled, filled, size = 24, 
 // t = useTip(text, control): t.host is the class of the element hovered, t.at that of the element
 // the tip hangs under (often the same), t.mark the ⓘ, t.tip the text and t.by its id, for the
 // control's aria-describedby. With control, the control's focus shows the tip and the ⓘ is only
-// for touch; without, the ⓘ is a button of its own for the keyboard too.
+// for touch: no button, so that a label holding it and its control still labels the control, and a
+// click on the title reaches the control (review #304); without, the ⓘ is a button of its own for
+// the keyboard too.
 export function useTip(text, control) {
   const id = useId();
   if (!text) return { host: '', at: '', mark: null, tip: null, by: undefined };
   return {
     host: ' has-tip', at: ' tip-at', by: id,
     mark: control
-      ? html`<button type="button" class="tip-mark" tabindex="-1" aria-hidden="true" onClick=${tipToggle}><${Icon} name="info" size=${18} /></button>`
+      ? html`<span class="tip-mark" aria-hidden="true" onClick=${tipToggle}><${Icon} name="info" size=${18} /></span>`
       : html`<button type="button" class="tip-mark" aria-label="說明" aria-describedby=${id} onClick=${tipToggle}><${Icon} name="info" size=${18} /></button>`,
     // Hidden from screen readers where it is: read as the description of what it is about instead,
     // and not part of the name of a control its label holds.
@@ -127,10 +129,10 @@ export function Tip({ as = 'div', className = '', tip, children }) {
 export function Toggle({ label, sub, note, checked, onChange, disabled }) {
   const t = useTip(sub, true);
   const id = useId();
-  return html`<label class=${'toggle-row' + t.host}>
+  return html`<label class=${'toggle-row' + t.host} for=${id + 'c'}>
     <span class="grow"><span class=${'tip-line' + t.at}><span class="title" id=${id}>${label}</span>${t.mark}${t.tip}</span>${
       note && html`<span class="sub note">${note}</span>`}</span>
-    <input type="checkbox" role="switch" aria-labelledby=${id} aria-describedby=${t.by} checked=${checked} disabled=${disabled}
+    <input type="checkbox" role="switch" id=${id + 'c'} aria-labelledby=${id} aria-describedby=${t.by} checked=${checked} disabled=${disabled}
       onChange=${(e) => onChange(e.target.checked)} />
   </label>`;
 }
@@ -139,9 +141,13 @@ export function Toggle({ label, sub, note, checked, onChange, disabled }) {
 export function Labeled({ label, tip, note, className = '', children }) {
   const t = useTip(tip, true);
   const ref = useRef();
+  const id = useId();
   useEffect(() => {
-    const c = t.by && ref.current && ref.current.querySelector('input, select, textarea');
-    if (c) c.setAttribute('aria-describedby', t.by);
+    const c = ref.current && ref.current.querySelector('input, select, textarea');
+    if (!c) return;
+    if (!c.id) c.id = id;
+    ref.current.htmlFor = c.id;
+    if (t.by) c.setAttribute('aria-describedby', t.by);
   });
   return html`<label ref=${ref} class=${'field' + t.host + t.at + (className ? ' ' + className : '')}><span class="tip-line">${label}${t.mark}</span>${
     children}${note && html`<span class="hint tight">${note}</span>`}${t.tip}</label>`;
@@ -162,8 +168,8 @@ export function ActionRow({ label, sub, note, children }) {
 export function NumberField({ label, value, unit, min, max, step = 1, onInput, hint, note }) {
   const t = useTip(hint, true);
   const id = useId();
-  return html`<label class=${'field num-field' + t.host + t.at}><span class="tip-line" id=${id}>${label}${t.mark}</span>
-    <span class="with-unit"><input type="number" inputmode=${step < 1 ? 'decimal' : 'numeric'} min=${min} max=${max} step=${step}
+  return html`<label class=${'field num-field' + t.host + t.at} for=${id + 'c'}><span class="tip-line" id=${id}>${label}${t.mark}</span>
+    <span class="with-unit"><input type="number" id=${id + 'c'} inputmode=${step < 1 ? 'decimal' : 'numeric'} min=${min} max=${max} step=${step}
       aria-labelledby=${id} aria-describedby=${t.by} value=${value} onInput=${(e) => onInput(e.target.value)} /><span class="unit">${unit}</span></span>
     ${note && html`<span class="hint tight">${note}</span>`}${t.tip}</label>`;
 }

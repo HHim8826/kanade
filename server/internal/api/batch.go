@@ -59,27 +59,20 @@ func (s *Server) editAlbums(w http.ResponseWriter, r *http.Request) {
 }
 
 // removeAlbums takes albums off the library as one edit, their songs staying; with delete_tracks,
-// the songs only on those albums are then deleted for good (not undone), each reported.
+// the songs only on those albums are then deleted for good (not undone), each reported. With
+// members (album -> AlbumSummary.Members, as the page asking showed it), only if each album's
+// entries are still those: else 409 and nothing is removed (review #305).
 func (s *Server) removeAlbums(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Albums       []int64 `json:"albums"`
-		DeleteTracks bool    `json:"delete_tracks"`
+		Albums       []int64          `json:"albums"`
+		DeleteTracks bool             `json:"delete_tracks"`
+		Members      map[int64]string `json:"members"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	ctx := r.Context()
-	var tracks []int64
-	for _, id := range req.Albums {
-		ids, err := s.lib.AlbumTrackIDs(ctx, id)
-		if err != nil {
-			s.internal(w, r, err)
-			return
-		}
-		tracks = append(tracks, ids...)
-	}
-	g, err := s.lib.RemoveAlbums(ctx, req.Albums)
+	g, tracks, err := s.lib.RemoveAlbumsAsShown(r.Context(), req.Albums, req.Members) // with the songs missing from Drive
 	if err != nil {
 		s.libError(w, r, err)
 		return

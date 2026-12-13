@@ -41,10 +41,19 @@ func NotLyrics(text string) bool {
 	return objects > 0 && words <= 2
 }
 
+// notLyricsVersion changes whenever NotLyrics does: ForgetNotLyrics then reads the lyrics again.
+const notLyricsVersion = "1"
+
 // ForgetNotLyrics lets go of the lyrics taken from files (their tags, or .lrc files) that are not
 // lyrics (NotLyrics), kept before Kanade knew them. Lyrics written or chosen by hand stay. It
-// says how many it let go of.
+// says how many it let go of. It reads the lyrics once for each notLyricsVersion (review #311:
+// lyrics taken since are told apart as they come); if it fails, it reads them at the next start.
 func (s *Store) ForgetNotLyrics(ctx context.Context) (int, error) {
+	var v string
+	s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'not_lyrics'`).Scan(&v)
+	if v == notLyricsVersion {
+		return 0, nil
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT track_id, text FROM lyrics WHERE source IN (?, ?)`, LyricsEmbedded, LyricsLRC)
 	if err != nil {
 		return 0, err
@@ -74,5 +83,7 @@ func (s *Store) ForgetNotLyrics(ctx context.Context) (int, error) {
 		k, _ := r.RowsAffected()
 		n += int(k)
 	}
-	return n, nil
+	_, err = s.db.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES ('not_lyrics', ?)
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, notLyricsVersion)
+	return n, err
 }

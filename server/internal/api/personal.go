@@ -20,6 +20,8 @@ func (s *Server) libError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, err)
 	case errors.Is(err, library.ErrInvalid):
 		writeError(w, http.StatusBadRequest, err)
+	case errors.Is(err, library.ErrChanged):
+		writeError(w, http.StatusConflict, err)
 	default:
 		s.internal(w, r, err)
 	}

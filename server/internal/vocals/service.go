@@ -75,6 +75,7 @@ type Service struct {
 
 	turn   chan struct{} // one song at a time
 	queue  chan string
+	cfg    sync.Mutex // the settings, changed one change at a time (review #306)
 	mu     sync.Mutex
 	queued map[string]bool
 	model  *Analyzer
@@ -198,6 +199,25 @@ func (s *Service) Apply(ctx context.Context) {
 // SetConfig keeps c. Turned on, the model files are downloaded if need be and the library is
 // scanned; turned off, a scan running stops (what was found is kept).
 func (s *Service) SetConfig(ctx context.Context, c Config) error {
+	s.cfg.Lock()
+	defer s.cfg.Unlock()
+	return s.setConfig(ctx, c)
+}
+
+// ChangeConfig changes the settings as they are now by change, and keeps them as SetConfig: one
+// change at a time, so that two at once, of different settings, both hold, and the thresholds the
+// library counts by are those kept last (review #306). It says the settings kept.
+func (s *Service) ChangeConfig(ctx context.Context, change func(*Config) error) (Config, error) {
+	s.cfg.Lock()
+	defer s.cfg.Unlock()
+	c := s.Config(ctx)
+	if err := change(&c); err != nil {
+		return c, err
+	}
+	return c, s.setConfig(ctx, c)
+}
+
+func (s *Service) setConfig(ctx context.Context, c Config) error {
 	if c.Threads < 1 || c.Threads > MaxThreads() {
 		return fmt.Errorf("threads: 1 to %d", MaxThreads())
 	}
@@ -213,12 +233,21 @@ func (s *Service) SetConfig(ctx context.Context, c Config) error {
 		}
 		return "off"
 	}
+	tx, err := s.DB.BeginTx(ctx, nil) // all of them or none
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	for k, v := range map[string]string{keyOn: onOff(c.On), keyAlbum: onOff(c.Album), keyThreads: strconv.Itoa(c.Threads),
 		keyLo: strconv.FormatFloat(c.Lo, 'f', -1, 64), keyHi: strconv.FormatFloat(c.Hi, 'f', -1, 64),
 		keyTalk: strconv.FormatFloat(c.Talk, 'f', -1, 64)} {
-		if err := db.SetSetting(ctx, s.DB, k, v); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?)
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
 			return err
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
 	}
 	library.SetVocalThresholds(s.thresholds(ctx, c))
 	if !c.On {
@@ -541,11 +570,12 @@ func (s *Service) analyze(ctx context.Context, u library.ToAnalyze, path string,
 	}
 	defer done()
 	threads := s.Config(ctx).Threads
-	var count *counter
+	var count *storage.Content // what is read of the file: u.Size bytes of content u.SHA256 (review #307)
 	if in != nil {
-		count = &counter{r: in}
+		count = storage.ReadContent(in, u.SHA256)
 		in = count
 	}
+	scanning := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pr, pw := io.Pipe()
@@ -562,12 +592,18 @@ func (s *Service) analyze(ctx context.Context, u library.ToAnalyze, path string,
 	if err == nil && ffErr != nil && ctx.Err() == nil {
 		err = ffErr
 	}
+	undecoded := err != nil && ffErr != nil && !errors.Is(ffErr, context.Canceled) && !errors.Is(err, context.Canceled)
+	if (undecoded || errors.Is(err, ErrTooShort)) && count != nil && count.Err == nil && scanning.Err() == nil {
+		io.Copy(io.Discard, count) // the rest: other bytes than the file's are no failure of it
+	}
 	switch {
-	case count != nil && count.err != nil:
-		return errTransient{fmt.Errorf("reading the file: %w", count.err)}
-	case count != nil && count.n != u.Size && (err == nil || errors.Is(err, ErrTooShort)):
-		return errTransient{fmt.Errorf("got %d of %d bytes", count.n, u.Size)}
-	case err != nil && ffErr != nil && !errors.Is(ffErr, context.Canceled) && !errors.Is(err, context.Canceled):
+	case count != nil && count.Err != nil:
+		return errTransient{fmt.Errorf("reading the file: %w", count.Err)}
+	case count != nil && (count.N > u.Size || count.N == u.Size && !count.Same() || (undecoded || errors.Is(err, ErrTooShort)) && count.N != u.Size):
+		return storage.ErrChangedContent
+	case count != nil && count.N != u.Size && (err == nil || errors.Is(err, ErrTooShort)): // the source stopped sending
+		return errTransient{fmt.Errorf("got %d of %d bytes", count.N, u.Size)}
+	case undecoded:
 		return s.failed(u.AssetID, ffErr)
 	case errors.Is(err, ErrTooShort):
 		return s.failed(u.AssetID, err)
@@ -583,21 +619,6 @@ func (s *Service) failed(asset int64, err error) error {
 		return rerr
 	}
 	return err
-}
-
-type counter struct {
-	r   io.Reader
-	n   int64
-	err error
-}
-
-func (c *counter) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n += int64(n)
-	if err != nil && err != io.EOF && c.err == nil {
-		c.err = err
-	}
-	return n, err
 }
 
 // ---- scanning the library ----
@@ -723,6 +744,8 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 					sc.Error, sc.Reason, gaveUp = "files could not be read: "+err.Error(), reason, true
 				case transient && !gaveUp:
 					sc.Error, sc.Reason = "some files could not be read; they are analyzed on another scan", reason
+				case errors.Is(err, storage.ErrChangedContent) && !gaveUp:
+					sc.Error, sc.Reason = "some files are not those the library read; they are analyzed once they are again", "changed"
 				}
 			} else {
 				sc.Done++
@@ -767,10 +790,14 @@ func (s *Service) fromSource(ctx context.Context, u library.ToAnalyze) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	n, err := io.Copy(f, resp.Body)
+	copied := storage.ReadContent(resp.Body, u.SHA256)
+	n, err := io.Copy(f, copied)
 	f.Close()
 	if err != nil || n != u.Size {
 		return errTransient{fmt.Errorf("copying the file: %d of %d bytes: %v", n, u.Size, err)}
+	}
+	if !copied.Same() {
+		return storage.ErrChangedContent
 	}
 	return s.analyze(ctx, u, filepath.Clean(f.Name()), nil)
 }

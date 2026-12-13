@@ -216,7 +216,7 @@ func (s *Service) fromCache(ctx context.Context, asset int64, driveID, sha strin
 		return err
 	}
 	defer done()
-	return s.measure(ctx, asset, path, nil, -1)
+	return s.measure(ctx, asset, path, nil, -1, "")
 }
 
 // File measures a song from its local file (as it is imported), unless it was measured already.
@@ -233,7 +233,7 @@ func (s *Service) File(ctx context.Context, asset int64, path string) {
 		return
 	}
 	defer done()
-	if err := s.measure(ctx, asset, path, nil, -1); err != nil {
+	if err := s.measure(ctx, asset, path, nil, -1, ""); err != nil {
 		s.Log.Warn("measure loudness", "asset", asset, "err", err)
 	}
 }
@@ -247,20 +247,27 @@ func (e errTransient) Unwrap() error { return e.err }
 
 // measure runs FFmpeg on path, or on in when given, which must give size bytes. A measurement is
 // recorded; FFmpeg failing on a whole file is recorded as the reason it could not be.
-func (s *Service) measure(ctx context.Context, asset int64, path string, in io.Reader, size int64) error {
-	var count *counter
+// measure measures the file at path, or read from in: size bytes of content sha (review #307: what
+// other bytes there measure is not kept as the file's).
+func (s *Service) measure(ctx context.Context, asset int64, path string, in io.Reader, size int64, sha string) error {
+	var count *storage.Content
 	if in != nil {
-		count = &counter{r: in}
+		count = storage.ReadContent(in, sha)
 		in = count
 	}
 	lufs, peak, err := s.FF.Loudness(ctx, path, in)
+	if err != nil && count != nil && count.Err == nil && ctx.Err() == nil {
+		io.Copy(io.Discard, count) // the rest: other bytes than the file's are no failure of it
+	}
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case count != nil && count.err != nil:
-		return errTransient{fmt.Errorf("reading the file: %w", count.err)}
-	case count != nil && count.n != size && err == nil:
-		return errTransient{fmt.Errorf("got %d of %d bytes", count.n, size)}
+	case count != nil && count.Err != nil:
+		return errTransient{fmt.Errorf("reading the file: %w", count.Err)}
+	case count != nil && (count.N > size || count.N == size && !count.Same() || err != nil && count.N != size):
+		return storage.ErrChangedContent
+	case count != nil && count.N != size && err == nil: // the source stopped sending
+		return errTransient{fmt.Errorf("got %d of %d bytes", count.N, size)}
 	case err != nil:
 		if rerr := s.Lib.LoudnessFailed(ctx, asset, err.Error()); rerr != nil {
 			return rerr
@@ -268,22 +275,6 @@ func (s *Service) measure(ctx context.Context, asset int64, path string, in io.R
 		return err
 	}
 	return s.Lib.SetLoudness(ctx, asset, lufs, peak, library.MethodEBUR128)
-}
-
-// counter counts what is read, and keeps the first read error other than EOF.
-type counter struct {
-	r   io.Reader
-	n   int64
-	err error
-}
-
-func (c *counter) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n += int64(n)
-	if err != nil && err != io.EOF && c.err == nil {
-		c.err = err
-	}
-	return n, err
 }
 
 // ---- measuring the whole library, when asked ----
@@ -406,6 +397,8 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 					sc.Error, sc.Reason, gaveUp = "files could not be read: "+err.Error(), reason, true
 				case transient && !gaveUp:
 					sc.Error, sc.Reason = "some files could not be read; they are measured on another scan", reason
+				case errors.Is(err, storage.ErrChangedContent) && !gaveUp:
+					sc.Error, sc.Reason = "some files are not those the library read; they are measured once they are again", "changed"
 				}
 			} else {
 				sc.Done++
@@ -441,7 +434,7 @@ func (s *Service) fromDrive(ctx context.Context, u library.Unmeasured) error {
 	}
 	defer body.Close()
 	if !seeking[u.Format] {
-		return s.measure(ctx, u.AssetID, "", body, u.Size)
+		return s.measure(ctx, u.AssetID, "", body, u.Size, u.SHA256)
 	}
 	// The copy takes its room from the staging budget and the disk's reserve (review #144); a file
 	// bigger than the budget may still be copied by itself.
@@ -460,12 +453,16 @@ func (s *Service) fromDrive(ctx context.Context, u library.Unmeasured) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	n, err := io.Copy(f, body)
+	copied := storage.ReadContent(body, u.SHA256)
+	n, err := io.Copy(f, copied)
 	f.Close()
 	if err != nil || n != u.Size {
 		return errTransient{fmt.Errorf("copying the file: %d of %d bytes: %v", n, u.Size, err)}
 	}
-	return s.measure(ctx, u.AssetID, filepath.Clean(f.Name()), nil, -1)
+	if !copied.Same() {
+		return storage.ErrChangedContent
+	}
+	return s.measure(ctx, u.AssetID, filepath.Clean(f.Name()), nil, -1, "")
 }
 
 type closer func() error

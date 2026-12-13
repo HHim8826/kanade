@@ -6,7 +6,7 @@ import { driveOnly, trashName, trashNote } from '../places.js';
 import { go } from '../router.js';
 import { siteName } from '../site.js';
 import { Cover, Dialog, Empty, ErrorBox, Icon, Spinner, html, showDialog, toast, useLoad } from '../ui.js';
-import { Field, KindPicker, changed, done, useRunner } from './organize.js';
+import { CHANGED, Field, GONE, KindPicker, changed, changedNote, done, stale, useRunner } from './organize.js';
 import { moveFiles } from './moves.js';
 import { linkAlbumsWorks } from './works.js';
 import { vocalsBatch } from './vocals.js';
@@ -60,7 +60,7 @@ export function AlbumActions({ sel }) {
     <${Btn} icon="merge" label="合併…" onClick=${() => showDialog((close) => html`<${MergeAlbums} albums=${chosen} close=${close} onDone=${sel.stop} />`)} />
     <${Btn} icon="edit" label="修改資訊…" onClick=${() => showDialog((close) => html`<${EditAlbums} ids=${ids} close=${close} />`)} />
     ${!driveOnly() && html`<${Btn} icon="move" label="搬移檔案…" onClick=${() => moveFiles({ albums: ids, title: chosen[0] ? chosen[0].title : '' })} />`}
-    <${Btn} icon="delete" label="移除…" danger onClick=${() => showDialog((close) => html`<${RemoveAlbums} ids=${ids} close=${close} onDone=${sel.stop} />`)} />`;
+    <${Btn} icon="delete" label="移除…" danger onClick=${() => showDialog((close) => html`<${RemoveAlbums} ids=${ids} albums=${chosen} close=${close} onDone=${sel.stop} />`)} />`;
 }
 
 // MergeAlbums puts the selected albums into one: one of them, or a new one; as sections (each album
@@ -145,11 +145,19 @@ function EditAlbums({ ids, close }) {
 
 // RemoveAlbums takes the selected albums away: only the albums (their songs stay, undoable), or
 // with the songs only on them, deleted for good.
-function RemoveAlbums({ ids, close, onDone }) {
+function RemoveAlbums({ ids, albums, close, onDone }) {
   const [mode, setMode] = useState('keep');
   const [busy, run] = useRunner();
   const submit = () => run(async () => {
-    const res = await post('/albums/remove', { albums: ids, delete_tracks: mode === 'delete' });
+    // each as the list showed it (review #305)
+    const members = Object.fromEntries(albums.filter((a) => a.members).map((a) => [a.id, a.members]));
+    const res = await post('/albums/remove', { albums: ids, delete_tracks: mode === 'delete', members }).catch(stale);
+    if (res === CHANGED || res === GONE) {
+      changed();
+      toast(res === GONE ? '選取的專輯有的已經不在曲庫裡（在別處移除了），這次沒有移除任何東西' : `選取的專輯${changedNote}`, 'error');
+      close();
+      return;
+    }
     if (mode === 'delete') {
       changed();
       const failed = Object.keys(res.failed || {}).length;

@@ -3,6 +3,9 @@ package loudness
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -10,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -181,5 +185,64 @@ func TestCachedAndImported(t *testing.T) {
 	s.File(ctx, imported, filepath.Join("..", "media", "testdata", "tone-vbr.mp3"))
 	if m := measured(t, lib, imported); m[imported].LUFS != -1 {
 		t.Fatalf("measured again: %+v", m)
+	}
+}
+
+// A file replaced where it is by other bytes of its size (review #307: as playing refuses it) is not
+// measured as the song's, nor failed: the bytes it reads are checked to be the file the library took
+// in, streamed or copied first (MP4). Put back, the file is measured as it is.
+func TestScanFileReplaced(t *testing.T) {
+	s, lib, src, _ := setup(t)
+	ctx := context.Background()
+	add := func(name, ref string, data []byte) int64 {
+		t.Helper()
+		sum := sha256.Sum256(data)
+		a, err := lib.CreateAsset(ctx, library.Asset{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), Format: filepath.Ext(name)[1:], Codec: "x", DurationMS: 3000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lib.MarkVerified(ctx, a.ID, ref); err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	wav, m4a := testdata(t, "tone.wav"), testdata(t, "tone.m4a")
+	quiet, copied := add("q.wav", "dq", wav), add("c.m4a", "dc", m4a)
+	// 36 dB louder (the 16-bit samples after the 44-byte header, quiet enough not to clip)
+	loud := slices.Clone(wav)
+	for i := 44; i+1 < len(loud); i += 2 {
+		v := int32(int16(binary.LittleEndian.Uint16(loud[i:]))) * 63
+		binary.LittleEndian.PutUint16(loud[i:], uint16(int16(max(-32768, min(32767, v)))))
+	}
+	other := slices.Clone(m4a)
+	other[len(other)/2] ^= 0xff
+	src.files["dq"], src.files["dc"] = loud, other
+	scan := func() ScanState {
+		t.Helper()
+		if err := s.Scan(true); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(30 * time.Second)
+		for s.State().Running && time.Now().Before(deadline) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		return s.State()
+	}
+	if st := scan(); st.Done != 0 || st.Failed != 2 || st.Reason != "changed" {
+		t.Fatalf("scan of other bytes = %+v", st)
+	}
+	if m := measured(t, lib, quiet, copied); len(m) != 0 {
+		t.Fatalf("other bytes measured as the songs': %+v", m)
+	}
+	if u, _ := lib.Unmeasured(ctx, 0, 10, false); len(u) != 2 {
+		t.Fatalf("left to measure: %+v (recorded as failed?)", u)
+	}
+	src.files["dq"], src.files["dc"] = wav, m4a
+	if st := scan(); st.Done != 2 || st.Failed != 0 {
+		t.Fatalf("scan of the files put back = %+v", st)
+	}
+	m := measured(t, lib, quiet, copied)
+	if len(m) != 2 || m[quiet].LUFS > -10 {
+		t.Fatalf("measured = %+v", m)
 	}
 }

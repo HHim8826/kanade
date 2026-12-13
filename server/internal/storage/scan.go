@@ -1,7 +1,11 @@
 package storage
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"hash"
+	"io"
 	"strconv"
 )
 
@@ -50,4 +54,48 @@ func (p *Places) Failed(ref string, err error) (down bool, reason string) {
 		reason = "store"
 	}
 	return false, reason
+}
+
+// ErrChangedContent is a file whose bytes are not those the library read when it took it in: it was
+// replaced where it is (review #307). What a scan made of them is not kept as the file's; the scan
+// reads it again another time.
+var ErrChangedContent = errors.New("the file there is not the one the library read")
+
+// Content is a file as a scan reads it (loudness, vocals): what was read is counted and, when the
+// library knows the file's SHA-256 (hex, as it does of every file it took in), hashed.
+type Content struct {
+	N   int64 // bytes read
+	Err error // the first read error other than EOF
+	r   io.Reader
+	sha string
+	h   hash.Hash
+}
+
+// ReadContent reads r, the file whose SHA-256 is sha.
+func ReadContent(r io.Reader, sha string) *Content {
+	c := &Content{r: r, sha: sha}
+	if len(sha) == sha256.Size*2 {
+		if _, err := hex.DecodeString(sha); err == nil {
+			c.h = sha256.New()
+		}
+	}
+	return c
+}
+
+func (c *Content) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.N += int64(n)
+	if c.h != nil {
+		c.h.Write(p[:n])
+	}
+	if err != nil && err != io.EOF && c.Err == nil {
+		c.Err = err
+	}
+	return n, err
+}
+
+// Same says whether the bytes read, all of the file, are the content its SHA-256 names (so when
+// none is known).
+func (c *Content) Same() bool {
+	return c.h == nil || hex.EncodeToString(c.h.Sum(nil)) == c.sha
 }

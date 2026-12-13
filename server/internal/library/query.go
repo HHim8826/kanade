@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/HHim8826/kanade/server/internal/storage"
@@ -37,10 +38,13 @@ type AlbumSummary struct {
 	CoverID     int64  `json:"cover_id,omitempty"`
 	Tracks      int    `json:"tracks"`
 	DurationMS  int64  `json:"duration_ms"`
+	// Members names its entries as they are now, those of missing files too: removing it as it was
+	// shown (RemoveAlbum, RemoveAlbums) removes nothing once they are others (review #305).
+	Members string `json:"members"`
 }
 
 const albumSummarySQL = `SELECT al.id, al.title, al.album_artist, al.date, coalesce(al.cover_id, 0),
-	count(e.id), coalesce(sum(a.duration_ms), 0)
+	count(e.id), coalesce(sum(a.duration_ms), 0), coalesce(group_concat(e.id), '')
 	FROM albums al
 	LEFT JOIN album_entries e ON e.album_id = al.id
 	LEFT JOIN assets a ON a.id = e.asset_id AND a.state = 'verified'`
@@ -57,9 +61,17 @@ func scanAlbums(rows *sql.Rows, err error) ([]AlbumSummary, error) {
 	out := []AlbumSummary{}
 	for rows.Next() {
 		var a AlbumSummary
-		if err := rows.Scan(&a.ID, &a.Title, &a.AlbumArtist, &a.Date, &a.CoverID, &a.Tracks, &a.DurationMS); err != nil {
+		var entries string
+		if err := rows.Scan(&a.ID, &a.Title, &a.AlbumArtist, &a.Date, &a.CoverID, &a.Tracks, &a.DurationMS, &entries); err != nil {
 			return nil, err
 		}
+		var ids []int64
+		for _, f := range strings.Split(entries, ",") {
+			if id, err := strconv.ParseInt(f, 10, 64); err == nil {
+				ids = append(ids, id)
+			}
+		}
+		a.Members = members(ids)
 		out = append(out, a)
 	}
 	return out, rows.Err()

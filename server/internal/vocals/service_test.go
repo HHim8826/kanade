@@ -551,3 +551,59 @@ func TestFailedKeepsEarlierScore(t *testing.T) {
 		t.Error("a file never scored is not recorded as failed")
 	}
 }
+
+// A file replaced where it is by other bytes of its size (review #307: as playing refuses it) is not
+// analyzed as the song's, nor failed: the bytes read are checked to be the file the library took in,
+// streamed or copied first (MP4). Put back, the file is analyzed.
+func TestScanFileReplaced(t *testing.T) {
+	useTinyModels(t)
+	s, lib, src, _ := setup(t)
+	ctx := context.Background()
+	add := func(name, ref string, data []byte) int64 {
+		t.Helper()
+		sum := sha256.Sum256(data)
+		a, err := lib.CreateAsset(ctx, library.Asset{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), Format: filepath.Ext(name)[1:], Codec: "x", DurationMS: 3000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lib.MarkVerified(ctx, a.ID, ref); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lib.Publish(ctx, a.ID, library.EntryInput{Title: name, Artist: "A", Album: "Album"}); err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	flac, m4a := testdata(t, "tone.flac"), testdata(t, "tone.m4a")
+	streamed, copied := add("s.flac", "r1", flac), add("c.m4a", "r2", m4a)
+	other := func(b []byte) []byte {
+		o := bytes.Clone(b)
+		o[len(o)/2] ^= 0xff
+		return o
+	}
+	src.files["r1"], src.files["r2"] = other(flac), other(m4a)
+	c := s.Config(ctx)
+	c.On = true
+	if err := s.SetConfig(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "download and scan", func() bool {
+		return s.Have() && !s.State().Running && s.State().Done+s.State().Failed > 0
+	})
+	if st := s.State(); st.Done != 0 || st.Failed != 2 || st.Reason != "changed" {
+		t.Fatalf("scan of other bytes = %+v", st)
+	}
+	for _, a := range []int64{streamed, copied} {
+		if k, _ := lib.VocalsKnown(ctx, a, ModelName); k {
+			t.Errorf("asset %d: other bytes analyzed as its, or failed", a)
+		}
+	}
+	src.files["r1"], src.files["r2"] = flac, m4a
+	if err := s.Scan(false); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "scan", func() bool { return !s.State().Running })
+	if st := s.State(); st.Done != 2 || st.Failed != 0 {
+		t.Fatalf("scan of the files put back = %+v", st)
+	}
+}

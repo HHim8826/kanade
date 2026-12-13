@@ -109,6 +109,21 @@ func TestForgetNotLyrics(t *testing.T) {
 	if got, err := s.ForgetNotLyrics(ctx); err != nil || got != 0 {
 		t.Fatalf("again: %d %v", got, err)
 	}
+	// Read once (review #311): at the next start the lyrics are not read again, until NotLyrics
+	// changes.
+	keep(notes, LyricsLRC, siteNotes)
+	if got, err := s.ForgetNotLyrics(ctx); err != nil || got != 0 {
+		t.Fatalf("read again at the next start: %d %v", got, err)
+	}
+	if l, err := s.Lyrics(ctx, notes); err != nil || l == nil {
+		t.Fatalf("lyrics read again: %+v %v", l, err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE settings SET value = '0' WHERE key = 'not_lyrics'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ForgetNotLyrics(ctx); err != nil || got != 1 {
+		t.Fatalf("NotLyrics changed: let go of %d: %v", got, err)
+	}
 	// Found again in a file (imported anew, its tags read again): still not taken.
 	if ok, err := s.SetLyrics(ctx, notes, LyricsLRC, siteNotes); ok || err != nil {
 		t.Fatalf("notes taken as lyrics: %v %v", ok, err)

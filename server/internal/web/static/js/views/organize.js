@@ -117,6 +117,12 @@ export const gone = (e) => {
   throw e;
 };
 
+// stale is gone, or CHANGED for an album whose songs are no longer those the page showed (409,
+// review #305): songs were imported into it again, or added; nothing was done.
+export const CHANGED = Symbol('changed');
+export const stale = (e) => (e instanceof ApiError && e.status === 409 ? CHANGED : gone(e));
+export const changedNote = '在別處有了變動（加入或換了歌曲），這次沒有移除任何東西；請看過現在的內容再決定';
+
 // run wraps a dialog action: busy flag, error toast.
 export function useRunner() {
   const [busy, setBusy] = useState(false);
@@ -353,7 +359,15 @@ function RemoveAlbum({ album, close }) {
   const [mode, setMode] = useState('keep');
   const [busy, run] = useRunner();
   const submit = () => run(async () => {
-    const res = await api('DELETE', `/albums/${album.id}${mode === 'delete' ? '?tracks=1' : ''}`).catch(gone);
+    const q = new URLSearchParams({ members: album.members || '' });
+    if (mode === 'delete') q.set('tracks', '1');
+    const res = await api('DELETE', `/albums/${album.id}?${q}`).catch(stale);
+    if (res === CHANGED) {
+      changed();
+      toast(`專輯「${album.title}」${changedNote}`, 'error');
+      close();
+      return;
+    }
     if (res === GONE) {
       changed();
       toast(`專輯「${album.title}」已經不在曲庫裡（在別處移除了），這次沒有刪除任何東西`);

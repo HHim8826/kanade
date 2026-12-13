@@ -152,3 +152,52 @@ func TestVocalsEndpoints(t *testing.T) {
 		t.Errorf("counting no songs: %d", rec.Code)
 	}
 }
+
+// Two settings changed at once, each by a request of its own, both hold, and the library counts by
+// them (review #306).
+func TestVocalsSettingsAtOnce(t *testing.T) {
+	ctx := context.Background()
+	t.Cleanup(func() { library.SetVocalThresholds(library.DefaultVocalThresholds) })
+	var vox *vocals.Service
+	s, h := newTestServer(t, func(d *Deps) {
+		vox = &vocals.Service{Lib: d.Library, DB: d.DB, Dir: filepath.Join(t.TempDir(), "models")}
+		d.Vocals = vox
+	})
+	tok := loginToken(t, s, h)
+	a, _ := s.lib.CreateAsset(ctx, library.Asset{SHA256: "s1", Size: 1, Format: "flac", Codec: "flac"})
+	s.lib.MarkVerified(ctx, a.ID, "d-s1")
+	r, err := s.lib.Publish(ctx, a.ID, library.EntryInput{Title: "Song", Artist: "x", Album: "A", AlbumArtist: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.lib.SetVocals(ctx, a.ID, library.VocalScore{Voice: 0.62, Share: 0.62}, vocals.ModelName) // sung below 0.62, not sure above
+	class := func() string {
+		var v library.TrackVocals
+		json.Unmarshal(do(t, h, "GET", "/api/v1/tracks/"+itoa(r.TrackID)+"/vocals", tok, nil).Body.Bytes(), &v)
+		return v.Class
+	}
+	for round := range 30 {
+		if rec := do(t, h, "PUT", "/api/v1/vocals", tok, map[string]any{"lo": 0.30, "hi": 0.60, "album": false}); rec.Code != 200 {
+			t.Fatalf("round %d: %d %s", round, rec.Code, rec.Body)
+		}
+		codes := make(chan int, 2)
+		start := make(chan struct{})
+		for _, change := range []map[string]any{{"album": true}, {"hi": 0.65}} {
+			go func() {
+				<-start
+				codes <- do(t, h, "PUT", "/api/v1/vocals", tok, change).Code
+			}()
+		}
+		close(start)
+		if a, b := <-codes, <-codes; a != 200 || b != 200 {
+			t.Fatalf("round %d: %d %d", round, a, b)
+		}
+		again := &vocals.Service{Lib: s.lib, DB: s.db} // as read at the next start
+		if c := again.Config(ctx); !c.Album || c.Hi != 0.65 || c.Lo != 0.30 {
+			t.Fatalf("round %d: kept %+v", round, c)
+		}
+		if got := class(); got != library.VocalsMaybe {
+			t.Fatalf("round %d: counted as %q by the thresholds before", round, got)
+		}
+	}
+}

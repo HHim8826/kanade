@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -34,19 +35,20 @@ func (s *Server) vocalsState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// setVocals keeps the settings: turned on, the model files are downloaded if need be and the
-// library is scanned.
+// setVocals keeps the settings: those the request names, the others as they are (review #306: two
+// at once both hold). Turned on, the model files are downloaded if need be and the library is
+// scanned.
 func (s *Server) setVocals(w http.ResponseWriter, r *http.Request) {
 	if s.vocals == nil {
 		writeError(w, http.StatusServiceUnavailable, errors.New("vocal detection is not available"))
 		return
 	}
-	c := s.vocals.Config(r.Context())
-	if err := readJSON(r, &c); err != nil {
+	var change json.RawMessage
+	if err := readJSON(r, &change); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.vocals.SetConfig(r.Context(), c); err != nil {
+	if _, err := s.vocals.ChangeConfig(r.Context(), func(c *vocals.Config) error { return json.Unmarshal(change, c) }); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
@@ -83,9 +85,7 @@ func (s *Server) removeVocalModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, errors.New("vocal detection is not available"))
 		return
 	}
-	c := s.vocals.Config(r.Context())
-	c.On = false
-	if err := s.vocals.SetConfig(r.Context(), c); err != nil {
+	if _, err := s.vocals.ChangeConfig(r.Context(), func(c *vocals.Config) error { c.On = false; return nil }); err != nil {
 		s.internal(w, r, err)
 		return
 	}

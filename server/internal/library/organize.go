@@ -2,7 +2,9 @@ package library
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -975,6 +977,59 @@ func (s *Store) RemoveEntries(ctx context.Context, albumID int64, entryIDs []int
 	})
 }
 
+// RemoveAlbum removes every entry of an album, as RemoveEntries, if they are still those members
+// names (AlbumDetail.Members; "" for whatever they are): else nothing is removed and it says
+// ErrChanged (review #305: an album emptied keeps its number, and songs imported again with its
+// name and artist go back to it). It says the songs the entries were of.
+func (s *Store) RemoveAlbum(ctx context.Context, albumID int64, want string) (int64, []int64, error) {
+	title, err := s.name(ctx, "album", albumID)
+	if err != nil {
+		return 0, nil, err
+	}
+	var tracks []int64
+	g, err := s.edit(ctx, SourceUser, fmt.Sprintf("移除專輯「%s」", title), func(e *editor) error {
+		tracks = tracks[:0]
+		return e.removeAlbum(albumID, want, &tracks)
+	})
+	return g, tracks, err
+}
+
+// removeAlbum takes every entry off an album if they are still those want names ("" for whatever
+// they are; else ErrChanged), adding the songs they were of to tracks.
+func (e *editor) removeAlbum(albumID int64, want string, tracks *[]int64) error {
+	entries, err := e.entries(albumID)
+	if err != nil {
+		return err
+	}
+	ids := make([]int64, len(entries))
+	for i, en := range entries {
+		ids[i] = en.ID
+	}
+	if want != "" && members(ids) != want {
+		return ErrChanged
+	}
+	for _, en := range entries {
+		if err := e.removeEntry(en.ID); err != nil {
+			return err
+		}
+		if !slices.Contains(*tracks, en.TrackID) {
+			*tracks = append(*tracks, en.TrackID)
+		}
+	}
+	return nil
+}
+
+// members names a set of entries: their numbers, which are never given again (0053).
+func members(entryIDs []int64) string {
+	ids := slices.Clone(entryIDs)
+	slices.Sort(ids)
+	h := sha256.New()
+	for _, id := range ids {
+		fmt.Fprintf(h, "%d,", id)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
 // OriginalFunc returns what an import made of a track from its saved tags, or nil when there is
 // no import record. The importer provides it.
 type OriginalFunc func(ctx context.Context, trackID int64) (*EntryInput, error)
@@ -1416,12 +1471,6 @@ func (s *Store) targetName(ctx context.Context, target string, id int64, row *st
 }
 
 // ---- permanent deletion ----
-
-// AlbumTrackIDs lists the album's tracks, including those whose file is missing from Drive, which
-// album pages leave out.
-func (s *Store) AlbumTrackIDs(ctx context.Context, albumID int64) ([]int64, error) {
-	return idsTx(ctx, s.db, `SELECT track_id FROM album_entries WHERE album_id = ? GROUP BY track_id ORDER BY min(id)`, albumID)
-}
 
 // DeleteTrack removes a track for good, with its entries, playlist items, favorite, lyrics and
 // plays. Files that no other track uses leave the library; their Drive file IDs are returned so the

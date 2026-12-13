@@ -250,7 +250,8 @@ func (s *Server) removeEntries(w http.ResponseWriter, r *http.Request) {
 // deleteAlbum removes the album (undoable; its songs stay as standalone songs). With ?tracks=1 the
 // songs that are on no other album are then deleted for good and their files go to the trash, with
 // the album's gallery, cover and sidecars (review #247); files other albums share are never touched
-// (plan §8).
+// (plan §8). With ?members (AlbumDetail.Members, as the page asking showed the album), only if its
+// entries are still those: else 409 and nothing is removed (review #305).
 func (s *Server) deleteAlbum(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {
@@ -267,12 +268,7 @@ func (s *Server) deleteAlbum(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, library.ErrNotFound)
 		return
 	}
-	tracks, err := s.lib.AlbumTrackIDs(ctx, id) // with the ones missing from Drive
-	if err != nil {
-		s.internal(w, r, err)
-		return
-	}
-	g, err := s.lib.RemoveEntries(ctx, id, nil)
+	g, tracks, err := s.lib.RemoveAlbum(ctx, id, r.URL.Query().Get("members")) // with the songs missing from Drive
 	if err != nil {
 		s.libError(w, r, err)
 		return

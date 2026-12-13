@@ -135,6 +135,9 @@ async function start() {
 // ---- in the browser ----
 
 const errors = [];
+// Answers a test asks for on purpose (a 404, a 409): Chrome says them in the console.
+const expected = [];
+const meant = (m) => /status of 4\d\d/.test(m.text()) && expected.some((re) => re.test(m.location()?.url || ''));
 
 async function open() {
   const browser = await puppeteer.launch({ executablePath: chrome(), headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
@@ -146,7 +149,7 @@ async function open() {
     body: JSON.stringify({ username: 'demo', password, device: 'webtest', cookie: true }) })).status, password);
   if (status !== 200) throw new Error('login in the browser: ' + status);
   page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
-  page.on('console', (m) => m.type() === 'error' && errors.push(`${page.url()}: ${m.text()}`));
+  page.on('console', (m) => m.type() === 'error' && !meant(m) && errors.push(`${page.url()}: ${m.text()}`));
   return { browser, page };
 }
 
@@ -263,6 +266,20 @@ async function tips(page) {
   const away = await look();
   ok(!hushed.shown.length && tapped.shown.length === 1 && tapped.shown[0].startsWith('每首歌') && tapped.checked === first.checked && tapped.next === first.next && !away.shown.length,
     'Esc hides it; a tap on the ⓘ shows it alone and leaves the switch, a tap elsewhere hides it: ' + JSON.stringify({ hushed: hushed.shown, tapped, away: away.shown }));
+  // #304: a click on a title is a click on its switch, or puts the cursor in its field.
+  const title = await page.evaluateHandle(() => [...document.querySelectorAll('label.toggle-row')].find((l) => l.textContent.includes('無縫播放')).querySelector('.title'));
+  await title.click();
+  await sleep(200);
+  const clicked = await look();
+  await title.click();
+  await sleep(200);
+  const back = await look();
+  const field = await page.evaluateHandle(() => [...document.querySelectorAll('label.num-field')].find((l) => l.textContent.includes('判定為有人聲')).querySelector('.tip-line'));
+  await field.click();
+  await sleep(200);
+  const focused = await page.evaluate(() => document.activeElement?.matches('input[type=number]') && document.activeElement.closest('label').textContent.includes('判定為有人聲'));
+  ok(clicked.checked !== first.checked && back.checked === first.checked && focused,
+    `a click on a title turns its switch, or puts the cursor in its field: ${JSON.stringify({ clicked: clicked.checked, back: back.checked, focused })} (#304)`);
 }
 
 // Vocal detection (v0.3.7): its card in the settings, off; a song said to be talk from its menu
@@ -529,6 +546,131 @@ async function lateAnswers(page, token) {
   picked = await letPick();
   await sleep(1500);
   ok(picked === 1 && !(await page.$('.player-bar:not(.elsewhere)')), 'picked while stopped and cleared: dropped (#297)');
+}
+
+// Pages left open on what changed since, and answers slower than asked for (reviews #303, #305,
+// #309, #312): a dialog left open on an RSS source deleted since, and one added, deletes nothing; on
+// an album whose songs changed since, removes nothing; the vocals settings asked every 3 seconds and
+// answered in 4.4 show what they answer; an album picked at random by a device controlled from
+// here, paused meanwhile, is queued there, not played, nor played here once the control ends.
+async function staleAndRemote(page, token, browser) {
+  const button = (label) => page.evaluate((l) => [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === l).click(), label);
+  const toasts = () => page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' '));
+  expected.push(/\/api\/v1\/rss\/sources\/\d+$/, /\/api\/v1\/albums\/\d+\?members=/);
+  // #303
+  const old = await api('POST', '/rss/sources', { name: 'OldFeed', url: 'https://feeds.example/old', enabled: false }, token);
+  await at(page, 'feeds?tab=sources');
+  await page.evaluate(() => [...document.querySelectorAll('.source-list .task')].find((t) => t.textContent.includes('OldFeed')).querySelector('[aria-label="更多"]').click());
+  await sleep(300);
+  await page.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent.includes('刪除')).click());
+  await sleep(300);
+  await api('DELETE', '/rss/sources/' + old.id, undefined, token);
+  const added = await api('POST', '/rss/sources', { name: 'NewFeed', url: 'https://feeds.example/new', enabled: false }, token);
+  await button('刪除');
+  await sleep(800);
+  const said = await toasts();
+  const left = (await api('GET', '/rss/sources', undefined, token)).map((x) => x.name);
+  ok(added.id !== old.id && left.includes('NewFeed') && said.includes('已經不在了'), `a dialog left open on a source deleted since: ${JSON.stringify({ old: old.id, added: added.id, left, said })} (#303)`);
+  await api('DELETE', '/rss/sources/' + added.id, undefined, token);
+
+  // #305
+  const album = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
+  const before = (await api('GET', '/albums/' + album.id, undefined, token)).entries;
+  await at(page, 'album/' + album.id);
+  await page.evaluate(() => document.querySelector('.album-info .actions [aria-label="更多"]').click());
+  await sleep(300);
+  await page.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent.includes('移除專輯')).click());
+  await sleep(300);
+  const elsewhere = await api('POST', `/albums/${album.id}/remove`, { entries: [before[0].entry_id] }, token); // another page takes a song off it
+  await button('移除');
+  await sleep(800);
+  const told = await toasts();
+  const after = (await api('GET', '/albums/' + album.id, undefined, token)).entries;
+  await api('POST', `/edits/${elsewhere.group}/undo`, undefined, token);
+  ok(after.length === before.length - 1 && told.includes('在別處有了變動'), `removing an album whose songs changed since: ${after.length} of ${before.length} left, ${JSON.stringify(told)} (#305)`);
+  expected.length = 0;
+
+  // #309: the first answer at once, a scan running; then each in 4.4 seconds, the scan done.
+  const real = await api('GET', '/vocals', undefined, token);
+  let asked = 0, out = 0, most = 0;
+  const slow = async (req) => {
+    if (req.isInterceptResolutionHandled()) return;
+    if (req.method() !== 'GET' || !req.url().endsWith('/api/v1/vocals')) return req.continue();
+    const n = ++asked;
+    most = Math.max(most, ++out);
+    const body = JSON.stringify({ ...real, available: true, model: true, config: { ...real.config, on: true },
+      counts: { ...real.counts, unknown: 0, pending: n === 1 ? 2 : 0 }, scan: n === 1 ? { running: true, done: 0 } : { running: false, done: 2 } });
+    if (n > 1) await sleep(4400);
+    out--;
+    req.respond({ status: 200, contentType: 'application/json', body }).catch(() => {});
+  };
+  await page.goto(base + '/app/#/settings?s=playback');
+  await sleep(1000);
+  await page.setRequestInterception(true);
+  page.on('request', slow);
+  await page.reload();
+  await page.waitForSelector('main .page > *', { timeout: 10000 });
+  const card = () => page.evaluate(() => {
+    const c = [...document.querySelectorAll('.section-title')].find((x) => x.firstChild.textContent.trim() === '人聲偵測')?.nextElementSibling;
+    return c ? { running: c.textContent.includes('正在分析'), stop: [...c.querySelectorAll('button')].some((b) => b.textContent.trim() === '停止') } : null;
+  });
+  await sleep(1500);
+  const running = await card();
+  await sleep(14500);
+  const done = await card();
+  page.off('request', slow);
+  await page.setRequestInterception(false);
+  ok(running?.running && running.stop && done && !done.running && !done.stop && asked >= 2 && most === 1,
+    `the vocals settings answered slower than asked, one read at a time: ${JSON.stringify({ running, done, asked, most })} (#309)`);
+
+  // #312: B plays; A controls it.
+  const b = await browser.newPage();
+  await b.setViewport({ width: 1280, height: 900 });
+  b.on('pageerror', (e) => errors.push(`B ${b.url()}: ${e.message}`));
+  b.on('console', (m) => m.type() === 'error' && !meant(m) && errors.push(`B ${b.url()}: ${m.text()}`));
+  const home = (p, t) => p.evaluate((t) => [...document.querySelectorAll('main button')].find((x) => x.textContent.includes(t)).click(), t);
+  const bar = (p) => p.evaluate(() => ({ play: !!document.querySelector('.player-bar [aria-label="播放"]'), pause: !!document.querySelector('.player-bar [aria-label="暫停"]') }));
+  const mod = (p, name) => `import(new URL('${name}', document.querySelector('script[type=module]').src).href)`;
+  await at(b, '');
+  await home(b, '隨便聽一張');
+  await sleep(2500);
+  const bTab = await b.evaluate(`${mod(b, 'presence.js')}.then((m) => m.tab)`);
+  await at(page, '');
+  await page.evaluate(`(async () => {
+    const R = await ${mod(page, 'remote.js')};
+    for (let i = 0; i < 50 && !R.devices.get().list.some((d) => d.player === '${bTab}'); i++) await new Promise((r) => setTimeout(r, 100));
+    R.controlDevice(R.devices.get().list.find((d) => d.player === '${bTab}'));
+  })()`);
+  await sleep(1500);
+  const playingB = await bar(b);
+  const round = async (end) => {
+    const letB = await holding(b, (r) => r.url().includes('/api/v1/albums/random'));
+    await home(page, '隨便聽一張'); // asked of B
+    await sleep(800);
+    const paused = await page.evaluate(() => {
+      const x = document.querySelector('.player-bar [aria-label="暫停"]');
+      x?.click();
+      return !!x;
+    });
+    await sleep(1200);
+    if (end) await page.evaluate(`${mod(page, 'remote.js')}.then((R) => R.endControl())`);
+    await sleep(300);
+    const picked = await letB();
+    await sleep(2500);
+    return { paused, picked, a: await bar(page), aPlaying: await page.evaluate(`${mod(page, 'player.js')}.then((P) => P.player.get().playing)`), b: await bar(b),
+      bQueued: await b.evaluate(`${mod(b, 'player.js')}.then((P) => P.player.get().queue.length)`), said: await toasts() };
+  };
+  const kept = await round(false);
+  await page.evaluate(() => document.querySelector('.player-bar [aria-label="播放"]')?.click()); // B plays again
+  await sleep(1500);
+  const ended = await round(true);
+  ok(playingB.pause && kept.paused && kept.picked === 1 && kept.b.play && !kept.b.pause && kept.a.play && !kept.aPlaying && kept.said.includes('已排入'),
+    `an album picked by a device controlled, paused meanwhile: queued there, not played: ${JSON.stringify({ playingB, kept })} (#312)`);
+  ok(ended.paused && ended.picked === 1 && ended.b.play && !ended.b.pause && !ended.aPlaying,
+    `and the control ended meanwhile: nothing plays, there or here: ${JSON.stringify(ended)} (#312)`);
+  await b.evaluate(`${mod(b, 'player.js')}.then((P) => P.pause())`);
+  await b.close();
+  await at(page, '');
 }
 
 // A page left open offers a new release when it is looked at again, and only a new one; a backup
@@ -985,6 +1127,7 @@ try {
   await tips(o.page);
   await songInfo(o.page, token);
   await lateAnswers(o.page, token);
+  await staleAndRemote(o.page, token, o.browser);
   await leftOpen(o.page);
   await flows(o.page, token);
   await second(o.page, token);

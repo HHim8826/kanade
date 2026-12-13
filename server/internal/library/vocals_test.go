@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -156,8 +157,14 @@ func TestVocals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c != (VocalCounts{Yes: 1, No: 2, Maybe: 1, Talk: 1, Unknown: 1}) {
+	if c != (VocalCounts{Yes: 1, No: 2, Maybe: 1, Talk: 1, Unknown: 1, Pending: 1}) {
 		t.Errorf("counts %+v", c)
+	}
+	// A model of now that has not analyzed them: the songs go by the scores before, and the files
+	// are left to analyze all the same, as many as a scan analyzes (review #310).
+	c, err = s.VocalCounts(ctx, "m2")
+	if err != nil || c.Unknown != 1 || c.Pending != 6 {
+		t.Errorf("counts by another model: %+v %v", c, err)
 	}
 }
 
@@ -464,6 +471,49 @@ func TestVocalsByTheRules(t *testing.T) {
 		if th.Album && byAlbum == 0 {
 			t.Error("no song went by its album: the test tells nothing of it")
 		}
+		// Asked for the whole library at once (a smart playlist), and for some songs (review #308),
+		// the same.
+		for _, class := range []string{VocalsYes, VocalsNo, VocalsMaybe, VocalsTalk} {
+			list, _, err := s.SmartTracks(ctx, Rules{Match: "all", Conditions: []Condition{{Field: "vocals", Op: "is", Value: class}}, Sort: "album"}, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[int64]bool{}
+			for _, it := range list {
+				got[it.ID] = true
+			}
+			for _, so := range songs {
+				if w := strings.HasPrefix(want(so), class+":"); got[so.id] != w {
+					t.Errorf("album %v, all at once: song %d is %s, %s: %v", th.Album, so.id, want(so), class, got[so.id])
+				}
+			}
+		}
+		var some []int64
+		var w VocalCounts
+		for i, so := range songs {
+			if i%7 != 0 || so.kind != "music" {
+				continue
+			}
+			some = append(some, so.id)
+			switch c, _, _ := strings.Cut(want(so), ":"); c {
+			case VocalsYes:
+				w.Yes++
+			case VocalsNo:
+				w.No++
+			case VocalsMaybe:
+				w.Maybe++
+			case VocalsTalk:
+				w.Talk++
+			default:
+				w.Unknown++
+			}
+			if so.mark != "" {
+				w.Set++
+			}
+		}
+		if c, err := s.TracksVocalCounts(ctx, some); err != nil || c != w {
+			t.Errorf("album %v, some songs: %+v %v, want %+v", th.Album, c, err, w)
+		}
 	}
 }
 
@@ -518,6 +568,27 @@ func BenchmarkVocalsBigAlbum(b *testing.B) {
 	b.Run("counts", func(b *testing.B) {
 		for b.Loop() {
 			if _, err := s.VocalCounts(ctx, "m"); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	// One song, not sure, of an album of twelve, and that album's songs: only their album is looked
+	// at, not the library's (review #308).
+	one := int64(big + 3)
+	b.Run("one", func(b *testing.B) {
+		for b.Loop() {
+			if v, err := s.TrackVocals(ctx, one); err != nil || v.Class+":"+v.By != "maybe:model" {
+				b.Fatal(v, err)
+			}
+		}
+	})
+	b.Run("album", func(b *testing.B) {
+		var ids []int64
+		for id := int64(big + 1); id <= big+12; id++ {
+			ids = append(ids, id)
+		}
+		for b.Loop() {
+			if _, err := s.TracksVocalCounts(ctx, ids); err != nil {
 				b.Fatal(err)
 			}
 		}

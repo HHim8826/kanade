@@ -23,6 +23,7 @@ var Ops = map[string]bool{
 	"toggle": true, "play": true, "pause": true, "next": true, "prev": true, "seek": true, "seekBy": true, "volume": true, "volumeBy": true,
 	"mute": true, "mode": true,
 	"jump": true, "enqueue": true, "playNext": true, "playQueue": true, "shuffle": true, "smart": true, "snapshot": true, "release": true,
+	"album": true, // an album at random, picked on the device that plays it (review #312)
 }
 
 var (

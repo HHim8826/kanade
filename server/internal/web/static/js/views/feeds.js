@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
 import { go, href } from '../router.js';
 import { Dialog, Empty, ErrorBox, Icon, IconButton, PageTitle, Spinner, fmtBytes, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
+import { GONE, gone } from './organize.js';
 
 // RSS sources of torrents (P2-5): items from the feeds, rules, automatic download.
 
@@ -173,9 +174,10 @@ function SourceList({ sources, reload }) {
       <button class="btn text" onClick=${close}>取消</button>
       <button class="btn filled danger" onClick=${async () => {
         try {
-          await api('DELETE', '/rss/sources/' + s.id);
+          const r = await api('DELETE', '/rss/sources/' + s.id).catch(gone);
           close();
-          toast(`已刪除「${s.name}」`);
+          // its number is not given to another (review #303): gone, nothing else was deleted
+          toast(r === GONE ? `「${s.name}」已經不在了（在別處刪除了）` : `已刪除「${s.name}」`);
           reload();
         } catch (e) {
           toast(e.message, 'error');

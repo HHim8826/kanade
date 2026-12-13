@@ -313,11 +313,8 @@ func TestMissingTrackCanBeEditedAndDeleted(t *testing.T) {
 		t.Fatalf("kept track: %+v", tr)
 	}
 	album := albumOf(t, s, lost.EntryID)
-	if d, _ := s.Album(ctx, album); len(d.Entries) != 1 {
-		t.Fatalf("album page shows %d entries", len(d.Entries))
-	}
-	if ids, err := s.AlbumTrackIDs(ctx, album); err != nil || len(ids) != 2 {
-		t.Fatalf("album tracks %v %v", ids, err)
+	if d, _ := s.Album(ctx, album); len(d.Entries) != 1 || d.Members != members([]int64{kept.EntryID, lost.EntryID}) {
+		t.Fatalf("album page shows %d entries, members %s", len(d.Entries), d.Members)
 	}
 	if files, err := s.DeleteTrack(ctx, lost.TrackID); err != nil || len(files) != 1 {
 		t.Fatalf("delete: %v %v", files, err)
