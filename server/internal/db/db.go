@@ -11,9 +11,12 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"testing"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -30,6 +33,49 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 // OpenVersion is Open with the migrations up to version only: a database as an older Kanade left
 // it, for tests of upgrading.
 func OpenVersion(ctx context.Context, path string, version int) (*sql.DB, error) {
+	if version >= Latest() && testing.Testing() {
+		fromTemplate(ctx, path)
+	}
+	return open(ctx, path, version)
+}
+
+// template is, in a test binary, a database all the migrations made, copied for each new one: under
+// the race detector, migrating one takes seconds, and a package's tests make a hundred. The program
+// itself migrates every database; so do tests of upgrading (OpenVersion of an older schema).
+var template struct {
+	once sync.Once
+	data []byte
+}
+
+// fromTemplate puts the template at path when nothing is there. Without a template, the database
+// is migrated as ever.
+func fromTemplate(ctx context.Context, path string) {
+	if st, err := os.Stat(path); err == nil && st.Size() > 0 || err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	template.once.Do(func() {
+		dir, err := os.MkdirTemp("", "kanade-db-template-")
+		if err != nil {
+			return
+		}
+		defer os.RemoveAll(dir)
+		p := filepath.Join(dir, "db.sqlite")
+		d, err := open(ctx, p, 1<<30)
+		if err != nil {
+			return
+		}
+		_, err = d.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+		if cerr := d.Close(); err != nil || cerr != nil {
+			return
+		}
+		template.data, _ = os.ReadFile(p)
+	})
+	if template.data != nil {
+		os.WriteFile(path, template.data, 0o600)
+	}
+}
+
+func open(ctx context.Context, path string, version int) (*sql.DB, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err

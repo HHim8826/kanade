@@ -234,3 +234,37 @@ func TestRadioVersions(t *testing.T) {
 		t.Errorf("no import: %s", kind)
 	}
 }
+
+// A test binary copies one database the migrations made for each new one: each is the latest
+// schema, and its own.
+func TestFromTemplate(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	var dbs []*sql.DB
+	for _, name := range []string{"a.sqlite", "b.sqlite"} {
+		d, err := Open(ctx, filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		dbs = append(dbs, d)
+	}
+	if template.data == nil {
+		t.Fatal("no template")
+	}
+	for _, d := range dbs {
+		var v int
+		if err := d.QueryRowContext(ctx, `SELECT max(version) FROM schema_migrations`).Scan(&v); err != nil || v != Latest() {
+			t.Fatalf("schema %d, %v", v, err)
+		}
+	}
+	if err := SetSetting(ctx, dbs[0], "only_a", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := GetSetting(ctx, dbs[1], "only_a"); err != nil || v != "" {
+		t.Fatalf("shared: %q %v", v, err)
+	}
+	if st, err := os.Stat(filepath.Join(dir, "a.sqlite")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v %v", st, err)
+	}
+}

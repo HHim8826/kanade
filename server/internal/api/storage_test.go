@@ -164,10 +164,18 @@ func TestStorageSource(t *testing.T) {
 	if rec := do(t, h, "POST", "/api/v1/storage/1/scan", token, nil); rec.Code != http.StatusAccepted {
 		t.Fatalf("scan: %d %s", rec.Code, rec.Body)
 	}
+	albums := func(query string) string {
+		rec := do(t, h, "GET", "/api/v1/albums?"+query, token, nil)
+		if rec.Code != 200 {
+			return fmt.Sprint(rec.Code)
+		}
+		return fmt.Sprint(len(decode[[]library.AlbumSummary](t, rec.Body)))
+	}
+	// The file is counted once the scan records it; its song and album come with the import after.
 	var st storeInfo
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		v := decode[storageView](t, do(t, h, "GET", "/api/v1/storage", token, nil).Body)
-		if st = v.Stores[0]; !st.Running && st.Use.Songs == 1 {
+		if st = v.Stores[0]; !st.Running && st.Use.Songs == 1 && albums("") == "1" {
 			break
 		}
 	}
@@ -177,13 +185,6 @@ func TestStorageSource(t *testing.T) {
 		t.Fatalf("scanned: %+v %s", st, st.Scan)
 	}
 	// The album is in the source's category, and listed by where its files are.
-	albums := func(query string) string {
-		rec := do(t, h, "GET", "/api/v1/albums?"+query, token, nil)
-		if rec.Code != 200 {
-			return fmt.Sprint(rec.Code)
-		}
-		return fmt.Sprint(len(decode[[]library.AlbumSummary](t, rec.Body)))
-	}
 	for query, want := range map[string]string{"": "1", "place=1": "1", "place=drive": "0", "category=" + fmt.Sprint(cat.ID): "1",
 		"place=2": "400", "place=local:1": "400"} {
 		if got := albums(query); got != want {
