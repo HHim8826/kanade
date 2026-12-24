@@ -785,7 +785,7 @@ async function yearPicture(page, token) {
   for (let day = 0; day < 365; day++) {
     if (day % 7 === 3) continue; // no run longer than six days
     const noon = Date.UTC(year, 0, 1 + day, 12);
-    plays.forEach(([t, a, n], i) => (day * 5 + i) % 6 < n && add.run(noon + i * 900_000, song(t), album(a), Math.round(900_000 * (0.4 + 0.6 * Math.abs(Math.sin(day / 40)))), 3));
+    plays.forEach(([t, a, n], i) => (day * 5 + i) % 6 < n && add.run(noon + i * 900_000, song(t), album(a), Math.round(900_000 * (0.4 + 0.6 * Math.abs(Math.sin(day / 40)))), 1));
   }
   db.close();
   const open = () => page.evaluate(() => [...document.querySelectorAll('.heat-line .btn')].at(-1).click());
