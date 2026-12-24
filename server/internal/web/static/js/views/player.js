@@ -23,7 +23,7 @@ const open = (v) => player.set({ nowPlayingOpen: v });
 
 // The queue / lyrics choice survives closing the full-screen player.
 const panel = createStore({ tab: 'queue' });
-const openTab = (tab) => {
+export const openTab = (tab) => {
   panel.set({ tab });
   open(true);
 };

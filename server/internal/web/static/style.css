@@ -684,6 +684,11 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .stats-section .section-head { display: flex; align-items: center; gap: 4px; }
 .stats-section .year { font-weight: 600; min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; }
 .icon-btn.flip .icon { transform: scaleX(-1); }
+.heat-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 8px; }
+.heat-line .sub { flex: 1 1 260px; margin: 0; }
+/* The picture of a year keeps its place while it is drawn. */
+.year-card { display: grid; place-items: center; width: min(100%, 48svh); aspect-ratio: 4 / 5; margin: 0 auto; border-radius: 16px; overflow: hidden; background: var(--surface-container-high); }
+.year-card img { display: block; width: 100%; height: 100%; }
 .refreshing { opacity: .55; transition: opacity .2s; }
 .stat-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 12px; margin: 8px 0 16px; }
 .stat-tile .sub i { font-style: normal; }
@@ -950,6 +955,10 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .avatar.best-pic { border-radius: 50%; }
 .row-pic { width: 48px; height: 48px; flex: none; border-radius: var(--radius-s); object-fit: cover; }
 .row-pic.placeholder { display: grid; place-items: center; }
+/* A song found by its lyrics: the line, the words searched for marked, and where it is sung. */
+.lyric-hit .title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.lyric-hit mark { background: none; color: var(--primary); font-weight: 700; }
+.lyric-at { display: inline-flex; align-items: center; gap: 2px; flex: none; font-variant-numeric: tabular-nums; }
 .past-search { display: flex; align-items: center; gap: 4px; }
 .past-search .row { flex: 1; min-width: 0; }
 .past-search .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -165,8 +165,13 @@ func (s *Server) artists(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
-	res, err := s.lib.Search(r.Context(), r.URL.Query().Get("q"), 50)
+	q := r.URL.Query().Get("q")
+	res, err := s.lib.Search(r.Context(), q, 50)
 	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	if res.Lyrics, err = s.lib.SearchLyrics(r.Context(), q, 30); err != nil {
 		s.internal(w, r, err)
 		return
 	}

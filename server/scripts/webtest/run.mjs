@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 
@@ -157,6 +158,13 @@ async function open() {
 }
 
 const look = (page, theme, mode, style = 'classic') => page.evaluate((t) => localStorage.setItem('kanade.theme', JSON.stringify(t)), { look: style, theme, mode });
+
+// picture keeps what the page shows now, where pictures are asked for (PICTURES, a directory).
+async function picture(page, name) {
+  if (!process.env.PICTURES) return;
+  fs.mkdirSync(process.env.PICTURES, { recursive: true });
+  await page.screenshot({ path: path.join(process.env.PICTURES, name + '.png') });
+}
 
 async function at(page, route) {
   await page.goto(base + '/app/#/' + route);
@@ -732,6 +740,111 @@ async function leftOpen(page) {
   ok((await texts(page, '.toast')).some((t) => t.includes('refused for the test')), 'and says why');
 }
 
+// A song found by a line of its lyrics, and played from there.
+async function byLyrics(page) {
+  await look(page, 'violet', 'dark', 'neural');
+  const found = async (q) => {
+    await at(page, 'search?q=' + encodeURIComponent(q));
+    return page.evaluate(() => [...document.querySelectorAll('.lyric-hit')].map((b) => [b.querySelector('mark')?.textContent, b.querySelector('.title').textContent,
+      b.querySelector('.track-text .sub').textContent, b.querySelector('.lyric-at')?.textContent].join('|')));
+  };
+  const none = await found('wi');
+  ok(none.length === 0, 'two Latin letters are not looked for in lyrics: ' + JSON.stringify(none));
+  const hits = await found('ＷＩＮＤＯＷ of');
+  ok(hits.length === 1 && hits[0] === 'window of|A window of rain|Paper Window · Nao Ito|0:02', 'a song is found by a line of its lyrics: ' + JSON.stringify(hits));
+  await picture(page, 'neural-search-lyrics');
+  const played = await page.evaluate(async () => {
+    document.querySelector('.lyric-hit').click();
+    const t0 = performance.now();
+    let title = '', first = 0, reached = 0; // the line before is there for a moment: it starts a little early
+    while (!reached && performance.now() - t0 < 6000) {
+      await new Promise((r) => requestAnimationFrame(r));
+      if (!document.querySelector('.player-bar.playing')) continue;
+      title = document.querySelector('.now-playing .np-title')?.textContent;
+      first ||= performance.now();
+      if (document.querySelector('.now-playing .lyrics li.now')?.textContent.trim() === 'A window of rain') reached = Math.round(performance.now() - first) || 1;
+    }
+    return { title, reached };
+  });
+  ok(played.title === 'Paper Window' && played.reached && played.reached < 1500, 'and plays from that line, the lyrics open: ' + JSON.stringify(played));
+  await page.keyboard.press('Escape');
+  await sleep(500);
+}
+
+// The picture of a year: a year of listening, put into the server's own database, as an image to
+// download; one that could not be made says so and is made on a second try.
+async function yearPicture(page, token) {
+  const year = new Date().getFullYear() - 1;
+  const songs = await api('GET', '/tracks?limit=50', undefined, token);
+  const list = await api('GET', '/albums?limit=50', undefined, token);
+  const song = (title) => songs.find((t) => t.title === title).id, album = (title) => list.find((a) => a.title === title).id;
+  const db = new DatabaseSync(path.join(data, 'db.sqlite'));
+  db.exec('PRAGMA busy_timeout = 5000');
+  const add = db.prepare("INSERT INTO listening (bucket, track_id, album_id, kind, ms, counted) VALUES (?, ?, ?, 'music', ?, ?)");
+  const plays = [['Morning Tide', 'Harbor Lights', 5], ['Lantern Road', 'Harbor Lights', 4], ['Paper Window', 'Quiet Rooms', 3], ['Stairwell', 'Quiet Rooms', 1]];
+  for (let day = 0; day < 365; day++) {
+    if (day % 7 === 3) continue; // no run longer than six days
+    const noon = Date.UTC(year, 0, 1 + day, 12);
+    plays.forEach(([t, a, n], i) => (day * 5 + i) % 6 < n && add.run(noon + i * 900_000, song(t), album(a), Math.round(900_000 * (0.4 + 0.6 * Math.abs(Math.sin(day / 40)))), 3));
+  }
+  db.close();
+  const open = () => page.evaluate(() => [...document.querySelectorAll('.heat-line .btn')].at(-1).click());
+  const made = () => page.waitForSelector('.year-card img', { timeout: 10000 }).then(() => page.evaluate(async () => {
+    const i = document.querySelector('.year-card img'), a = document.querySelector('.dialog a[download]');
+    await i.decode();
+    const bytes = new Uint8Array(await (await fetch(i.src)).arrayBuffer());
+    let s = '';
+    for (const b of bytes) s += String.fromCharCode(b);
+    return { size: `${i.naturalWidth}x${i.naturalHeight}`, alt: i.alt, name: a.download, same: a.href === i.src, png: btoa(s) };
+  }));
+  for (const style of ['classic', 'material', 'neural']) {
+    await look(page, 'violet', 'dark', style);
+    await at(page, 'me/stats');
+    await picture(page, `${style}-stats-year`);
+    await page.click('.stats-section .icon-btn[aria-label="前一年"]');
+    await sleep(800);
+    await open();
+    const { png, ...m } = await made();
+    ok(m.size === '1080x1350' && m.name === `${year}.png` && m.same && m.alt.startsWith(`${year} 年共聽了 `) && m.alt.includes('最常聽的專輯：Harbor Lights。')
+      && m.alt.includes('最常聽的歌：Morning Tide、Lantern Road、Paper Window、Stairwell。'), `${style}: a picture of ${year}: ${JSON.stringify(m)}`);
+    await sleep(500);
+    await picture(page, `${style}-year-dialog`);
+    if (style === 'neural' && process.env.PICTURES) fs.writeFileSync(path.join(process.env.PICTURES, 'year-card.png'), Buffer.from(png, 'base64'));
+    await page.evaluate(axeSrc);
+    const v = await page.evaluate(async () => (await axe.run('[role=dialog]', { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((x) => x.id));
+    ok(v.length === 0, `${style}: its dialog passes axe-core ${v.join(',')}`);
+    await page.keyboard.press('Escape');
+    await sleep(500);
+  }
+  await page.evaluate(() => {
+    const real = window.fetch;
+    let once = true;
+    window.fetch = (u, o) => {
+      if (!once || !String(u).includes('/stats/top')) return real(u, o);
+      once = false;
+      return Promise.resolve(new Response('{"error":"not now"}', { status: 500, headers: { 'Content-Type': 'application/json' } }));
+    };
+  });
+  await open();
+  await page.waitForSelector('.year-card .error-box');
+  const wrong = await page.evaluate(() => ({ said: document.querySelector('.year-card').textContent, off: document.querySelector('.dialog a[download]').classList.contains('disabled') }));
+  await page.evaluate(() => document.querySelector('.year-card .error-box button').click());
+  const again = await made();
+  ok(wrong.off && wrong.said.includes('not now') && again.size === '1080x1350', `a picture that could not be made says so, and is on a second try: ${wrong.said}`);
+  await page.keyboard.press('Escape');
+  await page.setViewport({ width: 390, height: 844 });
+  await at(page, 'me/stats');
+  await page.click('.stats-section .icon-btn[aria-label="前一年"]');
+  await sleep(800);
+  await page.evaluate(() => document.querySelector('.heat-line').scrollIntoView({ block: 'center' }));
+  await picture(page, 'neural-stats-phone');
+  await open();
+  await made();
+  await sleep(500);
+  await picture(page, 'neural-year-phone');
+  await page.setViewport({ width: 1280, height: 900 });
+}
+
 // The flows of the UI review (2026-11-16): back to a page where it was left, a phone's album page
 // and player bar, a dialog with something typed in it, the menus, and a finished import.
 async function flows(page, token) {
@@ -1045,7 +1158,7 @@ async function still(page, token, width, style = 'classic') {
     po.disconnect();
     return { moved, spun };
   }, route);
-  const sweep = ['', 'library/albums', 'library/artists', 'library/tracks', 'search?q=Tide', 'album/' + albums[0].id, 'artist/' + mika.id,
+  const sweep = ['', 'library/albums', 'library/artists', 'library/tracks', 'search?q=Tide', 'search?q=window', 'album/' + albums[0].id, 'artist/' + mika.id,
     'playlist/' + pl.id, 'category/' + cat.id, 'me/history', 'me/stats', 'organize', 'splits', 'same', 'missing', 'edits', 'tasks', 'feeds',
     'settings?s=linked', 'settings?s=playback'];
   await page.setViewport({ width, height: 900 });
@@ -1260,10 +1373,8 @@ async function motion(page, token) {
 // With PICTURES set to a folder, what the looks are like: the home page as it flows, the settings, and
 // a page of Material's halfway in. CI keeps them with the run, to look at.
 async function pictures(page, token) {
-  const dir = process.env.PICTURES;
-  if (!dir) return;
-  fs.mkdirSync(dir, { recursive: true });
-  const take = (name) => page.screenshot({ path: path.join(dir, name + '.png') });
+  if (!process.env.PICTURES) return;
+  const take = (name) => picture(page, name);
   const album = (await api('GET', '/albums?limit=50', undefined, token)).find((a) => a.title === 'Harbor Lights');
   const play = async () => {
     await at(page, 'album/' + album.id);
@@ -1589,7 +1700,7 @@ async function keyboard(page) {
   ok(ph.length > 0 && ph.every((x) => x === 'true'), 'cover placeholders are hidden from screen readers');
 }
 
-const routes = ['@np', '', 'library/albums', 'library/artists', 'library/tracks', '@album', '@artist', 'splits', 'same', 'search?q=Tide', 'search',
+const routes = ['@np', '', 'library/albums', 'library/artists', 'library/tracks', '@album', '@artist', 'splits', 'same', 'search?q=Tide', 'search?q=window', 'search',
   'me/playlists', 'me/stats', 'me/history', 'settings', 'settings?s=playback', 'settings?s=storage', 'settings?s=look', 'feeds', 'works', 'edits',
   'organize', 'tasks']; // the player first: the history and the statistics have its song
 
@@ -1640,6 +1751,8 @@ const parts = {
     await songInfo(page, token);
     await lateAnswers(page, token);
     await leftOpen(page);
+    await byLyrics(page);
+    await yearPicture(page, token);
   },
   flows: async ({ page, browser }, token) => {
     await divide(token);

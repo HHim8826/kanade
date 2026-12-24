@@ -22,6 +22,9 @@ type Store struct {
 	medianMu sync.Mutex
 	median   *float64  // the measured files' median loudness, as last worked out
 	medianAt time.Time // when (review #146)
+
+	lyricMu   sync.Mutex
+	lyricKeys map[int64]lyricKeys // the lyrics as searched, by track (lyricsearch.go)
 }
 
 func New(d *sql.DB) *Store { return &Store{db: d} }

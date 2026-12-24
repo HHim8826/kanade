@@ -548,7 +548,8 @@ type SearchResult struct {
 	Tracks  []TrackItem    `json:"tracks"`
 	Albums  []AlbumSummary `json:"albums"`
 	Artists []Artist       `json:"artists"`
-	Works   []Work         `json:"works"` // linked works by name (review #94)
+	Works   []Work         `json:"works"`  // linked works by name (review #94)
+	Lyrics  []LyricHit     `json:"lyrics"` // songs by a line of their lyrics (SearchLyrics)
 }
 
 // Search matches a substring of titles and names. The trigram index serves queries of three

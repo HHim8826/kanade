@@ -10,8 +10,8 @@ const FPS = 40;
 const GAP = 7; // px between dots
 const LEVELS = 12; // how many brightnesses there are: the dots of one are drawn at once
 
-// draw draws one moment (t, seconds) of the cloth, w by h pixels, in the canvas's fill colour.
-function draw(g, w, h, t) {
+// drawDots draws one moment (t, seconds) of the cloth, w by h pixels, in the canvas's fill colour.
+export function drawDots(g, w, h, t) {
   const levels = Array.from({ length: LEVELS }, () => new Path2D());
   for (let y = -GAP; y < h + GAP; y += GAP) {
     for (let x = w * 0.34; x < w + GAP; x += GAP) {
@@ -30,11 +30,11 @@ function draw(g, w, h, t) {
       levels[level].arc(px, py, r, 0, 7);
     }
   }
-  g.clearRect(0, 0, w, h);
   levels.forEach((p, i) => {
     g.globalAlpha = (i + 1) / LEVELS;
     g.fill(p);
   });
+  g.globalAlpha = 1;
 }
 
 export function Dots({ on }) {
@@ -47,7 +47,8 @@ export function Dots({ on }) {
     let w = 0, h = 0, frame = 0, last = 0, seen = true;
     const paint = () => {
       g.fillStyle = getComputedStyle(el).color;
-      draw(g, w, h, at.current);
+      g.clearRect(0, 0, w, h);
+      drawDots(g, w, h, at.current);
     };
     const fit = () => {
       const k = Math.min(devicePixelRatio || 1, 2);

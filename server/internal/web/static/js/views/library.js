@@ -20,6 +20,7 @@ import { addDownload } from './tasks.js';
 import { viewCover } from './coverview.js';
 import { moveFiles } from './moves.js';
 import { vocalsBatch } from './vocals.js';
+import { openTab } from './player.js';
 import { AlbumGallery, openGallery, uploadImages } from './gallery.js';
 import { changeCover, editAlbum, editArtistAliases, folderAlbums, mergeArtist, identifyAlbum, mergeAlbum, removeAlbum, removeFromAlbum, renameArtist,
   restoreAlbum, splitAlbum, useLibRev, vgmdbAlbum } from './organize.js';
@@ -608,7 +609,7 @@ export function openSearch() {
 }
 
 // A result's links and songs, in the order shown: the arrows go through them (review 2.8).
-const RESULT = '.search-results :is(a.row, a.card, .track-main)';
+const RESULT = '.search-results :is(a.row, a.card, .track-main, .lyric-hit)';
 const fold = (t) => (t || '').normalize('NFKC').toLowerCase().replace(/[\s・･·]+/g, '');
 
 // bestOf is the artist, album or work named just as searched (or starting so), shown first.
@@ -659,6 +660,39 @@ const workRows = (list) => html`<ul class="list">${list.map((w) => html`<li key=
   <span class="grow track-text"><span class="title">${w.name}</span>
     <span class="sub">${[w.name_cn, w.albums && `${w.albums} 張專輯`, w.tracks && `${w.tracks} 首歌`].filter(Boolean).join(' · ')}</span></span></a></li>`)}</ul>`;
 
+// Songs found by a line of their lyrics: the line with the words marked, and played from there.
+// foldChar is a character as the server searches it (Normalize): width, case, katakana and
+// hiragana aside, spaces and symbols dropped.
+const foldChar = (c) => c.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
+  .replace(/[ァ-ヶヽヾ]/g, (k) => String.fromCharCode(k.charCodeAt(0) - 0x60));
+function marked(line, q) {
+  const words = [...q].map(foldChar).join(''), from = [];
+  let text = '', at = 0;
+  for (const c of line) {
+    const f = foldChar(c);
+    for (let i = 0; i < f.length; i++) from.push([at, at + c.length]);
+    text += f;
+    at += c.length;
+  }
+  const i = words ? text.indexOf(words) : -1;
+  if (i < 0) return line;
+  const a = from[i][0], b = from[i + words.length - 1][1];
+  return html`${line.slice(0, a)}<mark>${line.slice(a, b)}</mark>${line.slice(b)}`;
+}
+function playFromLine(hit) {
+  const item = fromTrack(hit.track);
+  playQueue([hit.at_ms >= 0 ? { ...item, resumeMs: Math.max(hit.at_ms - 300, 0) } : item], 0);
+  if (!control.get().target) openTab('lyrics');
+}
+const lyricRows = (q) => (list) => html`<ul class="list">${list.map((h) => html`<li key=${h.track.id}>
+  <button class="row plain wide lyric-hit" onClick=${() => playFromLine(h)}
+    aria-label=${`「${h.line}」：${h.track.title}，${h.track.artist || '未知歌手'}，${h.at_ms < 0 ? '從頭播放' : `從 ${fmtTime(h.at_ms)} 播放`}`}>
+    <${Cover} id=${h.track.cover_id} size=${96} className="row-pic" />
+    <span class="grow track-text"><span class="title">${marked(h.line, q)}</span>
+      <span class="sub">${[h.track.title, h.track.artist].filter(Boolean).join(' · ')}</span></span>
+    ${h.at_ms >= 0 && html`<span class="lyric-at sub"><${Icon} name="play" size=${18} />${fmtTime(h.at_ms)}</span>`}
+  </button></li>`)}</ul>`;
+
 // Search keeps its words in the address (#/search?q=…), so coming back from a result finds them
 // and their results again; an error is for the search that made it (review #164). The results come
 // in kinds, a few of each, the best one first (review 2.8).
@@ -688,7 +722,7 @@ export function Search() {
   }, [q]);
   const term = q.trim();
   const shown = term && result ? result : null;
-  const nothing = shown && !shown.tracks.length && !shown.albums.length && !shown.artists.length && !(shown.works || []).length;
+  const nothing = shown && !shown.tracks.length && !shown.albums.length && !shown.artists.length && !(shown.works || []).length && !(shown.lyrics || []).length;
   const best = shown && bestOf(shown, shown.q);
   const remember = () => {
     rememberSearch(term);
@@ -720,7 +754,7 @@ export function Search() {
     <h1 class="page-title">搜尋</h1>
     <label class="search-field">
       <${Icon} name="search" />
-      <input type="search" ref=${box} placeholder="歌名、歌手、專輯、作品" aria-label="搜尋歌名、歌手、專輯、作品" value=${q}
+      <input type="search" ref=${box} placeholder="歌名、歌手、專輯、作品、歌詞" aria-label="搜尋歌名、歌手、專輯、作品、歌詞" value=${q}
         onInput=${(e) => setQ(e.target.value)} aria-keyshortcuts="/ Control+K" />
     </label>
     <${ErrorBox} error=${error} />
@@ -731,14 +765,15 @@ export function Search() {
         <button class="row plain wide" onClick=${() => { setQ(p); box.current && box.current.focus(); }}><${Icon} name="history" /><span class="grow">${p}</span></button>
         <${IconButton} icon="close" label=${`從最近搜尋移除「${p}」`} onClick=${() => { const left = past.filter((x) => x !== p); keepSearches(left); setPast(left); }} />
       </li>`)}</ul></section>`}
-    ${!term && !past.length && html`<p class="hint">輸入歌名、歌手、專輯或作品的一部分。在其他頁按 <kbd>/</kbd> 或 <kbd>Ctrl</kbd> + <kbd>K</kbd> 也會來到這裡。</p>`}
+    ${!term && !past.length && html`<p class="hint">輸入歌名、歌手、專輯或作品的一部分，或記得的一句歌詞。在其他頁按 <kbd>/</kbd> 或 <kbd>Ctrl</kbd> + <kbd>K</kbd> 也會來到這裡。</p>`}
     ${nothing && html`<${Empty} icon="search">找不到「${shown.q}」<//>`}
-    ${shown && html`<div class="search-results" key=${shown.q} onClick=${(e) => e.target.closest('a[href], .track-main') && remember()}>
+    ${shown && html`<div class="search-results" key=${shown.q} onClick=${(e) => e.target.closest('a[href], .track-main, .lyric-hit') && remember()}>
       ${best && html`<${BestResult} best=${best} />`}
       <${Group} title="歌曲" items=${shown.tracks}>${(list) => html`<${TrackList} items=${list.map(fromTrack)} showAlbum />`}<//>
       <${Group} title="歌手" items=${shown.artists}>${artistRows}<//>
       <${Group} title="專輯" items=${shown.albums}>${albumRows}<//>
       <${Group} title="作品" items=${shown.works || []}>${workRows}<//>
+      <${Group} title="歌詞" items=${shown.lyrics || []}>${lyricRows(shown.q)}<//>
     </div>`}
     ${/* Under the results, once they are in: before them it stood at the top and they pushed it down. */ ''}
     ${term && (shown || error) && html`<div class="actions"><a class="btn text" href=${href('feeds?q=' + encodeURIComponent(term))}><${Icon} name="download" />在 RSS 資源中找「${term}」</a></div>`}

@@ -4,6 +4,7 @@ import { fromTrack, playQueue } from '../player.js';
 import { href, keepInAddress, parseHash } from '../router.js';
 import { Cover, Dialog, Empty, ErrorBox, Icon, IconButton, Spinner, html, radioKeys, showDialog, toast, useLoad } from '../ui.js';
 import { useRunner } from './organize.js';
+import { showYearCard } from './yearcard.js';
 
 // My listening (review #93): how long was listened each day of the year (a heat map), today, this
 // week, month and year, what was listened to most, and when. Times are what was really heard; a
@@ -215,8 +216,9 @@ function Heatmap({ q, today, rev }) {
       <span class="year">${year}</span>
       <${IconButton} icon="back" label="後一年" className="flip" disabled=${year >= thisYear} onClick=${() => toYear(year + 1)} />
     </div>
-    <p class="sub">${data.data ? `${year} 年共聽了 ${fmtDur(total)}，${data.data.days.filter((d) => d.ms >= 60_000).length} 天有聽。` : '\u00a0'}
+    <div class="heat-line"><p class="sub">${data.data ? `${year} 年共聽了 ${fmtDur(total)}，${data.data.days.filter((d) => d.ms >= 60_000).length} 天有聽。` : '\u00a0'}
       ${data.data && data.data.estimated_until ? `${data.data.estimated_until} 以前的時間是從舊的播放紀錄推算的（每次播放從最後回報往前算），跨午夜的部分可能歸錯日子。` : ''}</p>
+      <button class="btn tonal" disabled=${!total} onClick=${() => showYearCard(year, q, today)}><${Icon} name="image" />${year} 年回顧圖卡</button></div>
     ${data.error && html`<${ErrorBox} error=${data.error} onRetry=${data.reload} />`}
     <div class="heat-area" ref=${area}>
     <div class=${'heat-wrap' + (data.loading ? ' refreshing' : '')} ref=${grid} onScroll=${follow}>

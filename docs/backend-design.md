@@ -149,7 +149,7 @@ DIR/
 | `GET /drive`、`POST /drive/client` | Drive 帳號與容量；載入 OAuth client JSON |
 | `POST /drive/auth`、`POST /drive/auth/paste` | 產生授權網址（回呼 `GET /oauth/google/callback`，公開但只接受本服務產生的 state）；貼上回呼網址完成授權 |
 | `GET /albums`、`GET /albums/{id}` | 專輯清單（`limit`、`offset`）與收錄 |
-| `GET /tracks`、`GET /artists`、`GET /search?q=` | 歌曲、歌手（只列有歌曲的）、搜尋；`/tracks?filter=no_album`／`no_artist` 只列沒有專輯／沒有歌手的歌曲 |
+| `GET /tracks`、`GET /artists`、`GET /search?q=` | 歌曲、歌手（只列有歌曲的）、搜尋（`lyrics`：歌詞裡有這些字的歌，含那一句 `line` 與時間 `at_ms`，沒有時間標記為 -1）；`/tracks?filter=no_album`／`no_artist` 只列沒有專輯／沒有歌手的歌曲 |
 | `GET`／`HEAD /stream/{asset_id}` | 播放（Range、D7 快取）。驗證：`Authorization` header，或 `POST /stream/{id}/url` 取得的 12 小時簽名網址。`?q=opus128`：省流模式，會轉檔的歌送轉好的 Ogg Opus（`audio/ogg`，ETag 為原檔 SHA-256 加 `-opus128`），其餘照原檔送；加 `grow=1`（從頭播放時）還沒轉好的歌邊轉邊送：200、沒有長度、`Accept-Ranges: none`、`Cache-Control: no-store`，同一個 `play` 之後的請求等轉好再送整個檔案；轉到一半失敗時中斷回應 |
 | `GET /stream/{asset_id}/lite` | 省流模式下這首實際怎麼送：`{"lite": true}` 為轉好的 Opus（省流檔在這裡），`false` 為照原檔送（低碼率、轉了沒變小、轉檔失敗，或伺服器不能轉）；`later: true` 為這次照原檔送、省流版在背景轉，下次播放就是省流（10 分鐘以上或從中間開始播放、還沒轉好的歌，#226）。播放器在串流回應後才問（#209） |
 | `POST /stream/warm` | `{"ids": [...]}`：預先讀好這些歌的開頭（約 6 秒，最多 2 MB），點歌時不必等 Drive 或儲存位置第一次回應；網頁端在打開專輯、歌單時，以及佇列接下來的 5 首時呼叫。資料夾類的儲存位置、已在快取的、磁碟空間低時略過；回 204 |
