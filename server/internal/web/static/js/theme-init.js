@@ -1,12 +1,18 @@
 // Applies the saved look before the page is drawn (review #31): a plain script, run in <head>
 // after the stylesheets. The settings page changes it through theme.js.
 (function () {
-  var p = {};
+  var p = {}, able = window.CSS && CSS.supports('color', 'light-dark(#000, #fff)');
   try {
+    // A browser new here starts with Neural Expressive. One used before, with no look ever chosen,
+    // keeps the classic one. Said once, for the app's own keys are there from the first visit on.
+    if (able && localStorage.getItem('kanade.theme') === null) {
+      var used = Object.keys(localStorage).some(function (k) { return k.indexOf('kanade.') === 0; });
+      localStorage.setItem('kanade.theme', JSON.stringify({ look: used ? 'classic' : 'neural' }));
+    }
     p = JSON.parse(localStorage.getItem('kanade.theme') || '{}') || {};
   } catch (e) { /* no storage: the default look */ }
   var d = document.documentElement;
-  var look = (p.look === 'material' || p.look === 'neural') && window.CSS && CSS.supports('color', 'light-dark(#000, #fff)') ? p.look : 'classic';
+  var look = able && (p.look === 'material' || p.look === 'neural') ? p.look : 'classic';
   var theme = look !== 'neural' && (p.theme === 'teal' || p.theme === 'rose') ? p.theme : '';
   d.setAttribute('data-look', look);
   var links = document.querySelectorAll('link[data-looks]');

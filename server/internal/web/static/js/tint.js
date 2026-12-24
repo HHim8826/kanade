@@ -23,8 +23,16 @@ try {
 
 const linear = (v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 
-// The hue a little further on, toward violet and pink, away from olive.
-const beside = (h) => h + (h >= 105 && h < 270 ? 30 : -30);
+// The hue a little further on, away from olive. For the play button (from: the cover's vivid hues) it
+// is on the side the cover has more of: a violet one with pink on it goes to pink, not to blue.
+function beside(h, from) {
+  const usual = h >= 105 && h < 270 ? 30 : -30;
+  if (!from) return h + usual;
+  const N = from.length;
+  const side = (way) => [2, 3, 4, 5, 6].reduce((sum, n) => sum + from[(Math.floor((h * N) / 360) + Math.sign(way) * n + N) % N][0], 0);
+  const other = (h - usual + 360) % 360;
+  return h + (side(-usual) > side(usual) && (other < 95 || other > 130) ? -usual : usual);
+}
 
 // coloursOf finds the two hues of RGBA pixels, in OKLab.
 export function coloursOf(px) {
@@ -57,7 +65,7 @@ export function coloursOf(px) {
   if (!bright) accent = main; // nothing on it is vivid
   if (!broad) main = accent; // a cover all but black, or white
   const h = hue(main), a = hue(accent);
-  return { h, h2: beside(h), k: strength(main, 0.4), a, a2: beside(a), ka: strength(accent, 0.7) };
+  return { h, h2: beside(h), k: strength(main, 0.4), a, a2: beside(a, bright ? vivid : wide), ka: strength(accent, 0.7) };
 }
 
 function read(id) {

@@ -33,8 +33,8 @@
 }
 :root[data-theme="rose"] { /* pink and orchid */
   --primary: light-dark(#c21f5b, #ffb1c5); --on-primary: light-dark(#fff, #650029);
-  --primary-container: light-dark(#ffdbe4, #5f3140); --on-primary-container: light-dark(#3f0017, #ffdfe7);
-  --secondary-container: light-dark(#fde6ec, #4b373d); --on-secondary-container: light-dark(#331019, #ffe4ea);
+  --primary-container: light-dark(#ffdbe4, #66284a); --on-primary-container: light-dark(#3f0017, #ffdfe7);
+  --secondary-container: light-dark(#fde6ec, #4b3542); --on-secondary-container: light-dark(#331019, #ffe4ea);
   --tertiary: light-dark(#8e3a9e, #f3b0ff); --tertiary-container: light-dark(#fad9ff, #533a61); --on-tertiary-container: light-dark(#330040, #fbdeff);
   --surface: light-dark(#fffdfd, #171214); --surface-container-low: light-dark(#fdf6f8, #201a1c); --surface-container: light-dark(#f9f0f2, #251f21);
   --surface-container-high: light-dark(#f4e9ec, #30292b); --surface-container-highest: light-dark(#efe2e6, #3b3336);

@@ -150,6 +150,7 @@ async function open() {
     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'kanade' },
     body: JSON.stringify({ username: 'demo', password, device: 'webtest', cookie: true }) })).status, password);
   if (status !== 200) throw new Error('login in the browser: ' + status);
+  await page.evaluate(() => localStorage.setItem('kanade.theme', '{"look":"classic"}')); // a new browser has Neural Expressive (styles)
   page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && !meant(m) && errors.push(`${page.url()}: ${m.text()}`));
   return { browser, page };
@@ -1130,7 +1131,7 @@ async function fits(page, token, style) {
 }
 
 // The interface style (D16) is chosen in the settings: it changes at once, one style's sheets on and
-// the others' off, lasts over a reload, and the classic one is what a new browser has.
+// the others' off, and lasts over a reload. A new browser has Neural Expressive; one used before, the classic one.
 async function styles(page) {
   const state = () => page.evaluate(() => ({ look: document.documentElement.dataset.look,
     on: [...document.querySelectorAll('link[data-looks]')].filter((l) => matchMedia(l.media || 'all').matches).map((l) => /looks\/(\w+)/.exec(l.href)[1]).join(),
@@ -1141,10 +1142,20 @@ async function styles(page) {
     return state();
   };
   const said = (s) => `${s.look}: ${s.on}`;
-  await page.evaluate(() => localStorage.removeItem('kanade.theme'));
+  const kept = await page.evaluate(() => JSON.stringify(localStorage));
+  const start = async (used) => {
+    await page.evaluate((k) => { localStorage.clear(); if (k) localStorage.setItem(k, 'webtest'); }, used);
+    await at(page, 'settings?s=look');
+    const now = await state();
+    await at(page, 'settings?s=look'); // and by now the app has kept things of its own
+    return [now, await state()];
+  };
+  const fresh = await start('');
+  ok(fresh.every((s) => s.look === 'neural' && s.on === 'new,neural' && s.light), `a new browser has Neural Expressive, and still on the next visit (${fresh.map(said).join(' → ')})`);
+  const used = await start('kanade.device');
+  ok(used.every((s) => s.look === 'classic' && s.on === 'classic' && s.themes && !s.light), `a browser used before keeps the classic look (${used.map(said).join(' → ')})`);
+  await page.evaluate((all) => { localStorage.clear(); for (const [k, v] of Object.entries(JSON.parse(all))) localStorage.setItem(k, v); }, kept);
   await at(page, 'settings?s=look');
-  const first = await state();
-  ok(first.look === 'classic' && first.on === 'classic' && first.themes && !first.light, `a new browser has the classic look (${said(first)})`);
   const m = await choose('Material 3 Expressive');
   ok(m.look === 'material' && m.on === 'new,material' && m.themes && !m.light, `Material 3 Expressive, at once (${said(m)})`);
   const n = await choose('Neural Expressive');
@@ -1157,6 +1168,42 @@ async function styles(page) {
   ok(c.look === 'classic' && c.on === 'classic' && c.themes && !c.light, `and back to the classic one (${said(c)})`);
 }
 
+// The colours read from a cover (js/tint.js): none from black, white or gray; from any other, however
+// strong or mixed, numbers in range, with the play button's going the way the cover goes.
+async function covers(page) {
+  const got = await page.evaluate(async () => {
+    const { coloursOf } = await import(performance.getEntriesByType('resource').find((e) => /js\/tint\.js$/.test(e.name)).name);
+    const of = (...parts) => coloursOf(new Uint8ClampedArray(parts.flatMap(([n, r, g, b]) => Array.from({ length: n }, () => [r, g, b, 255]).flat())));
+    let seed = 7;
+    const any = () => (seed = (seed * 16807) % 2147483647) % 256;
+    return { none: [of([1600, 0, 0, 0]), of([1600, 255, 255, 255]), of([1600, 128, 128, 128]), of([800, 12, 12, 12], [800, 240, 240, 240])],
+      strong: [of([1600, 255, 0, 0]), of([1600, 0, 255, 0]), of([1600, 0, 0, 255]), of([1600, 255, 255, 0]), of(...Array.from({ length: 1600 }, () => [1, any(), any(), any()]))],
+      spot: of([1580, 8, 8, 8], [20, 230, 30, 60]), pale: of([1500, 212, 230, 234], [100, 210, 55, 65]),
+      pink: of([1200, 140, 90, 240], [400, 250, 160, 190]), blue: of([1200, 140, 90, 240], [400, 70, 140, 250]) };
+  });
+  const turn = (a, b) => ((b - a + 540) % 360) - 180;
+  const fine = (t) => t && ['h', 'h2', 'k', 'a', 'a2', 'ka'].every((k) => Number.isFinite(t[k])) && t.k >= 0.4 && t.k <= 1 && t.ka >= 0.7 && t.ka <= 1;
+  ok(got.none.every((t) => t === null), 'a black, white or gray cover has no colors to take');
+  ok([...got.strong, got.spot, got.pale, got.pink, got.blue].every(fine), 'a loud, a mixed or a nearly black one has colors in range');
+  ok(Math.abs(turn(got.pale.h, got.pale.a)) > 90, `a pale cover with a bright spot has the one behind and the other on the play button (${got.pale.h}, ${got.pale.a})`);
+  ok(turn(got.pink.a, got.pink.a2) > 0 && turn(got.blue.a, got.blue.a2) < 0, `a violet cover's play button goes to pink or to blue as the cover does (${got.pink.a2}, ${got.blue.a2})`);
+}
+
+// The artists' cards (names to divide, the same artist twice) stay where they are while the list under
+// them is still on its way.
+async function lateArtists(page) {
+  const letList = await holding(page, (r) => /\/api\/v1\/artists\?/.test(r.url()));
+  const card = () => page.evaluate(() => { const c = document.querySelector('main .summary-card'); return c ? Math.round(c.getBoundingClientRect().top) : null; });
+  await page.goto(base + '/app/#/library/artists');
+  await page.reload();
+  await page.waitForSelector('main .summary-card', { timeout: 10000 });
+  const before = await card(), waiting = await page.evaluate(() => !!document.querySelector('main .spinner'));
+  await letList();
+  await page.waitForSelector('main .list .row', { timeout: 10000 });
+  await sleep(300);
+  ok(waiting && before !== null && before === await card(), `the artists' cards do not move when the list comes late (${before} → ${await card()})`);
+}
+
 // The review of v0.3.16: what happens when an answer does not come, when a page is left, and when two
 // things lie over each other. A page of a list that could not be read is not asked for again and
 // again; lyrics that could not be read are not written over; a menu over a dialog takes the keys and
@@ -1164,6 +1211,7 @@ async function styles(page) {
 // by itself switched off while its next song is picked stops; an upload left goes on and leaves the
 // page it finds alone, the empty file in it left out.
 async function leftAndLate(page, token) {
+  await lateArtists(page);
   const album = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
   const songs = await api('GET', '/tracks?limit=50', undefined, token);
   const click = (sel, text) => page.evaluate((s, t) => {
@@ -1429,6 +1477,7 @@ const parts = {
     await vocals(page, token);
     await tips(page);
     await styles(page);
+    await covers(page);
     await songInfo(page, token);
     await lateAnswers(page, token);
     await leftOpen(page);

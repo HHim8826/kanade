@@ -34,6 +34,10 @@ function Shelf({ title, albums, more }) {
 }
 
 // The top card: what is playing in this tab, or else the latest playback, from any device.
+// Who and from where, under a song's name: an album called as the song is not said twice.
+const plain = (s) => (s || '').trim().toLowerCase();
+const byline = (title, artist, album) => [artist, plain(title) !== plain(album) && album].filter(Boolean).join(' · ');
+
 function NowCard() {
   const s = useStore(player);
   const item = s.queue[s.index];
@@ -45,7 +49,7 @@ function NowCard() {
       <span class="resume-text">
         <span class="overline">${on ? '正在播放' : '已暫停'}</span>
         <span class="title">${item.title}</span>
-        <span class="sub">${[item.artist, item.album].filter(Boolean).join(' · ')}</span>
+        <span class="sub">${byline(item.title, item.artist, item.album)}</span>
         <${NowProgress} duration=${s.duration} on=${s.playing} />
       </span>
     </button>
@@ -78,7 +82,7 @@ function LastPlayedCard({ item }) {
     <div class="resume-text">
       <div class="overline">${item.finished ? '上次聽完' : action}</div>
       <div class="title">${item.title}</div>
-      <div class="sub">${[item.artist, item.album].filter(Boolean).join(' · ')}</div>
+      <div class="sub">${byline(item.title, item.artist, item.album)}</div>
       <${CardProgress} position=${item.finished ? dur : item.position_ms} duration=${dur} />
       <div class="sub">${item.finished ? fmtTime(dur) : `${fmtTime(item.position_ms)} / ${fmtTime(dur)}`}</div>
     </div>
@@ -326,10 +330,10 @@ export function Library({ tab = 'albums', filter = '', find = '' }) {
           ${gone && html`<option value=${filter}>（已移除的位置）</option>`}</select></label>`}
     </div>`}
     ${cardsIn && cardsAt === 'folders' && html`<${FolderCard} groups=${folders.data} />`}
+    ${cardsIn && cardsAt === 'artists' && html`<${SplitCard} data=${splits.data} /><${SameCard} data=${same.data} />`}
     ${gone ? html`<${Empty} icon="album">這個儲存位置已經移除了。<//>`
       : (data.loading && !data.data) || !cardsIn ? html`<${Spinner} />` : html`<${ErrorBox} error=${data.error} onRetry=${data.reload} />`}
     ${list && tab === 'albums' && html`<${AlbumGrid} albums=${list} sel=${sel} empty=${q ? `沒有符合「${q}」的專輯。` : filter ? '這裡沒有專輯。' : undefined} />`}
-    ${cardsIn && cardsAt === 'artists' && html`<${SplitCard} data=${splits.data} /><${SameCard} data=${same.data} />`}
     ${list && tab === 'artists' && !list.length && q && html`<${Empty} icon="person">沒有符合「${q}」的歌手。<//>`}
     ${list && cardsIn && tab === 'artists' && html`<ul class="list">
       ${list.map((a) => html`<li key=${a.id}><a class="row" href=${href(`artist/${a.id}?name=${encodeURIComponent(a.name)}`)}>

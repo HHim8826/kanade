@@ -803,12 +803,12 @@ function PasteConnect({ close, onDone }) {
 // Settings are two levels (review 2.11): a list of the sections, one's own preferences apart from
 // running the server, and a page for each. #/settings?s=<id> is a section's page.
 const groups = [
-  ['playback', '播放', '隨機與循環、播完自動接續、無縫播放、省流模式、人聲偵測、其他裝置、音效、統計時區', 'play'],
-  ['look', '外觀', '介面風格、配色、明暗、網站名稱與圖示', 'contrast'],
+  ['playback', '播放', '循環、音效、省流模式、人聲偵測', 'play'],
+  ['look', '外觀', '介面風格、配色、明暗、網站名稱', 'contrast'],
   ['linked', '連結的帳號', 'Discord 狀態、Bangumi 帳號', 'link'],
   ['account', '帳號', '登入中的裝置、通行金鑰、登出', 'key'],
   ['storage', '音樂存放', '儲存位置、Google Drive、備份', 'folder'],
-  ['service', '下載與服務', '下載設定、服務狀態、磁碟與快取', 'download'],
+  ['service', '下載與服務', '下載、服務狀態、磁碟與快取', 'download'],
 ];
 const mine = ['playback', 'look', 'linked', 'account'];
 
