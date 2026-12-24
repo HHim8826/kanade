@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -34,8 +36,14 @@ func TestStatsEndpoints(t *testing.T) {
 		}
 		return rec.Code
 	}
-	tz := "&tz=Asia%2FTaipei"
-	today := time.Now().In(func() *time.Location { l, _ := time.LoadLocation("Asia/Taipei"); return l }()).Format(time.DateOnly)
+	// A zone where it is about noon now: the two minutes heard are not on both sides of a midnight.
+	now := time.Now().UTC()
+	zone := fmt.Sprintf("Etc/GMT%+d", now.Hour()-12)
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tz, today := "&tz="+url.QueryEscape(zone), now.In(loc).Format(time.DateOnly)
 	var sum map[string]library.Summary
 	if code := get("/api/v1/stats/summary?kind=music"+tz, &sum); code != 200 || sum["today"].MS != 120_000 || sum["today"].Plays != 1 || sum["year"].Tracks != 1 {
 		t.Fatalf("summary %d %+v", code, sum)

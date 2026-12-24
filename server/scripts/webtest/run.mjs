@@ -1190,7 +1190,7 @@ async function covers(page) {
 }
 
 // The artists' cards (names to divide, the same artist twice) stay where they are while the list under
-// them is still on its way.
+// them is still on its way. (Before credits: it divides the names.)
 async function lateArtists(page) {
   const letList = await holding(page, (r) => /\/api\/v1\/artists\?/.test(r.url()));
   const card = () => page.evaluate(() => { const c = document.querySelector('main .summary-card'); return c ? Math.round(c.getBoundingClientRect().top) : null; });
@@ -1211,7 +1211,6 @@ async function lateArtists(page) {
 // by itself switched off while its next song is picked stops; an upload left goes on and leaves the
 // page it finds alone, the empty file in it left out.
 async function leftAndLate(page, token) {
-  await lateArtists(page);
   const album = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
   const songs = await api('GET', '/tracks?limit=50', undefined, token);
   const click = (sel, text) => page.evaluate((s, t) => {
@@ -1472,6 +1471,7 @@ async function accessibility(page, token, style = 'classic') {
 
 const parts = {
   basics: async ({ page }, token) => {
+    await lateArtists(page);
     await credits(page, token);
     await shuffle(page, token);
     await vocals(page, token);

@@ -186,7 +186,10 @@ func TestDiscardSidecar(t *testing.T) {
 		calls = append(calls, unsaved)
 		mu.Unlock()
 	}
-	startWorker(t, im)
+	worker, stop := context.WithCancel(ctx)
+	defer stop()
+	stopped := make(chan struct{})
+	go func() { im.Run(worker); close(stopped) }()
 	src := filepath.Join(im.staging, "uploads", "g1")
 	copyFixture(t, "tone.ogg", filepath.Join(src, "A/good.ogg"))
 	put(t, filepath.Join(src, "A/rip.log"), []byte("Exact Audio Copy V1.0"))
@@ -198,6 +201,8 @@ func TestDiscardSidecar(t *testing.T) {
 	for im.finishing.Load() != 0 {
 		time.Sleep(10 * time.Millisecond)
 	}
+	stop() // or it may finish the batch said to be running once more
+	<-stopped
 	im.db.Exec(`UPDATE import_batches SET state = 'running' WHERE id = ?`, batch)
 	if n, err := im.Discard(ctx, batch); n != 0 || err != nil || states(mustBatch(t, im, batch))["A/rip.log"] != StateFailed {
 		t.Errorf("a running batch: %d %v %v", n, err, states(mustBatch(t, im, batch)))
