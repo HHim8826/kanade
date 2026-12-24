@@ -4,6 +4,7 @@ import htm from '../vendor/htm.module.js';
 import { coverURL } from './api.js';
 import { href } from './router.js';
 import { createStore, useStore } from './store.js';
+import { useLook } from './theme.js';
 
 export const html = htm.bind(h);
 
@@ -90,6 +91,40 @@ export function Icon({ name, size = 24, label }) {
 export function IconButton({ icon, label, onClick, disabled, filled, size = 24, className = '', pressed }) {
   return html`<button class=${'icon-btn' + (filled ? ' filled' : '') + (className ? ' ' + className : '')} type="button" title=${label}
     aria-label=${label} aria-pressed=${pressed} onClick=${onClick} disabled=${disabled}><${Icon} name=${icon} size=${size} /></button>`;
+}
+
+// Shape is one of Material's soft shapes, drawn round: lobes bumps (or dents) of the given depth.
+// The color is the text's (looks/material.css); it says nothing to a screen reader. The other looks
+// have none.
+export function Shape({ lobes = 9, depth = 0.06, className = '' }) {
+  if (useLook() !== 'material') return null;
+  const at = (i, n) => {
+    const a = (i / n) * 2 * Math.PI, r = 50 * (1 - depth + depth * Math.cos(lobes * a));
+    return `${(50 + r * Math.sin(a)).toFixed(1)} ${(50 - r * Math.cos(a)).toFixed(1)}`;
+  };
+  const n = lobes * 12;
+  return html`<svg class=${'shape ' + className} viewBox="0 0 100 100" aria-hidden="true"><path d=${'M' + Array.from({ length: n }, (_, i) => at(i, n)).join('L') + 'Z'} /></svg>`;
+}
+
+// PlayButton says whether it plays (.on): each look shows that its own way.
+export function PlayButton({ on, onClick, size, label }) {
+  return html`<${IconButton} icon=${on ? 'pause' : 'play'} label=${label || (on ? '暫停' : '播放')} onClick=${onClick} filled size=${size}
+    className=${'play' + (on ? ' on' : '')} />`;
+}
+
+// Ambient is the light behind a page in Neural Expressive (D16): soft colours rising from the bottom,
+// those of the page or, with a song, of its cover, moving only while it plays.
+export function Ambient({ place, on }) {
+  if (useLook() !== 'neural') return null;
+  return html`<div class=${'ambient' + (place ? ' shell-light' : '') + (on ? ' playing' : '')} data-place=${place} aria-hidden="true"><i></i><i></i><i></i></div>`;
+}
+
+// SeekLine is a progress line whose played part (pct) shows whether it plays (on): a wave that runs
+// in Material, a line of light in Neural Expressive (the classic look draws it in the slider alone).
+// children: the slider laid over it, when it can be dragged.
+export function SeekLine({ pct, on, className = '', children }) {
+  return html`<span class=${'seek-line' + (on ? ' on' : '') + (className ? ' ' + className : '')} style=${{ '--p': pct + '%' }}>
+    <span class="played" aria-hidden="true"></span>${children}</span>`;
 }
 
 // Tips (Leo, 2026-12-12): a setting shows its title only; what it does shows when asked, floating
@@ -332,7 +367,7 @@ export function PageTitle({ up, className, children }) {
 }
 
 export function Empty({ icon = 'note', children }) {
-  return html`<div class="empty"><${Icon} name=${icon} size=${48} /><p>${children}</p></div>`;
+  return html`<div class="empty"><span class="empty-pic"><${Shape} /><${Icon} name=${icon} size=${48} /></span><p>${children}</p></div>`;
 }
 
 // ErrorBox shows an error with a retry button; when the server asked to wait (Retry-After), the
@@ -464,11 +499,12 @@ const closeMenu = (refocus = false) => {
 };
 
 // placeMenu puts a menu of this height below the button, or above it when only that side has
-// room. When neither does, it takes the roomier side and scrolls inside, so every item stays
-// reachable however short the window (review #47).
+// room; when neither does but the window has, over the button, so no item is cut off. In a shorter
+// window it takes the roomier side and scrolls inside: every item stays reachable (review #47).
 function placeMenu(rect, height, vh = innerHeight) {
   const margin = 8, gap = 4;
   const below = vh - rect.bottom - gap - margin, above = rect.top - gap - margin;
+  if (height > below && height > above && height <= vh - 2 * margin) return { top: vh - margin - height, maxHeight: height };
   if (height <= below || (height > above && below >= above)) return { top: rect.bottom + gap, maxHeight: below };
   return { bottom: vh - rect.top + gap, maxHeight: above };
 }

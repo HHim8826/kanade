@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [basics, flows, pages, still-wide, still-narrow, axe]
+        part: [basics, flows, pages, still-wide, still-narrow, still-material, still-neural, axe, axe-material, axe-neural]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

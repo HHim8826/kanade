@@ -1,6 +1,6 @@
 // The web client in a browser. Builds Kanade, makes a demo library of generated tones (FFmpeg),
 // starts the server on it, and checks the pages in Chrome: no script errors, no axe-core
-// violations in a light and a dark look, the keyboard, the credits pages working end to end, and a
+// violations in a light and a dark theme of each interface style, the keyboard, the credits pages working end to end, and a
 // page left open offering a new release.
 //
 //   cd server/scripts/webtest && npm ci && node run.mjs [part]
@@ -155,7 +155,7 @@ async function open() {
   return { browser, page };
 }
 
-const look = (page, theme, mode) => page.evaluate((t) => localStorage.setItem('kanade.theme', JSON.stringify(t)), { theme, mode });
+const look = (page, theme, mode, style = 'classic') => page.evaluate((t) => localStorage.setItem('kanade.theme', JSON.stringify(t)), { look: style, theme, mode });
 
 async function at(page, route) {
   await page.goto(base + '/app/#/' + route);
@@ -977,7 +977,11 @@ async function steady(page, token) {
   const tasks = (await watch('tasks')).filter((x) => x.startsWith('任務|'));
   ok(tasks.length > 0 && !tasks[0].includes('spinner') && tasks[0].includes('section-title'), 'the task page shows its list at once when gone back to');
   await slow(0);
+  await titles(page, token);
+}
 
+// Every title where the others are, at both widths.
+async function titles(page, token) {
   const where = async (route) => {
     await page.evaluate((h) => { location.hash = '#/' + h; }, route);
     await sleep(700);
@@ -1007,7 +1011,7 @@ async function steady(page, token) {
 
 // Every page, the first time and again: nothing it shows moves when the rest comes in (the layout
 // shifts the browser counts), and no spinner for a wait it would only flicker in (review 3.2).
-async function still(page, token, width) {
+async function still(page, token, width, style = 'classic') {
   await divide(token);
   await alike(token);
   const cdp = await page.target().createCDPSession();
@@ -1044,6 +1048,7 @@ async function still(page, token, width) {
     'playlist/' + pl.id, 'category/' + cat.id, 'me/history', 'me/stats', 'organize', 'splits', 'same', 'missing', 'edits', 'tasks', 'feeds',
     'settings?s=linked', 'settings?s=playback'];
   await page.setViewport({ width, height: 900 });
+  await look(page, 'violet', 'light', style);
   await at(page, 'settings'); // nothing kept: the first time
   await slow(300);
   const bad = [];
@@ -1056,8 +1061,100 @@ async function still(page, token, width) {
     }
   }
   await slow(0);
-  ok(bad.length === 0, `${sweep.length} pages hold still, the first time and again (${width}px)` + bad.map((x) => '\n       ' + x).join(''));
+  ok(bad.length === 0, `${sweep.length} pages hold still, the first time and again (${width}px, ${style})` + bad.map((x) => '\n       ' + x).join(''));
+  if (style !== 'classic') await titles(page, token);
+  if (style !== 'classic' || width === 400) await fits(page, token, style);
   await page.setViewport({ width: 1280, height: 900 });
+}
+
+// What a window of any size must show whole (the UI review of v0.3.17): the player bar's buttons, none
+// over another and the song's name beside them, a sleep timer on too; the navigation, above the bar;
+// now playing's buttons, on the first screen; and a menu, to its last item. And with motion turned
+// down nothing moves, what is drawn by ::before and ::after included.
+async function fits(page, token, style) {
+  const album = (await api('GET', '/albums?limit=50', undefined, token)).find((a) => a.title === 'Quiet Rooms');
+  await page.setViewport({ width: 1280, height: 800 });
+  await at(page, 'album/' + album.id);
+  await page.evaluate(() => [...document.querySelectorAll('.album-head .btn')].find((b) => b.textContent.includes('播放')).click());
+  await page.waitForSelector('.player-bar.playing');
+  await page.evaluate(`import(new URL('player.js', document.querySelector('script[type=module]').src).href).then((m) => m.setSleep(30))`);
+  if (style !== 'classic') {
+    const bad = [];
+    for (const width of [845, 1000, 1290]) {
+      await page.setViewport({ width, height: 800 });
+      await sleep(200);
+      bad.push(...await page.evaluate((w) => {
+        const seen = [...document.querySelectorAll('.player-bar button, .player-bar input')].map((e) => [e.getAttribute('aria-label') || e.textContent, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0);
+        const out = [];
+        seen.forEach(([a, r], i) => seen.slice(i + 1).forEach(([b, q]) => {
+          if (Math.min(r.right, q.right) - Math.max(r.left, q.left) > 1 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 1) out.push(`${a} on ${b} (${w}px)`);
+        }));
+        const name = Math.round(document.querySelector('.player-bar .track-text').getBoundingClientRect().width);
+        if (name < 72) out.push(`the name has ${name}px (${w}px)`);
+        return out;
+      }, width));
+    }
+    for (const [width, height] of [[1360, 500], [844, 390]]) {
+      await page.setViewport({ width, height });
+      await sleep(200);
+      const [last, bar] = await page.evaluate(() => [document.querySelector('.nav .nav-settings'), document.querySelector('.player-bar')].map((e) => e.getBoundingClientRect()).map((r, i) => Math.round(i ? r.top : r.bottom)));
+      if (last > bar) bad.push(`the navigation ends at ${last}, the bar starts at ${bar} (${width}×${height})`);
+    }
+    ok(bad.length === 0, `the player bar and the navigation fit windows from 845 to 1360px (${style})` + bad.map((x) => '\n       ' + x).join(''));
+  }
+  const low = [];
+  for (const [width, height] of style === 'classic' ? [[360, 640]] : [[360, 640], [844, 390]]) {
+    await page.setViewport({ width, height });
+    await sleep(200);
+    await page.click('.player-bar .now');
+    await sleep(600);
+    const r = await page.evaluate(() => ['.np-cover', '.np-controls'].map((s) => document.querySelector(s).getBoundingClientRect()).map((q) => [q.left, q.right, q.bottom].map(Math.round)));
+    if (r.some(([a, b, c]) => a < 0 || b > width || c > height)) low.push(`${width}×${height}: ${JSON.stringify(r)}`);
+    await page.keyboard.press('Escape');
+    await sleep(300);
+  }
+  ok(low.length === 0, `now playing shows its cover and buttons on the first screen of a small phone (${style})` + low.map((x) => '\n       ' + x).join(''));
+  await page.setViewport({ width: 390, height: 844 });
+  await sleep(200);
+  await page.click('main .row-more');
+  await sleep(400);
+  const menu = await page.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].map((e) => e.getBoundingClientRect()).every((r) => r.top >= 0 && r.bottom <= innerHeight) && document.querySelector('.menu').scrollHeight <= document.querySelector('.menu').clientHeight);
+  ok(menu, `a song's menu shows every item on a phone (${style})`);
+  await page.keyboard.press('Escape');
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  await sleep(300);
+  const moving = await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').map((a) => a.animationName || a.transitionProperty));
+  ok(moving.length === 0, `with motion turned down nothing moves while a song plays (${style})` + (moving.length ? ': ' + moving : ''));
+  await page.emulateMediaFeatures([]);
+  await page.setViewport({ width: 1280, height: 900 });
+}
+
+// The interface style (D16) is chosen in the settings: it changes at once, one style's sheets on and
+// the others' off, lasts over a reload, and the classic one is what a new browser has.
+async function styles(page) {
+  const state = () => page.evaluate(() => ({ look: document.documentElement.dataset.look,
+    on: [...document.querySelectorAll('link[data-looks]')].filter((l) => matchMedia(l.media || 'all').matches).map((l) => /looks\/(\w+)/.exec(l.href)[1]).join(),
+    bar: !!document.querySelector('.bar-line'), light: !!document.querySelector('.shell-light'), themes: !!document.querySelector('[aria-label="配色"]') }));
+  const choose = async (label) => {
+    await page.evaluate((l) => [...document.querySelectorAll('.look-choice')].find((b) => b.textContent === l).click(), label);
+    await sleep(200);
+    return state();
+  };
+  const said = (s) => `${s.look}: ${s.on}`;
+  await page.evaluate(() => localStorage.removeItem('kanade.theme'));
+  await at(page, 'settings?s=look');
+  const first = await state();
+  ok(first.look === 'classic' && first.on === 'classic' && first.themes && !first.light, `a new browser has the classic look (${said(first)})`);
+  const m = await choose('Material 3 Expressive');
+  ok(m.look === 'material' && m.on === 'new,material' && m.themes && !m.light, `Material 3 Expressive, at once (${said(m)})`);
+  const n = await choose('Neural Expressive');
+  ok(n.look === 'neural' && n.on === 'new,neural' && !n.themes && n.light, `Neural Expressive, at once, with light and colors of its own (${said(n)})`);
+  await page.reload();
+  await sleep(600);
+  const again = await state();
+  ok(again.look === 'neural' && again.on === 'new,neural', 'the choice lasts over a reload');
+  const c = await choose('經典');
+  ok(c.look === 'classic' && c.on === 'classic' && c.themes && !c.light, `and back to the classic one (${said(c)})`);
 }
 
 // The review of v0.3.16: what happens when an answer does not come, when a page is left, and when two
@@ -1292,13 +1389,13 @@ const routes = ['@np', '', 'library/albums', 'library/artists', 'library/tracks'
   'me/playlists', 'me/stats', 'me/history', 'settings', 'settings?s=playback', 'settings?s=storage', 'settings?s=look', 'feeds', 'works', 'edits',
   'organize', 'tasks']; // the player first: the history and the statistics have its song
 
-async function accessibility(page, token) {
+async function accessibility(page, token, style = 'classic') {
   await divide(token);
   const firstAlbum = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
   const voice = (await api('GET', '/artists?limit=50', undefined, token)).find((a) => a.name === 'Aoi Hoshino');
   const found = {};
   for (const [theme, mode] of [['violet', 'light'], ['rose', 'dark']]) {
-    await look(page, theme, mode);
+    await look(page, theme, mode, style);
     for (const r of routes) {
       if (r === '@np') { // the full-screen player, on the lyrics
         await at(page, 'album/' + firstAlbum.id);
@@ -1319,7 +1416,7 @@ async function accessibility(page, token) {
     }
   }
   const ids = Object.keys(found);
-  ok(ids.length === 0, `axe-core on ${routes.length} pages in 2 looks` + ids.map((k) => `\n       ${k}: ${found[k].slice(0, 4).join('; ')}`).join(''));
+  ok(ids.length === 0, `axe-core on ${routes.length} pages, light and dark (${style})` + ids.map((k) => `\n       ${k}: ${found[k].slice(0, 4).join('; ')}`).join(''));
 }
 
 // ---- the parts ----
@@ -1331,6 +1428,7 @@ const parts = {
     await shuffle(page, token);
     await vocals(page, token);
     await tips(page);
+    await styles(page);
     await songInfo(page, token);
     await lateAnswers(page, token);
     await leftOpen(page);
@@ -1348,7 +1446,11 @@ const parts = {
   },
   'still-wide': ({ page }, token) => still(page, token, 1280),
   'still-narrow': ({ page }, token) => still(page, token, 400),
+  'still-material': ({ page }, token) => still(page, token, 400, 'material'),
+  'still-neural': ({ page }, token) => still(page, token, 1280, 'neural'),
   axe: ({ page }, token) => accessibility(page, token),
+  'axe-material': ({ page }, token) => accessibility(page, token, 'material'),
+  'axe-neural': ({ page }, token) => accessibility(page, token, 'neural'),
 };
 
 // runAll runs every part in a process of its own, and shows what each said once it is done.

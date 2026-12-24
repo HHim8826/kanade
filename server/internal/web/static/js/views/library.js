@@ -7,7 +7,8 @@ import { go, href, keepInAddress, parseHash } from '../router.js';
 import { useStore } from '../store.js';
 import { usePageTitle } from '../site.js';
 import { control } from '../remote.js';
-import { Cover, Empty, ErrorBox, Icon, IconButton, Spinner, fmtBytes, fmtTime, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
+import { useLook } from '../theme.js';
+import { Cover, Empty, ErrorBox, Icon, IconButton, PlayButton, SeekLine, Shape, Spinner, fmtBytes, fmtTime, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
 import { AlbumActions, Categorize, SongActions, editSections } from './batch.js';
 import { CategoriesTab } from './categories.js';
 import { WorkImage, WorksTab, bindSubject, linkWorks, trackWorks, useTags } from './works.js';
@@ -36,40 +37,52 @@ function Shelf({ title, albums, more }) {
 function NowCard() {
   const s = useStore(player);
   const item = s.queue[s.index];
-  return html`<div class="card resume-card">
+  const on = s.playing || s.buffering;
+  return html`<div class=${'card resume-card' + (on ? ' playing' : '')}>
+    <${HeroShapes} />
     <button class="resume-open" onClick=${() => player.set({ nowPlayingOpen: true })} aria-label="開啟正在播放">
       <${Cover} id=${item.coverId} size=${300} className="resume-cover" />
       <span class="resume-text">
-        <span class="overline">${s.playing || s.buffering ? '正在播放' : '已暫停'}</span>
+        <span class="overline">${on ? '正在播放' : '已暫停'}</span>
         <span class="title">${item.title}</span>
         <span class="sub">${[item.artist, item.album].filter(Boolean).join(' · ')}</span>
-        <${NowProgress} duration=${s.duration} />
+        <${NowProgress} duration=${s.duration} on=${s.playing} />
       </span>
     </button>
-    <${IconButton} icon=${s.playing ? 'pause' : 'play'} label=${s.playing ? '暫停' : '播放'} filled size=${28} onClick=${toggle} />
+    <${PlayButton} on=${s.playing} size=${28} onClick=${toggle} />
   </div>`;
 }
 
 // NowProgress follows the clock by itself, so the card is not drawn again every tick (review #158).
-function NowProgress({ duration }) {
+function NowProgress({ duration, on }) {
   const time = useStore(clock, (c) => c.time);
-  return html`<${ProgressLine} position=${time} duration=${duration} />
+  return html`<${CardProgress} position=${time} duration=${duration} on=${on} />
     <span class="sub">${fmtTime(time * 1000)} / ${fmtTime(duration * 1000)}</span>`;
 }
+
+// CardProgress is the top card's line: the classic look's is a plain one.
+function CardProgress({ position, duration, on }) {
+  return useLook() === 'classic' ? html`<${ProgressLine} position=${position} duration=${duration} />`
+    : html`<${SeekLine} pct=${part(position, duration)} on=${on} className="shown" />`;
+}
+
+// HeroShapes are what stands behind the top card's words: they turn while it plays.
+const HeroShapes = () => html`<${Shape} className="turning" /><${Shape} lobes=${4} depth=${0.1} className="turning back" />`;
 
 function LastPlayedCard({ item }) {
   const dur = item.asset.duration_ms;
   const action = !item.finished ? (item.kind === 'spoken' ? '繼續收聽' : '繼續播放') : item.album_id ? '播放下一首' : '重新播放';
   return html`<div class="card resume-card">
+    <${HeroShapes} />
     <${Cover} id=${item.cover_id} size=${300} className="resume-cover" />
     <div class="resume-text">
       <div class="overline">${item.finished ? '上次聽完' : action}</div>
       <div class="title">${item.title}</div>
       <div class="sub">${[item.artist, item.album].filter(Boolean).join(' · ')}</div>
-      <${ProgressLine} position=${item.finished ? dur : item.position_ms} duration=${dur} />
+      <${CardProgress} position=${item.finished ? dur : item.position_ms} duration=${dur} />
       <div class="sub">${item.finished ? fmtTime(dur) : `${fmtTime(item.position_ms)} / ${fmtTime(dur)}`}</div>
     </div>
-    <${IconButton} icon=${item.finished && item.album_id ? 'next' : 'play'} label=${action} filled size=${28} onClick=${() => playInAlbum(item)} />
+    <${IconButton} icon=${item.finished && item.album_id ? 'next' : 'play'} label=${action} filled size=${28} className="play" onClick=${() => playInAlbum(item)} />
   </div>`;
 }
 
@@ -85,9 +98,10 @@ async function playRandomAlbum() {
   }
 }
 
+const part = (position, duration) => (duration ? Math.min(position / duration, 1) * 100 : 0);
+
 function ProgressLine({ position, duration }) {
-  const pct = duration ? Math.min(position / duration, 1) * 100 : 0;
-  return html`<div class="progress thin"><div style=${{ width: pct + '%' }}></div></div>`;
+  return html`<div class="progress thin"><div style=${{ width: part(position, duration) + '%' }}></div></div>`;
 }
 
 const downloadLabels = { metadata: '取得清單', selecting: '等待選檔', queued: '排隊', downloading: '下載中', paused: '已暫停', seeding: '做種中' };
@@ -287,7 +301,7 @@ export function Library({ tab = 'albums', filter = '', find = '' }) {
   const selectable = canSelect && list;
   const keys = selectable ? list.map((x) => x.id) : [];
   return html`<section>
-    <div class="page-head">
+    <div class="page-head library-head">
       <h1 class="page-title">曲庫</h1>
       <div class="actions">
         ${!(tab === 'albums' && !filter && list && !list.length) && html`<button class="btn tonal" onClick=${() => playLibraryShuffle()}>
@@ -361,6 +375,7 @@ export function Album({ id }) {
   const sel = useSelection(id); // songs of this album, selected to act on at once (review #83)
   usePageTitle(album.data && album.data.title);
   if (album.loading && !album.data) return html`<${Spinner} />`;
+  if (album.error && album.error.status === 404) return html`<${Empty} icon="album">找不到這張專輯。<a class="link" href=${href('library')}>回到曲庫</a><//>`;
   if (album.error) return html`<${ErrorBox} error=${album.error} onRetry=${album.reload} />`;
   const a = album.data;
   if (!a.entries.length) return html`<${EmptyAlbum} album=${a} />`;

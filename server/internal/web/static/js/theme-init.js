@@ -1,14 +1,32 @@
 // Applies the saved look before the page is drawn (review #31): a plain script, run in <head>
-// after the stylesheet. The settings page changes it through theme.js.
+// after the stylesheets. The settings page changes it through theme.js.
 (function () {
   var p = {};
   try {
     p = JSON.parse(localStorage.getItem('kanade.theme') || '{}') || {};
   } catch (e) { /* no storage: the default look */ }
   var d = document.documentElement;
-  if (p.theme === 'teal' || p.theme === 'rose') d.setAttribute('data-theme', p.theme);
+  var look = (p.look === 'material' || p.look === 'neural') && window.CSS && CSS.supports('color', 'light-dark(#000, #fff)') ? p.look : 'classic';
+  var theme = look !== 'neural' && (p.theme === 'teal' || p.theme === 'rose') ? p.theme : '';
+  d.setAttribute('data-look', look);
+  var links = document.querySelectorAll('link[data-looks]');
+  for (var l = 0; l < links.length; l++) links[l].media = links[l].getAttribute('data-looks').split(' ').indexOf(look) < 0 ? 'not all' : 'all';
+  if (theme) d.setAttribute('data-theme', theme);
   if (p.mode === 'light' || p.mode === 'dark') d.setAttribute('data-mode', p.mode);
-  var bars = { violet: ['#fbf8ff', '#121318'], teal: ['#f4fbfa', '#0e1515'], rose: ['#fff8f7', '#1a1111'] }[p.theme] || ['#fbf8ff', '#121318'];
+  if (look !== 'classic') {
+    if (typeof p.tint === 'boolean' ? p.tint : look === 'neural') d.setAttribute('data-tint', '');
+    // The new looks' font, asked for at once: it is used only if there in time (looks/new.css).
+    var f = document.createElement('link');
+    f.rel = 'preload';
+    f.as = 'font';
+    f.type = 'font/woff2';
+    f.crossOrigin = '';
+    f.href = document.currentScript.src.replace(/js\/theme-init\.js.*$/, 'vendor/google-sans-flex.woff2');
+    document.head.appendChild(f);
+  }
+  var bars = { classic: { violet: ['#fbf8ff', '#121318'], teal: ['#f4fbfa', '#0e1515'], rose: ['#fff8f7', '#1a1111'] },
+    material: { violet: ['#fefdff', '#131217'], teal: ['#fcfffe', '#101413'], rose: ['#fffdfd', '#171214'] },
+    neural: { violet: ['#f8f8fa', '#101116'] } }[look][theme || 'violet'];
   var metas = document.querySelectorAll('meta[name="theme-color"]');
   for (var i = 0; i < metas.length; i++) {
     var dark = /dark/.test(metas[i].media);

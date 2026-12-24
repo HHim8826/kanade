@@ -1,0 +1,251 @@
+/* Material 3 Expressive (D16): Material's own colour roles in three palettes, a sheet of paper on a
+   tinted ground, soft shapes, corners that change as things are pressed or play, and progress as a
+   wave. looks/new.css comes before it. The paper and the text are all but neutral; a palette's
+   colours are clear ones and neighbours of each other, which stay clean where they meet. */
+:root {
+  --primary: light-dark(#5a4be0, #c8c1ff); --on-primary: light-dark(#fff, #21127a);
+  --primary-container: light-dark(#e2deff, #3b3676); --on-primary-container: light-dark(#170a63, #ece8ff);
+  --secondary-container: light-dark(#ebe8fb, #37354c); --on-secondary-container: light-dark(#1d1a35, #e8e5fb);
+  --tertiary: light-dark(#a83280, #e9b9f3); --tertiary-container: light-dark(#ffd8ef, #54407a); --on-tertiary-container: light-dark(#3a0329, #f0e2ff);
+  --play: var(--primary); --on-play: var(--on-primary);
+  --surface: light-dark(#fefdff, #131217); --surface-container-low: light-dark(#f8f7fc, #1b1a21); --surface-container: light-dark(#f2f1f8, #201f27);
+  --surface-container-high: light-dark(#ecebf4, #2a2932); --surface-container-highest: light-dark(#e6e4ef, #35343e);
+  --on-surface: light-dark(#1b1a20, #e8e6ee); --on-surface-variant: light-dark(#4a4853, #c9c6d3);
+  --outline: light-dark(#777480, #94919e); --outline-variant: light-dark(#cfccd9, #484652);
+  --error: light-dark(#ba1a1a, #ffb4ab); --on-error: light-dark(#fff, #690005); --error-container: light-dark(#ffdad6, #93000a); --on-error-container: light-dark(#410002, #ffdad6);
+  --good: light-dark(#1b6c3a, #8ed6a0); --warn: light-dark(#8a5a00, #f3bd6e); --star: light-dark(#8a5a00, #f5a623);
+  --ground: color-mix(in srgb, var(--primary) 6%, var(--surface-container)); --pane: var(--surface);
+  --float: color-mix(in srgb, var(--primary) 3%, var(--surface-container)); --bar: var(--surface); --ring: none;
+  --item: color-mix(in srgb, var(--primary) 5%, transparent); --item-on: color-mix(in srgb, var(--primary) 11%, transparent);
+  --chosen: color-mix(in srgb, var(--primary) 15%, var(--secondary-container));
+  --lift: light-dark(color-mix(in srgb, var(--primary) 26%, transparent), rgb(0 0 0 / .4));
+}
+:root[data-theme="teal"] { /* mint and sky */
+  --primary: light-dark(#006f5f, #5fe6cb); --on-primary: light-dark(#fff, #00382e);
+  --primary-container: light-dark(#c3f6e6, #005043); --on-primary-container: light-dark(#00201a, #c6f8ea);
+  --secondary-container: light-dark(#dcf3ec, #2c4a43); --on-secondary-container: light-dark(#0b2a23, #dcf5ee);
+  --tertiary: light-dark(#0f6695, #93d0ff); --tertiary-container: light-dark(#cdeaff, #0d4c70); --on-tertiary-container: light-dark(#001e30, #d3ecff);
+  --play: light-dark(#3fdcbd, #5fe6cb); --on-play: #00382e;
+  --surface: light-dark(#fcfffe, #101413); --surface-container-low: light-dark(#f4faf8, #181d1b); --surface-container: light-dark(#edf5f2, #1c2220);
+  --surface-container-high: light-dark(#e6f0ed, #262d2a); --surface-container-highest: light-dark(#dfeae6, #313936);
+  --on-surface: light-dark(#161d1b, #e1e8e5); --on-surface-variant: light-dark(#414b48, #c0cbc7);
+  --outline: light-dark(#6d7975, #8a9691); --outline-variant: light-dark(#c4d0cb, #404b47);
+}
+:root[data-theme="rose"] { /* pink and orchid */
+  --primary: light-dark(#c21f5b, #ffb1c5); --on-primary: light-dark(#fff, #650029);
+  --primary-container: light-dark(#ffdbe4, #5f3140); --on-primary-container: light-dark(#3f0017, #ffdfe7);
+  --secondary-container: light-dark(#fde6ec, #4b373d); --on-secondary-container: light-dark(#331019, #ffe4ea);
+  --tertiary: light-dark(#8e3a9e, #f3b0ff); --tertiary-container: light-dark(#fad9ff, #533a61); --on-tertiary-container: light-dark(#330040, #fbdeff);
+  --surface: light-dark(#fffdfd, #171214); --surface-container-low: light-dark(#fdf6f8, #201a1c); --surface-container: light-dark(#f9f0f2, #251f21);
+  --surface-container-high: light-dark(#f4e9ec, #30292b); --surface-container-highest: light-dark(#efe2e6, #3b3336);
+  --on-surface: light-dark(#201a1c, #efe3e6); --on-surface-variant: light-dark(#51464a, #d3c4c8);
+  --outline: light-dark(#80747a, #9d8f94); --outline-variant: light-dark(#dacdd1, #4f4448);
+}
+
+/* A cover's own colours (js/tint.js): its main hue (--h) is what is behind and around, containers,
+   shapes and what is chosen; its most colourful one (--a) the play button and what has played; text
+   and the lesser controls stay all but neutral. Each role has a lightness of its own, so what is
+   written on it reads as well whatever the cover. A screen has one set of colours, never two side by
+   side: now playing takes its song's, and with data-tint (a setting) the whole app does. */
+.now-playing.tint, :root:root[data-tint].tint {
+  --primary: light-dark(oklch(46% calc(.175 * var(--ka)) var(--a)), oklch(85% calc(.1 * var(--ka)) var(--a)));
+  --on-primary: light-dark(#fff, oklch(27% calc(.08 * var(--ka)) var(--a)));
+  --primary-container: light-dark(oklch(92% calc(.06 * var(--k)) var(--h)), oklch(37% calc(.075 * var(--k)) var(--h)));
+  --on-primary-container: light-dark(oklch(25% calc(.07 * var(--k)) var(--h)), oklch(94% calc(.03 * var(--k)) var(--h)));
+  --secondary-container: light-dark(oklch(94% calc(.032 * var(--k)) var(--h)), oklch(34% calc(.035 * var(--k)) var(--h)));
+  --on-secondary-container: light-dark(oklch(25% calc(.04 * var(--k)) var(--h)), oklch(93% calc(.02 * var(--k)) var(--h)));
+  --tertiary: light-dark(oklch(47% calc(.16 * var(--k)) var(--h2)), oklch(85% calc(.1 * var(--k)) var(--h2)));
+  --tertiary-container: light-dark(oklch(92% calc(.06 * var(--k)) var(--h2)), oklch(38% calc(.075 * var(--k)) var(--h2)));
+  --on-tertiary-container: light-dark(oklch(25% calc(.07 * var(--k)) var(--h2)), oklch(94% calc(.03 * var(--k)) var(--h2)));
+  --play: light-dark(oklch(78% calc(.145 * var(--ka)) var(--a)), oklch(84% calc(.12 * var(--ka)) var(--a))); --on-play: oklch(24% calc(.06 * var(--ka)) var(--a));
+  --surface: light-dark(oklch(99% calc(.005 * var(--k)) var(--h)), oklch(18.5% calc(.01 * var(--k)) var(--h)));
+  --surface-container-low: light-dark(oklch(97.5% calc(.008 * var(--k)) var(--h)), oklch(22% calc(.013 * var(--k)) var(--h)));
+  --surface-container: light-dark(oklch(96% calc(.011 * var(--k)) var(--h)), oklch(24% calc(.015 * var(--k)) var(--h)));
+  --surface-container-high: light-dark(oklch(94.5% calc(.014 * var(--k)) var(--h)), oklch(28% calc(.017 * var(--k)) var(--h)));
+  --surface-container-highest: light-dark(oklch(92.5% calc(.017 * var(--k)) var(--h)), oklch(33% calc(.019 * var(--k)) var(--h)));
+  --on-surface: light-dark(oklch(22% calc(.012 * var(--k)) var(--h)), oklch(93% calc(.008 * var(--k)) var(--h)));
+  --on-surface-variant: light-dark(oklch(41% calc(.018 * var(--k)) var(--h)), oklch(84% calc(.014 * var(--k)) var(--h)));
+  --outline: light-dark(oklch(56% calc(.018 * var(--k)) var(--h)), oklch(66% calc(.018 * var(--k)) var(--h)));
+  --outline-variant: light-dark(oklch(85% calc(.02 * var(--k)) var(--h)), oklch(40% calc(.02 * var(--k)) var(--h)));
+  --item: light-dark(oklch(60% calc(.1 * var(--k)) var(--h) / .06), oklch(80% calc(.05 * var(--k)) var(--h) / .06)); --item-on: light-dark(oklch(60% calc(.1 * var(--k)) var(--h) / .13), oklch(80% calc(.05 * var(--k)) var(--h) / .12));
+  --chosen: light-dark(oklch(88% calc(.075 * var(--k)) var(--h)), oklch(43% calc(.07 * var(--k)) var(--h)));
+  --lift: light-dark(oklch(45% calc(.08 * var(--k)) var(--h) / .22), rgb(0 0 0 / .4));
+}
+
+/* The Latin letters of titles have round ends (the font's own axis). */
+h1, h2, h3, .title, .btn, .nav, .np-title { font-variation-settings: "ROND" 100; }
+
+/* ---- buttons ---- */
+.btn:not(:disabled):active { --st: 14%; border-radius: 10px; }
+.icon-btn:not(:disabled):active { --st: 14%; border-radius: 12px; }
+/* Play is a pill; while something plays, a rounded square (ui.js PlayButton). */
+.icon-btn.play { width: 60px; height: 48px; border-radius: 24px; }
+.icon-btn.play.on { border-radius: 16px; }
+.icon-btn.play:not(:disabled):active { border-radius: 10px; }
+
+/* ---- cards and grids ---- */
+@media (hover: hover) {
+  .album-card:hover .cover { border-radius: 36px; }
+}
+
+/* ---- album header ---- */
+@media (min-width: 840px) {
+  .album-head .actions .btn:not(:disabled):active { border-radius: 14px; }
+}
+
+/* ---- lists ---- */
+/* A list is one block cut into rows (M3 Expressive): round at its ends, nearly square between. The
+   cut is a border, part of the row's height, as dragging rows to another place counts it. */
+:is(.tracks, .list) > li { background: var(--item) padding-box; border-bottom: 2px solid transparent; border-radius: var(--radius-xs);
+  transition: border-radius var(--move), background-color var(--fade); }
+:is(.tracks, .list) > li:first-child { border-top-left-radius: var(--radius-m); border-top-right-radius: var(--radius-m); }
+:is(.tracks, .list) > li:last-child { border-bottom: 0; border-bottom-left-radius: var(--radius-m); border-bottom-right-radius: var(--radius-m); }
+@media (hover: hover) { :is(.tracks, .list) > li:hover { background-color: var(--item-on); } }
+.tracks > li:has(> .track.current) { border-radius: var(--radius-m); }
+
+.tabs :is(a, button):active { border-radius: 14px; }
+
+/* ---- tasks ---- */
+/* What is done, a gap, and what is not. */
+.progress { display: flex; gap: 4px; height: 8px; overflow: hidden; margin-top: 10px; }
+.progress::after { content: ''; flex: 1; border-radius: 4px; background: color-mix(in srgb, var(--primary) 18%, transparent); }
+.progress div { flex: none; height: 100%; min-width: 4px; border-radius: 4px; background: var(--primary); transition: width .3s; }
+
+/* ---- player bar ---- */
+
+/* Sliders (M3 Expressive): the played or set part (--p), a gap, an upright handle, a gap, and the
+   rest. The volume's track is thick; the position's is a line whose played part is a wave
+   (ui.js SeekLine), running while it plays. */
+.seek, .volume input {
+  -webkit-appearance: none; appearance: none; height: 28px; background: transparent; cursor: pointer; margin: 0; padding: 0;
+  --off: color-mix(in srgb, var(--primary) 26%, transparent);
+  --track: linear-gradient(to right, var(--primary) calc(var(--p, 0%) - 7px), transparent 0 calc(var(--p, 0%) + 7px), var(--off) 0);
+}
+.seek { --track: linear-gradient(to right, transparent calc(var(--p, 0%) + 7px), var(--off) 0); }
+.seek::-webkit-slider-runnable-track, .volume input::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; background: var(--track); }
+.seek::-moz-range-track, .volume input::-moz-range-track { height: 12px; border-radius: 6px; background: var(--track); }
+.seek::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; }
+.seek::-moz-range-track { height: 4px; border-radius: 2px; }
+.seek::-webkit-slider-thumb, .volume input::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 4px; height: 26px; margin-top: -7px; border-radius: 2px; background: var(--primary); border: 0; transition: transform var(--fast);
+}
+.seek::-webkit-slider-thumb { height: 22px; margin-top: -9px; }
+.seek::-moz-range-thumb, .volume input::-moz-range-thumb { width: 4px; height: 24px; border-radius: 2px; background: var(--primary); border: 0; }
+.seek:hover::-webkit-slider-thumb, .volume input:hover::-webkit-slider-thumb { transform: scaleY(1.15); }
+.seek:active::-webkit-slider-thumb, .volume input:active::-webkit-slider-thumb { transform: scale(.5, 1.25); }
+.played { position: absolute; left: 0; top: calc(50% - 6px); height: 12px; width: max(0px, calc(var(--p) - 7px)); overflow: hidden; color: var(--primary); pointer-events: none; }
+.played::before, .played::after { content: ''; position: absolute; background: currentColor; transition: opacity var(--fade); }
+.played::before { inset: 4px 0; border-radius: 2px; }
+.played::after { inset: 0 -40px 0 0; opacity: 0; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='12'%3E%3Cpath d='M-20 9C-12.7 9-7.3 3 0 3S12.7 9 20 9 32.7 3 40 3 52.7 9 60 9' fill='none' stroke='%23000' stroke-width='4'/%3E%3C/svg%3E") 0 0 / 40px 12px repeat-x; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='12'%3E%3Cpath d='M-20 9C-12.7 9-7.3 3 0 3S12.7 9 20 9 32.7 3 40 3 52.7 9 60 9' fill='none' stroke='%23000' stroke-width='4'/%3E%3C/svg%3E") 0 0 / 40px 12px repeat-x; }
+.seek-line.on .played::before { opacity: 0; }
+.seek-line.on .played::after { opacity: 1; animation: wave 1.4s linear infinite; }
+@keyframes wave { to { transform: translateX(-40px); } }
+/* Shown only, not to drag: what is left is a line of its own. */
+.seek-line.shown { height: 12px; margin: 8px 0 2px; }
+.seek-line.shown::after { content: ''; position: absolute; right: 0; left: min(100%, calc(var(--p) + 1px)); top: 4px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--primary) 26%, transparent); }
+@media (max-width: 839px) {
+  .player-bar .icon-btn.play { width: 68px; height: 52px; border-radius: 26px; }
+  .player-bar .icon-btn.play.on { border-radius: 17px; }
+}
+@media (min-width: 840px) {
+  .player-bar .icon-btn.play { width: 80px; height: 56px; border-radius: 28px; }
+  .player-bar .icon-btn.play.on { border-radius: 18px; }
+  .player-bar .icon-btn.play:active { border-radius: 12px; }
+}
+
+/* ---- now playing ---- */
+.shape { display: block; fill: currentColor; pointer-events: none; }
+.np-art .shape, .resume-card .shape { position: absolute; }
+.np-art .shape { width: 60%; right: -11%; top: -14%; color: var(--primary-container); }
+.np-art .shape.back { width: 54%; right: auto; top: auto; left: -14%; bottom: -12%; color: color-mix(in srgb, var(--tertiary-container) 72%, var(--surface)); }
+.turning { animation: spin 60s linear infinite paused; }
+.turning.back { animation-direction: reverse; animation-duration: 80s; }
+.playing .turning { animation-play-state: running; }
+.np-controls .icon-btn { flex: 0 0 48px; width: auto; height: 48px; border-radius: 24px; }
+.np-controls .icon-btn.skip { flex: 0 1 68px; min-width: 0; height: 72px; border-radius: 36px; --c: var(--secondary-container); color: var(--on-secondary-container); }
+.now-playing.tint .btn.text { color: var(--on-surface); }
+.now-playing.tint .volume input { --primary: var(--on-secondary-container); }
+.np-controls .icon-btn.play { flex: 0 1 116px; min-width: 0; height: 84px; border-radius: 42px; }
+.np-controls .icon-btn.play.on { border-radius: 26px; }
+.np-controls .icon-btn.skip:active { flex-basis: 84px; border-radius: 20px; }
+.np-controls .icon-btn.play:active { flex-basis: 136px; border-radius: 18px; }
+.np-controls:has(.skip:active) .play { flex-basis: 100px; }
+.np-controls:has(.play:active) .skip { flex-basis: 58px; }
+.eq-band input::-webkit-slider-runnable-track { width: 10px; border-radius: 5px; background: var(--track); }
+.eq-band input::-moz-range-track { width: 10px; border-radius: 5px; background: var(--track); }
+.eq-band input::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 6px; margin-left: -8px; border-radius: 3px; background: var(--primary); border: 0; box-shadow: 0 0 0 3px var(--float); }
+.eq-band input::-moz-range-thumb { width: 26px; height: 6px; border-radius: 3px; background: var(--primary); border: 0; }
+/* ---- a cover, whole (review #134) ---- */
+@media (max-width: 839px) and (max-height: 720px) {
+  .np-controls .icon-btn.play { height: 68px; }
+  .np-controls .icon-btn.skip { height: 60px; }
+}
+
+/* ---- misc ---- */
+/* A spinner shows only if the wait goes on: most answers come sooner, and a spinner seen for a moment
+   and gone is a flicker (review 3.2). */
+.spinner { width: 44px; height: 44px; margin: 32px auto; background: var(--primary); clip-path: circle();
+  animation: morph 4s infinite, spin 6s linear infinite, appear 0s .4s backwards; animation-timing-function: cubic-bezier(.3, 1.3, .5, 1), linear, linear; }
+/* Material's loading shape: it goes from one of its soft shapes to the next, a little turn each
+   (js/ui.js Shape draws the same ones; here as polygons of as many points, so they can blend). */
+@keyframes morph {
+  0%, 100% { clip-path: polygon(50% 0%,58.2% 3.7%,65% 8.7%,73.5% 9.3%,82.1% 11.7%,86% 19.8%,88.1% 28%,94.2% 33.9%,99.2% 41.3%,97% 50%,93.3% 57.6%,94.2% 66.1%,93.3% 75%,86% 80.2%,78.3% 83.7%,73.5% 90.7%,67.1% 97%,58.2% 96.3%,50% 94%,41.8% 96.3%,32.9% 97%,26.5% 90.7%,21.7% 83.7%,14% 80.2%,6.7% 75%,5.8% 66.1%,6.7% 57.6%,3% 50%,0.8% 41.3%,5.8% 33.9%,11.9% 28%,14% 19.8%,17.9% 11.7%,26.5% 9.3%,35% 8.7%,41.8% 3.7%); rotate: 0deg; }
+  16.7% { clip-path: polygon(50% 0%,58.4% 2.2%,65.5% 7.4%,71.3% 13.2%,77.2% 17.6%,84.2% 21.3%,91.6% 26%,96.9% 32.9%,98.3% 41.5%,96% 50%,92.3% 57.5%,89.5% 64.4%,88.1% 72%,86.3% 80.4%,82% 88.1%,74.7% 92.8%,66% 93.9%,57.5% 92.8%,50% 92%,42.5% 92.8%,34% 93.9%,25.3% 92.8%,18% 88.1%,13.7% 80.4%,11.9% 72%,10.5% 64.4%,7.7% 57.5%,4% 50%,1.7% 41.5%,3.1% 32.9%,8.4% 26%,15.8% 21.3%,22.8% 17.6%,28.7% 13.2%,34.5% 7.4%,41.6% 2.2%); rotate: 60deg; }
+  33.3% { clip-path: polygon(50% 19%,55.4% 19.2%,61% 19.8%,66.9% 20.8%,73.1% 22.5%,79.7% 25.1%,86.6% 28.9%,93.1% 34.3%,98.1% 41.5%,100% 50%,98.1% 58.5%,93.1% 65.7%,86.6% 71.1%,79.7% 74.9%,73.1% 77.5%,66.9% 79.2%,61% 80.2%,55.4% 80.8%,50% 81%,44.6% 80.8%,39% 80.2%,33.1% 79.2%,26.9% 77.5%,20.3% 74.9%,13.4% 71.1%,6.9% 65.7%,1.9% 58.5%,0% 50%,1.9% 41.5%,6.9% 34.3%,13.4% 28.9%,20.3% 25.1%,26.9% 22.5%,33.1% 20.8%,39% 19.8%,44.6% 19.2%); rotate: 120deg; }
+  50% { clip-path: polygon(50% 0%,58.5% 1.9%,65.7% 6.9%,71.3% 13.2%,75.9% 19.1%,80.9% 24.1%,86.8% 28.7%,93.1% 34.3%,98.1% 41.5%,100% 50%,98.1% 58.5%,93.1% 65.7%,86.8% 71.3%,80.9% 75.9%,75.9% 80.9%,71.3% 86.8%,65.7% 93.1%,58.5% 98.1%,50% 100%,41.5% 98.1%,34.3% 93.1%,28.7% 86.8%,24.1% 80.9%,19.1% 75.9%,13.2% 71.3%,6.9% 65.7%,1.9% 58.5%,0% 50%,1.9% 41.5%,6.9% 34.3%,13.2% 28.7%,19.1% 24.1%,24.1% 19.1%,28.7% 13.2%,34.3% 6.9%,41.5% 1.9%); rotate: 180deg; }
+  66.7% { clip-path: polygon(50% 0%,58% 4.5%,65.8% 6.5%,75% 6.7%,79.7% 14.6%,85.4% 20.3%,93.3% 25%,93.5% 34.2%,95.5% 42%,100% 50%,95.5% 58%,93.5% 65.8%,93.3% 75%,85.4% 79.7%,79.7% 85.4%,75% 93.3%,65.8% 93.5%,58% 95.5%,50% 100%,42% 95.5%,34.2% 93.5%,25% 93.3%,20.3% 85.4%,14.6% 79.7%,6.7% 75%,6.5% 65.8%,4.5% 58%,0% 50%,4.5% 42%,6.5% 34.2%,6.7% 25%,14.6% 20.3%,20.3% 14.6%,25% 6.7%,34.2% 6.5%,42% 4.5%); rotate: 240deg; }
+  83.3% { clip-path: polygon(50% 0%,58.3% 3%,64.8% 9.4%,70.5% 14.5%,77.8% 16.9%,86.6% 19.3%,93.3% 25%,94.9% 33.7%,92.6% 42.5%,91% 50%,92.6% 57.5%,94.9% 66.3%,93.3% 75%,86.6% 80.7%,77.8% 83.1%,70.5% 85.5%,64.8% 90.6%,58.3% 97%,50% 100%,41.7% 97%,35.2% 90.6%,29.5% 85.5%,22.2% 83.1%,13.4% 80.7%,6.7% 75%,5.1% 66.3%,7.4% 57.5%,9% 50%,7.4% 42.5%,5.1% 33.7%,6.7% 25%,13.4% 19.3%,22.2% 16.9%,29.5% 14.5%,35.2% 9.4%,41.7% 3%); rotate: 300deg; }
+}
+.empty-pic .shape { width: 100%; color: var(--secondary-container); }
+
+/* ---- home ---- */
+.resume-card .shape { z-index: -1; width: 340px; right: -70px; top: -120px; color: color-mix(in srgb, var(--tertiary-container) 50%, var(--primary-container)); }
+.resume-card .shape.back { width: 260px; right: 170px; top: auto; bottom: -170px; color: color-mix(in srgb, var(--primary) 12%, var(--primary-container)); }
+.resume-card .icon-btn.play { flex: none; width: 104px; height: 84px; border-radius: 42px; }
+.resume-card .icon-btn.play.on { border-radius: 26px; }
+.resume-card .icon-btn.play:active { border-radius: 18px; }
+@media (max-width: 599px) {
+  .resume-card .icon-btn.play { width: 60px; height: 60px; border-radius: 30px; }
+  .resume-card .icon-btn.play.on { border-radius: 18px; }
+  .resume-card .shape { width: 220px; right: -60px; top: -90px; }
+  .resume-card .shape.back { width: 160px; right: 80px; bottom: -110px; }
+}
+.progress.thin { height: 4px; margin: 6px 0 2px; }
+.progress.thin::after, .progress.thin div { border-radius: 2px; }
+
+/* ---- organizing (P2-2) ---- */
+.seg > :active { border-radius: 12px; }
+
+/* ---- appearance (settings) ---- */
+.choice:active { border-radius: 10px; }
+.swatch.violet { background: conic-gradient(#5a4be0 50%, #ffd8ef 0 75%, #e2deff 0); }
+.swatch.teal { background: conic-gradient(#3fdcbd 50%, #cdeaff 0 75%, #c3f6e6 0); }
+.swatch.rose { background: conic-gradient(#c21f5b 50%, #fad9ff 0 75%, #ffdbe4 0); }
+
+/* ---- settings forms (reviews #74–#78) ---- */
+/* Material's switch: the knob grows as it goes over, and wears a tick there. */
+.toggle-row input[type=checkbox] { appearance: none; flex: none; width: 52px; height: 32px; border-radius: 16px; margin: 0;
+  background: var(--surface-container-highest); border: 2px solid var(--outline); position: relative; cursor: pointer; transition: background-color var(--fade), border-color var(--fade); }
+.toggle-row input[type=checkbox]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--outline); transform: scale(.667); transition: transform var(--fast), background-color var(--fade); }
+.toggle-row input[type=checkbox]:active::after { transform: scale(1.1); }
+.toggle-row input[type=checkbox]:checked:active::after { transform: translateX(20px) scale(1.1); }
+.toggle-row input[type=checkbox]::before { content: ''; position: absolute; z-index: 1; top: 6px; left: 26px; width: 16px; height: 16px; background: var(--primary); opacity: 0;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z'/%3E%3C/svg%3E") center / contain no-repeat; transition: opacity var(--fade); }
+.toggle-row input[type=checkbox]:checked::before { opacity: 1; }
+
+/* ---- selecting several albums or songs (review #83) ---- */
+
+/* Today's figures wear the look's colour; the others are quiet, so they are seen first. */
+.stat-tiles:not(.small) .stat-tile { background: var(--surface-container); }
+.stat-tiles:not(.small) .stat-tile:first-child { background: var(--primary-container); color: var(--on-primary-container); }
+.stat-tiles:not(.small) .stat-tile:first-child :is(.label, .sub) { color: inherit; opacity: .86; }
+
+/* ---- the account's other devices (review #138) ---- */
+
+.settings-list .avatar .shape { width: 100%; color: var(--primary-container); transition: transform var(--slow); }
+.settings-list .row:hover .shape { transform: rotate(40deg); }
+.settings-list li:nth-child(3n + 2) .avatar { color: var(--on-tertiary-container); }
+.settings-list li:nth-child(3n + 2) .shape { color: var(--tertiary-container); }
+.settings-list li:nth-child(3n) .avatar { color: var(--on-secondary-container); }
+.settings-list li:nth-child(3n) .shape { color: var(--secondary-container); }

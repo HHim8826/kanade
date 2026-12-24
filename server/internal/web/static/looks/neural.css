@@ -1,0 +1,171 @@
+/* Neural Expressive (D16), after Gemini's design language; looks/new.css comes before it. Soft light
+   rises from the bottom of the window, fine grain over it so it does not band; what stands on it is
+   glass with a bright rim, what is chosen a white pill, and progress a line of light. None of
+   Material's shapes: everything is round and smooth. The light is the page's or, with a song, its
+   cover's, and moves only while it plays: still, it costs nothing. It stays light (dark, in the
+   dark) enough for every text on it (AA). */
+:root {
+  /* Text, buttons and what is chosen are ink and white: the colour is all in the light, in the line of
+     what has played and under the play button. */
+  --ink: light-dark(#1f1f1f, #f2f3f8);
+  --primary: var(--ink); --on-primary: light-dark(#fff, #16171d);
+  --primary-container: light-dark(rgb(255 255 255 / .9), rgb(255 255 255 / .17)); --on-primary-container: var(--ink);
+  --secondary-container: light-dark(rgb(31 31 31 / .06), rgb(255 255 255 / .11)); --on-secondary-container: var(--ink);
+  --tertiary: var(--ink); --tertiary-container: light-dark(rgb(255 255 255 / .6), rgb(255 255 255 / .1)); --on-tertiary-container: var(--ink);
+  --surface: light-dark(#f8f8fa, #101116); --surface-container-low: light-dark(rgb(255 255 255 / .66), rgb(37 38 47 / .62));
+  --surface-container: light-dark(rgb(31 31 31 / .04), rgb(255 255 255 / .08)); --surface-container-high: light-dark(rgb(31 31 31 / .06), rgb(255 255 255 / .11));
+  --surface-container-highest: light-dark(rgb(31 31 31 / .1), rgb(255 255 255 / .16));
+  --on-surface: var(--ink); --on-surface-variant: light-dark(#393c41, #d3d5df);
+  --outline: light-dark(#74777f, #9497a5); --outline-variant: light-dark(rgb(31 31 31 / .13), rgb(255 255 255 / .16));
+  --error: light-dark(#ba1a1a, #ffb4ab); --on-error: light-dark(#fff, #690005); --error-container: light-dark(#ffdad6, #93000a); --on-error-container: light-dark(#410002, #ffdad6);
+  --good: light-dark(#1b6c3a, #8ed6a0); --warn: light-dark(#8a5a00, #f3bd6e); --star: light-dark(#8a5a00, #f5a623);
+  --ground: transparent; --pane: transparent;
+  --float: light-dark(rgb(252 252 255 / .92), rgb(36 37 45 / .92)); --bar: light-dark(rgb(255 255 255 / .82), rgb(40 41 50 / .78));
+  /* in the dark, glass darkens the light under it, so text on it is as clear there */
+  --item: light-dark(rgb(255 255 255 / .52), rgb(28 29 36 / .5)); --item-on: light-dark(rgb(31 31 31 / .055), rgb(48 49 60 / .66));
+  --chosen: light-dark(#fff, rgb(84 86 102 / .85));
+  --lift: light-dark(rgb(60 66 120 / .16), rgb(0 0 0 / .45));
+  --ring: inset 0 0 0 1px light-dark(rgb(31 31 31 / .045), rgb(255 255 255 / .09)), 0 2px 12px light-dark(rgb(40 44 70 / .045), rgb(0 0 0 / .2)); /* one hairline, one soft shadow */
+  /* The light: periwinkle, sky and pink; by day a breath of them. */
+  --g1: light-dark(rgb(200 204 253), rgb(62 62 150)); --g2: light-dark(rgb(192 222 251), rgb(34 84 146)); --g3: light-dark(rgb(248 210 226), rgb(120 52 104));
+  --beam: linear-gradient(90deg, light-dark(#4a86f0, #8ab4ff), light-dark(#7d68ee, #b5a5ff) 55%, light-dark(#de5c92, #ff9fc4)); /* what has played */
+  --play: linear-gradient(135deg, #9fd0ff, #aaa8fb 52%, #f8aecb); --on-play: #1f1f1f;
+  --v1: light-dark(#ece6ff, rgb(92 84 190 / .45)); --v3: light-dark(#d8e7ff, rgb(50 104 190 / .5)); --dots: light-dark(rgb(122 136 255 / .42), rgb(222 230 255 / .3));
+  --data: light-dark(#6a5cf0, #b0a8ff); /* charts */
+}
+/* With a cover: the light is its main hue (--h, js/tint.js) and two beside it, as strong whatever the
+   cover's; the play button, what has played and charts are its most colourful one (--a). */
+.now-playing.tint, :root:root[data-tint].tint {
+  --c1: max(.7, var(--k)); --h3: calc(2 * var(--h2) - var(--h)); --a3: calc(2 * var(--a2) - var(--a));
+  --g1: light-dark(oklch(88.5% calc(.065 * var(--c1)) var(--h2)), oklch(40% calc(.13 * var(--c1)) var(--h2)));
+  --g2: light-dark(oklch(89% calc(.062 * var(--c1)) var(--h3)), oklch(39% calc(.13 * var(--c1)) var(--h3)));
+  --g3: light-dark(oklch(91% calc(.06 * var(--c1)) var(--h)), oklch(41% calc(.11 * var(--c1)) var(--h)));
+  --beam: linear-gradient(90deg, light-dark(oklch(64% calc(.17 * var(--ka)) var(--a)), oklch(82% calc(.12 * var(--ka)) var(--a))), light-dark(oklch(61% calc(.18 * var(--ka)) var(--a2)), oklch(80% calc(.12 * var(--ka)) var(--a2))) 55%, light-dark(oklch(62% calc(.18 * var(--ka)) var(--a3)), oklch(82% calc(.12 * var(--ka)) var(--a3))));
+  --play: linear-gradient(135deg, oklch(84% calc(.115 * var(--ka)) var(--a)), oklch(79% calc(.12 * var(--ka)) var(--a2)) 60%, oklch(82% calc(.11 * var(--ka)) var(--a3)));
+  --v1: light-dark(oklch(94.5% calc(.032 * var(--c1)) var(--h2)), oklch(46% calc(.12 * var(--c1)) var(--h2) / .45)); --v3: light-dark(oklch(93% calc(.045 * var(--c1)) var(--h)), oklch(48% calc(.12 * var(--c1)) var(--h) / .5));
+  --dots: light-dark(oklch(66% calc(.15 * var(--c1)) var(--h) / .4), oklch(92% .04 var(--h) / .3));
+  --data: light-dark(oklch(58% calc(.17 * var(--ka)) var(--a)), oklch(80% calc(.11 * var(--ka)) var(--a)));
+}
+/* Charts are told by colour. */
+.heat-area, .heat-legend, .col, .rank-bar { --primary: var(--data); }
+/* ---- the light ---- */
+@property --g1 { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --g2 { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --g3 { syntax: "<color>"; inherits: true; initial-value: transparent; }
+.ambient { position: fixed; inset: 0; isolation: isolate; overflow: hidden; pointer-events: none; transition: --g1 1.6s, --g2 1.6s, --g3 1.6s; }
+/* By day it stays at the foot of the window. */
+.ambient::before { content: ''; position: absolute; z-index: 1; inset: 0; background: linear-gradient(light-dark(#f8f8fa, transparent) 52%, light-dark(rgb(248 248 250 / .72), transparent) 70%, light-dark(rgb(248 248 250 / .3), transparent) 86%, light-dark(rgb(248 248 250 / 0), transparent)); }
+/* Pages to work on have less of it than the home page and now playing. */
+.shell-light > i { transition: opacity 1s; }
+.shell-light:not([data-place="home"]) > i { opacity: .45; }
+.now-playing > .ambient { z-index: -1; }
+.ambient::after { content: ''; position: absolute; z-index: 2; inset: 0; opacity: .1; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .9 -.2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.ambient i { position: absolute; border-radius: 50%; animation: drift 24s ease-in-out infinite alternate paused; will-change: transform; }
+.ambient i:nth-child(1) { width: 120vmax; height: 92vmax; left: -44vmax; bottom: -46vmax; background: radial-gradient(closest-side, color-mix(in srgb, var(--g1) 100%, transparent) 0%, color-mix(in srgb, var(--g1) 97%, transparent) 10%, color-mix(in srgb, var(--g1) 88%, transparent) 20%, color-mix(in srgb, var(--g1) 76%, transparent) 30%, color-mix(in srgb, var(--g1) 61%, transparent) 40%, color-mix(in srgb, var(--g1) 45%, transparent) 50%, color-mix(in srgb, var(--g1) 30%, transparent) 60%, color-mix(in srgb, var(--g1) 17%, transparent) 70%, color-mix(in srgb, var(--g1) 7%, transparent) 80%, color-mix(in srgb, var(--g1) 2%, transparent) 90%, transparent 100%); }
+.ambient i:nth-child(2) { width: 110vmax; height: 96vmax; right: -42vmax; bottom: -44vmax; background: radial-gradient(closest-side, color-mix(in srgb, var(--g2) 100%, transparent) 0%, color-mix(in srgb, var(--g2) 97%, transparent) 10%, color-mix(in srgb, var(--g2) 88%, transparent) 20%, color-mix(in srgb, var(--g2) 76%, transparent) 30%, color-mix(in srgb, var(--g2) 61%, transparent) 40%, color-mix(in srgb, var(--g2) 45%, transparent) 50%, color-mix(in srgb, var(--g2) 30%, transparent) 60%, color-mix(in srgb, var(--g2) 17%, transparent) 70%, color-mix(in srgb, var(--g2) 7%, transparent) 80%, color-mix(in srgb, var(--g2) 2%, transparent) 90%, transparent 100%); animation-duration: 31s; }
+.ambient i:nth-child(3) { width: 90vmax; height: 56vmax; left: 18%; bottom: -34vmax; background: radial-gradient(closest-side, color-mix(in srgb, var(--g3) 100%, transparent) 0%, color-mix(in srgb, var(--g3) 97%, transparent) 10%, color-mix(in srgb, var(--g3) 88%, transparent) 20%, color-mix(in srgb, var(--g3) 76%, transparent) 30%, color-mix(in srgb, var(--g3) 61%, transparent) 40%, color-mix(in srgb, var(--g3) 45%, transparent) 50%, color-mix(in srgb, var(--g3) 30%, transparent) 60%, color-mix(in srgb, var(--g3) 17%, transparent) 70%, color-mix(in srgb, var(--g3) 7%, transparent) 80%, color-mix(in srgb, var(--g3) 2%, transparent) 90%, transparent 100%); animation-duration: 27s; }
+.ambient.playing i, .playing > .ambient i { animation-play-state: running; }
+@keyframes drift { from { transform: translate(-3%, 1.5%) scale(.97); } to { transform: translate(4%, -3%) scale(1.06); } }
+/* Without a song's, each place has a light of its own. */
+:root:not([data-tint].tint) .shell-light {
+  &[data-place="library"], &[data-place="search"] { --g1: light-dark(rgb(196 196 251), rgb(70 62 164)); --g2: light-dark(rgb(196 218 253), rgb(40 82 160)); --g3: light-dark(rgb(224 214 252), rgb(98 58 146)); }
+  &[data-place="me"] { --g1: light-dark(rgb(232 206 250), rgb(110 52 130)); --g2: light-dark(rgb(250 210 228), rgb(128 52 96)); --g3: light-dark(rgb(214 210 252), rgb(76 58 150)); }
+  &[data-place="tasks"] { --g1: light-dark(rgb(196 224 252), rgb(30 86 148)); --g2: light-dark(rgb(200 236 238), rgb(22 96 104)); --g3: light-dark(rgb(208 214 253), rgb(62 70 160)); }
+}
+
+/* There is no sheet: the page fades out at its foot instead of being cut by an edge that is not
+   there. (Not under the selection bar, which stands there.) */
+.content:not(:has(.select-bar)) { -webkit-mask: linear-gradient(#000 calc(100% - 28px), transparent); mask: linear-gradient(#000 calc(100% - 28px), transparent); }
+
+/* ---- glass ---- */
+/* What floats over the page blurs it. */
+.menu, .dialog, .tip, .select-bar, .pick-list { backdrop-filter: blur(22px) saturate(1.4); }
+.nav a.active .nav-icon::before, .nav a.active-narrow .nav-icon::before, .tabs .active, .seg > .on, .choice[aria-checked="true"] { box-shadow: 0 1px 6px var(--lift); }
+/* On a phone the navigation stands on a calm ground, and the player on it is a card of its own. */
+.player-bar::before { background: none; }
+@media (max-width: 839px) {
+  .nav, .player-bar::before { background: light-dark(rgb(248 248 250 / .7), rgb(16 17 22 / .62)); }
+}
+/* A dotted veil in the far corner of the top card. */
+.resume-card, .stat-tiles:not(.small) .stat-tile:first-child, .best-result { box-shadow: var(--ring);
+  background: radial-gradient(70% 100% at 8% 6%, var(--v1), transparent 72%), radial-gradient(80% 110% at 98% 98%, var(--v3), transparent 74%), light-dark(rgb(251 251 254 / .9), rgb(255 255 255 / .05)); }
+.resume-card::before { content: ''; position: absolute; z-index: -1; inset: 0; background: radial-gradient(circle, var(--dots) 1px, transparent 1.5px) 0 0 / 8px 8px;
+  -webkit-mask: linear-gradient(290deg, #000, transparent 40%); mask: linear-gradient(290deg, #000, transparent 40%); }
+/* A list is one pane, a faint line between its rows (a border: dragging rows counts it). */
+:is(.tracks, .list) > li { background: var(--item) padding-box; border-bottom: 1px solid color-mix(in srgb, var(--on-surface) 8%, transparent); transition: background-color var(--fade); }
+:is(.tracks, .list) > li:first-child { border-radius: var(--radius-m) var(--radius-m) 0 0; }
+:is(.tracks, .list) > li:last-child { border-bottom: 0; border-radius: 0 0 var(--radius-m) var(--radius-m); }
+:is(.tracks, .list) > li:only-child { border-radius: var(--radius-m); }
+@media (hover: hover) {
+  :is(.tracks, .list) > li:hover { background-color: light-dark(rgb(31 31 31 / .065), var(--item-on)); }
+  .album-card:hover .cover { box-shadow: 0 10px 28px var(--lift); }
+}
+.stat-tiles:not(.small) .stat-tile:first-child :is(.label, .sub) { color: inherit; opacity: .84; }
+
+/* ---- type: large and light ---- */
+.page-title, .title-path, .album-info h1, .np-title, .resume-text .title { font-weight: 450; letter-spacing: -.02em; }
+.stat-tile .value { font-weight: 500; }
+
+/* ---- buttons: pressed, they sink; play is a circle of light ---- */
+.btn:not(:disabled):active, .icon-btn:not(:disabled):active { --st: 14%; transform: scale(.94); }
+/* the light itself, under ink */
+.icon-btn.play { background: var(--play); width: 48px; height: 48px; border-radius: 50%; box-shadow: 0 3px 12px var(--lift); }
+.icon-btn.mode.on { border-radius: 22px; box-shadow: 0 1px 6px var(--lift); }
+.player-bar .icon-btn.play { width: 52px; height: 52px; }
+.resume-card .icon-btn.play { flex: none; width: 84px; height: 84px; }
+@media (max-width: 599px) { .resume-card .icon-btn.play { width: 60px; height: 60px; } }
+
+/* ---- progress: a line of light ---- */
+.seek, .volume input {
+  -webkit-appearance: none; appearance: none; height: 28px; background: transparent; cursor: pointer; margin: 0; padding: 0;
+  --off: color-mix(in srgb, var(--primary) 20%, transparent);
+}
+.seek { --track: var(--off); }
+.volume input { --track: linear-gradient(to right, var(--primary) var(--p, 0%), var(--off) 0); }
+.seek::-webkit-slider-runnable-track, .volume input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--track); }
+.seek::-moz-range-track, .volume input::-moz-range-track { height: 6px; border-radius: 3px; background: var(--track); }
+.seek::-webkit-slider-thumb, .volume input::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%; background: var(--primary); border: 0; box-shadow: 0 2px 8px var(--lift); transition: transform var(--fast);
+}
+.seek::-moz-range-thumb, .volume input::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--primary); border: 0; }
+.seek:active::-webkit-slider-thumb, .volume input:active::-webkit-slider-thumb { transform: scale(1.3); }
+.played { position: absolute; z-index: 1; left: 0; top: calc(50% - 3px); width: var(--p); height: 6px; border-radius: 3px; background: var(--beam); pointer-events: none; }
+.seek-line .seek { z-index: 2; }
+.seek-line.shown { height: 6px; margin: 10px 0 6px; border-radius: 3px; background: color-mix(in srgb, var(--primary) 20%, transparent); }
+.seek-line.shown .played { top: 0; }
+.progress { height: 6px; overflow: hidden; margin-top: 10px; border-radius: 3px; background: color-mix(in srgb, var(--primary) 18%, transparent); }
+.progress div { height: 100%; border-radius: 3px; background: var(--beam); transition: width .3s; }
+.progress.thin { height: 4px; }
+.eq-band input::-webkit-slider-runnable-track { width: 6px; border-radius: 3px; background: var(--track); }
+.eq-band input::-moz-range-track { width: 6px; border-radius: 3px; background: var(--track); }
+.eq-band input::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-left: -6px; border-radius: 50%; background: var(--primary); border: 0; box-shadow: 0 2px 8px var(--lift); }
+.eq-band input::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--primary); border: 0; }
+
+/* ---- now playing ---- */
+/* The cover throws its light on what is behind it. */
+.np-art { isolation: isolate; }
+.np-art::before { content: ''; position: absolute; z-index: -1; inset: 4% -4% -8%; border-radius: 40%; background: linear-gradient(120deg, var(--g1), var(--g2) 55%, var(--g3)); filter: blur(44px); }
+.np-controls { gap: clamp(6px, 2.4vw, 18px); }
+.np-controls .icon-btn { flex: 0 1 auto; min-width: 40px; width: 48px; height: 48px; }
+.np-controls .icon-btn.skip { width: 56px; height: 56px; border-radius: 50%; }
+.np-controls .icon-btn.play { flex: none; width: 84px; height: 84px; }
+@media (max-height: 720px) { .np-controls .icon-btn.play { width: 68px; height: 68px; } }
+
+/* ---- waiting, nothing there, switches ---- */
+.spinner { width: 40px; height: 40px; margin: 32px auto; border-radius: 50%; background: conic-gradient(transparent 8%, #5b9bff, #8b7af5, #f07ba9);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)); mask: radial-gradient(closest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+  animation: spin 1s linear infinite, appear 0s .4s backwards; }
+.empty-pic::before { content: ''; grid-area: 1 / 1; width: 88px; height: 88px; border-radius: 50%; background: conic-gradient(var(--g1), var(--g2), var(--g3), var(--g1)); filter: blur(14px); }
+.empty-pic .icon { position: relative; }
+.toggle-row input[type=checkbox] { appearance: none; flex: none; width: 52px; height: 32px; border-radius: 16px; margin: 0;
+  background: var(--surface-container-highest); border: 2px solid var(--outline); position: relative; cursor: pointer; transition: background-color var(--fade), border-color var(--fade); }
+.toggle-row input[type=checkbox]::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--outline); transition: transform var(--fast), background-color var(--fade); }
+/* Each kind of setting has a pale colour of its own, the same whatever plays. */
+.settings-list .avatar { border-radius: 50%; background: light-dark(#dfe9ff, #2b3a5e); }
+.settings-list li:nth-child(4n + 2) .avatar { background: light-dark(#ece4ff, #40345f); }
+.settings-list li:nth-child(4n + 3) .avatar { background: light-dark(#dcf2ea, #21463d); }
+.settings-list li:nth-child(4n) .avatar { background: light-dark(#ffe6ee, #573347); }
+/* The second list goes on where the first stopped. */
+.settings-list ~ .settings-list li:nth-child(1) .avatar { background: light-dark(#ffecd9, #54402b); }
+.settings-list ~ .settings-list li:nth-child(2) .avatar { background: light-dark(#dcf0fb, #22455a); }

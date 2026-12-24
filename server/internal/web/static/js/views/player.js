@@ -8,7 +8,9 @@ import {
 import { go, href } from '../router.js';
 import { DragHandle, useReorder } from './common.js';
 import { createStore, useStore } from '../store.js';
-import { Cover, Dialog, Empty, ErrorBox, Icon, IconButton, Spinner, fmtQuality, fmtTime, html, openMenu, showDialog, toast, useLayer, useLoad } from '../ui.js';
+import { useLook } from '../theme.js';
+import { useScreenTint, useTint } from '../tint.js';
+import { Ambient, Cover, Dialog, Empty, ErrorBox, Icon, IconButton, PlayButton, SeekLine, Shape, Spinner, fmtQuality, fmtTime, html, openMenu, showDialog, toast, useLayer, useLoad } from '../ui.js';
 import { BookmarkDialog, BookmarkList } from './bookmarks.js';
 import { viewCover } from './coverview.js';
 import { songInfo } from './songinfo.js';
@@ -44,10 +46,10 @@ function Elapsed({ s, total }) {
 function Seek({ s, className }) {
   const t = useShownTime(s);
   const pct = s.duration ? Math.min(t / s.duration, 1) * 100 : 0;
-  return html`<input class=${'seek ' + className} type="range" min="0" max=${s.duration || 0} step="0.1" value=${t}
-    style=${{ '--p': pct + '%' }} onInput=${(e) => scrubTo(parseFloat(e.target.value))}
+  return html`<${SeekLine} pct=${pct} on=${s.playing}><input class=${'seek ' + className} type="range" min="0" max=${s.duration || 0} step="0.1" value=${t}
+    onInput=${(e) => scrubTo(parseFloat(e.target.value))}
     onChange=${(e) => seek(parseFloat(e.target.value))} onPointerCancel=${() => endScrub(false)} onBlur=${() => endScrub(true)}
-    onKeyDown=${(e) => seekKey(e, s)} aria-label="播放位置" aria-valuetext=${`${fmtTime(t * 1000)} / ${fmtTime(s.duration * 1000)}`} />`;
+    onKeyDown=${(e) => seekKey(e, s)} aria-label="播放位置" aria-valuetext=${`${fmtTime(t * 1000)} / ${fmtTime(s.duration * 1000)}`} /><//>`;
 }
 
 // The arrow keys move five seconds, not the slider's fine step.
@@ -82,30 +84,35 @@ function Volume({ s }) {
 }
 
 // PlayerBar is what plays here; while controlling another device (review #138), that device; with
-// nothing here, what another device plays.
+// nothing here, what another device plays. The classic look has the position on the bar's edge and
+// its buttons and time in an order of their own; the new ones have the position under the buttons.
 export function PlayerBar() {
   const s = useStore(player);
+  const classic = useLook() === 'classic';
   const remote = useStore(control, (c) => !!c.target);
   const item = s.queue[s.index];
   if (remote) return html`<${RemoteBar} />`;
   if (!item) return html`<${Elsewhere} />`;
-  return html`<section class="player-bar" aria-label="播放器">
-    ${s.blocked && html`<button class="blocked-note" onClick=${toggle}><${Icon} name="play" size=${18} />瀏覽器要你點一下才能開始播放：按這裡開始</button>`}
-    <${Seek} s=${s} className="bar-seek" />
-    <button class="now" onClick=${() => open(true)} aria-label="開啟正在播放">
+  const song = html`<button class="now" onClick=${() => open(true)} aria-label="開啟正在播放">
       <${Cover} id=${item.coverId} size=${96} className="thumb" />
       <span class="track-text"><span class="title">${item.title}</span><span class="sub">${s.liteWait && s.buffering ? '正在轉成省流格式…' : item.artist || '未知歌手'}</span></span>
-    </button>
+    </button>`;
+  const fav = html`<span class="wide-only">${item.trackId && html`<${FavButton} trackId=${item.trackId} />`}</span>`;
+  return html`<section class=${'player-bar' + (s.playing ? ' playing' : '')} aria-label="播放器">
+    ${s.blocked && html`<button class="blocked-note" onClick=${toggle}><${Icon} name="play" size=${18} />瀏覽器要你點一下才能開始播放：按這裡開始</button>`}
+    ${classic ? html`<${Seek} s=${s} className="bar-seek" />${song}` : html`
+      <div class="bar-line"><span class="bar-time"><${Elapsed} s=${s} /></span><${Seek} s=${s} className="bar-seek" /><span class="bar-time">${fmtTime(s.duration * 1000)}</span></div>
+      <div class="bar-song">${song}${fav}</div>`}
     <div class="controls">
-      <span class="wide-only"><${ShuffleButton} on=${s.shuffle} /><${RepeatButton} repeat=${s.repeat} /></span>
+      <span class="wide-only"><${ShuffleButton} on=${s.shuffle} />${classic && html`<${RepeatButton} repeat=${s.repeat} />`}</span>
       <span class="roomy"><${IconButton} icon="prev" label="上一首" onClick=${prev} /></span>
-      <${IconButton} icon=${s.playing ? 'pause' : 'play'} label=${s.playing ? '暫停' : '播放'} onClick=${toggle} filled />
+      <${PlayButton} on=${s.playing} onClick=${toggle} />
       <${IconButton} icon="next" label="下一首" onClick=${next} />
+      ${!classic && html`<span class="wide-only"><${RepeatButton} repeat=${s.repeat} /></span>`}
     </div>
     <div class="bar-extra">
       ${s.sleep && html`<${SleepButton} s=${s} compact />`}
-      <span class="bar-time wide-only"><${Elapsed} s=${s} total /></span>
-      <span class="wide-only">${item.trackId && html`<${FavButton} trackId=${item.trackId} />`}</span>
+      ${classic && html`<span class="bar-time wide-only"><${Elapsed} s=${s} total /></span>${fav}`}
       <span class="wide-only"><${IconButton} icon="lyrics" label="歌詞" onClick=${() => openTab('lyrics')} /></span>
       ${/* On a phone the bar keeps room for the title: the queue, the devices and going back a song
         are in now playing, a tap away (review 2.6). */ ''}
@@ -143,6 +150,8 @@ function NowPlayingView() {
   const s = useStore(player);
   const { tab } = useStore(panel);
   const item = current();
+  const tint = useTint(useLook() !== 'classic' && item && item.coverId);
+  useScreenTint(tint.style);
   const root = useRef(null), panelEl = useRef(null), top = useRef(0);
   useLayer(root, () => open(false));
   // Switching between the queue and the lyrics keeps where the page is (review #132): the panel
@@ -178,16 +187,19 @@ function NowPlayingView() {
     { icon: 'equalizer', label: '音效…', onClick: showEffects },
     { icon: 'dataSaver', label: s.lite ? '關閉省流模式' : '開啟省流模式', onClick: () => toggleLite(s) },
   ]);
-  return html`<div class="now-playing" role="dialog" aria-modal="true" aria-label="正在播放" ref=${root} onScroll=${onScroll}>
+  return html`<div class=${'now-playing' + tint.class + (s.playing ? ' playing' : '')} style=${tint.style} role="dialog" aria-modal="true" aria-label="正在播放" ref=${root} onScroll=${onScroll}>
+    <${Ambient} />
     <div class="np-top">
       <${IconButton} icon="expand" label="收起" onClick=${() => open(false)} />
       <span class="np-top-end"><${IconButton} icon="queue" label="播放佇列" onClick=${showQueue} /><${DevicesButton} /><${IconButton} icon="more" label="更多" onClick=${menu} /></span>
     </div>
     <div class="np-main">
-      ${item.coverId
-        ? html`<button class="cover-open" onClick=${() => viewCover(item.coverId, item.album || item.title)} aria-label="檢視封面" title="檢視封面">
-            <${Cover} id=${item.coverId} size=${600} alt=${item.album || item.title} className="np-cover" /></button>`
-        : html`<${Cover} id=${item.coverId} size=${600} alt=${item.album || item.title} className="np-cover" />`}
+      <div class="np-art"><${Shape} className="turning" /><${Shape} lobes=${4} depth=${0.1} className="turning back" />
+        ${item.coverId
+          ? html`<button class="cover-open" onClick=${() => viewCover(item.coverId, item.album || item.title)} aria-label="檢視封面" title="檢視封面">
+              <${Cover} id=${item.coverId} size=${600} alt=${item.album || item.title} className="np-cover" /></button>`
+          : html`<${Cover} id=${item.coverId} size=${600} alt=${item.album || item.title} className="np-cover" />`}
+      </div>
       <div class="np-info">
         <div class="np-title-row">
           <div class="grow">
@@ -198,14 +210,14 @@ function NowPlayingView() {
           </div>
           ${item.trackId && html`<${FavButton} trackId=${item.trackId} />`}
         </div>
-        <div class="quality">${quality(s, item)}</div>
+        <div class="quality np-quality">${quality(s, item)}</div>
         <${Seek} s=${s} className="np-seek" />
         <div class="times"><span><${Elapsed} s=${s} /></span><span>${s.buffering ? (s.liteWait ? '正在轉成省流格式…' : '緩衝中…') : ''}</span><span>${fmtTime(s.duration * 1000)}</span></div>
         <div class="np-controls">
           <${ShuffleButton} on=${s.shuffle} />
-          <${IconButton} icon="prev" label="上一首" onClick=${prev} size=${32} />
-          <${IconButton} icon=${s.playing ? 'pause' : 'play'} label=${s.playing ? '暫停' : '播放'} onClick=${toggle} filled size=${40} />
-          <${IconButton} icon="next" label="下一首" onClick=${next} size=${32} />
+          <${IconButton} icon="prev" label="上一首" onClick=${prev} size=${32} className="skip" />
+          <${PlayButton} on=${s.playing} onClick=${toggle} size=${40} />
+          <${IconButton} icon="next" label="下一首" onClick=${next} size=${32} className="skip" />
           <${RepeatButton} repeat=${s.repeat} />
         </div>
         <${Volume} s=${s} />

@@ -20,7 +20,7 @@ A private, self-hosted music library: find releases through BitTorrent, choose t
 - **Collect**: favorites, playlists, smart playlists that pick by rules (category, artist, composer, plays, last played, sung or instrumental…). They are on the 我的 (Me) page, with your bookmarks, play history, listening statistics and Bangumi collections; the library holds the music itself.
 - **Find**: search puts the best match first and groups songs, artists, albums and works, opens from any page with `/` or Ctrl+K, and keeps your recent searches; the library's albums, songs and artists can be sorted and filtered in place.
 - **My listening**: time actually heard per day as a year's heat map, rankings and trends for any period, export as CSV or JSON.
-- **Your site**: sign in with a password or a passkey; pick one of three colour schemes, light, dark or following the system; give the site your own name and icon (the tab, the installed app, the login page and the Discord status follow), and let the tab's title show the song playing and where it is. A single Go binary sized for a 1.5 GB VPS.
+- **Your site**: sign in with a password or a passkey; pick one of three interface styles (classic, Material 3 Expressive, or Neural Expressive, whose light takes the colours of the cover playing), three colour schemes, light, dark or following the system; give the site your own name and icon (the tab, the installed app, the login page and the Discord status follow), and let the tab's title show the song playing and where it is. A single Go binary sized for a 1.5 GB VPS.
 
 | | |
 |---|---|
@@ -96,7 +96,7 @@ To change places, move the files: 搬移到… (Move to…) on a managed locatio
 | `scripts/kanade.sh` | Install and manage script (`kanade-manager`) |
 | `.github/workflows/ci.yml` | CI for pushes to main and pull requests: gofmt, vet, tests with the race detector (with aria2 and FFmpeg), the web client check (`server/scripts/check-web.mjs`), the web client in a browser, shellcheck and actionlint |
 | `.github/workflows/release.yml` | Runs CI, then builds and publishes a release for each version tag |
-| `docs/` | Decisions (D1–D15), the current backend design with the API, a changelog of what each version did and how it was checked; `docs/images/` holds the cover and the screenshots above |
+| `docs/` | Decisions (D1–D16), the current backend design with the API, a changelog of what each version did and how it was checked; `docs/images/` holds the cover and the screenshots above |
 
 ## Build and run
 

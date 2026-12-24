@@ -14,11 +14,11 @@ import { StorageLocations } from './storage.js';
 import { loadPlaces, places } from '../places.js';
 import { href, parseHash } from '../router.js';
 import { applySite, builtInIcon, iconURL, setTitleInfo, site, siteName, usePageTitle } from '../site.js';
-import { loadTheme, modes, setTheme, themes } from '../theme.js';
+import { loadTheme, looks, modes, newLooks, setTheme, themes, tinted } from '../theme.js';
 import { useStore } from '../store.js';
 import { StatsTimeZone } from './stats.js';
 import { ActionRow, Dialog, ErrorBox, FilePick, Labeled, NumberField, Tip, Toggle, copyText, Icon, IconButton, PageTitle, Spinner, fmtBytes, html, radioKeys, rove,
-  showDialog, toast, useLoad } from '../ui.js';
+  Shape, showDialog, toast, useLoad } from '../ui.js';
 
 const when = (ms) => (ms ? new Date(ms).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '還沒有');
 
@@ -373,8 +373,8 @@ function PlaybackSettings() {
     </div>`;
 }
 
-// Appearance: the color theme, light or dark, and what the tab's title says, applied at once and
-// kept in this browser.
+// Appearance: the interface style (D16), the color theme, light or dark, and what the tab's title
+// says, applied at once and kept in this browser.
 function Appearance() {
   const [t, setT] = useState(loadTheme);
   const info = useStore(site, (v) => v.info);
@@ -383,19 +383,26 @@ function Appearance() {
     setT(next);
     setTheme(next);
   };
-  const themeTab = rove(themes.map(([k]) => k), t.theme), modeTab = rove(modes.map(([k]) => k), t.mode);
+  const lookTab = rove(looks.map(([k]) => k), t.look), themeTab = rove(themes.map(([k]) => k), t.theme), modeTab = rove(modes.map(([k]) => k), t.mode);
   return html`<${Tip} as="h2" className="section-title" tip="這些設定存在這個瀏覽器。">外觀<//>
     <div class="card pad">
-      <div class="setting"><div class="sub">配色</div>
+      ${newLooks && html`<div class="setting"><div class="sub">介面風格</div>
+      <div class="look-choices" role="radiogroup" aria-label="介面風格" onKeyDown=${radioKeys}>
+        ${looks.map(([k, label]) => html`<button key=${k} type="button" class="look-choice" role="radio" aria-checked=${t.look === k}
+          tabindex=${lookTab(k)} onClick=${() => choose({ look: k })}><span class=${'look-pic ' + k} aria-hidden="true"><i></i><i></i><i></i></span>${label}</button>`)}
+      </div></div>`}
+      ${t.look !== 'neural' && html`<div class="setting"><div class="sub">配色</div>
       <div class="choices" role="radiogroup" aria-label="配色" onKeyDown=${radioKeys}>
         ${themes.map(([k, label]) => html`<button key=${k} type="button" class="choice" role="radio" aria-checked=${t.theme === k}
           tabindex=${themeTab(k)} onClick=${() => choose({ theme: k })}><span class=${'swatch ' + k}></span>${label}</button>`)}
-      </div></div>
+      </div></div>`}
       <div class="setting"><div class="sub">明暗</div>
       <div class="choices" role="radiogroup" aria-label="明暗" onKeyDown=${radioKeys}>
         ${modes.map(([k, label]) => html`<button key=${k} type="button" class="choice" role="radio" aria-checked=${t.mode === k}
           tabindex=${modeTab(k)} onClick=${() => choose({ mode: k })}>${label}</button>`)}
       </div></div>
+      ${t.look !== 'classic' && html`<${Toggle} label="整個介面跟著封面變色" sub="用正在播放那張封面的顏色；沒有播放，或封面沒有顏色時，用原本的配色。"
+        checked=${tinted(t)} onChange=${(on) => choose({ tint: on })} />`}
       <${Toggle} label="分頁標題顯示播放進度" sub=${`站名後面加上播放狀態、進度和歌名：「${siteName()} · ▶ 1:23 / 3:45 · 歌名」。`}
         checked=${info} onChange=${setTitleInfo} />
     </div>`;
@@ -797,7 +804,7 @@ function PasteConnect({ close, onDone }) {
 // running the server, and a page for each. #/settings?s=<id> is a section's page.
 const groups = [
   ['playback', '播放', '隨機與循環、播完自動接續、無縫播放、省流模式、人聲偵測、其他裝置、音效、統計時區', 'play'],
-  ['look', '外觀', '配色、明暗、網站名稱與圖示', 'contrast'],
+  ['look', '外觀', '介面風格、配色、明暗、網站名稱與圖示', 'contrast'],
   ['linked', '連結的帳號', 'Discord 狀態、Bangumi 帳號', 'link'],
   ['account', '帳號', '登入中的裝置、通行金鑰、登出', 'key'],
   ['storage', '音樂存放', '儲存位置、Google Drive、備份', 'folder'],
@@ -813,8 +820,9 @@ export function Settings({ onLogout, section }) {
 }
 
 function SettingsList() {
-  const row = ([id, label, sub, icon]) => html`<li key=${id}><a class="row" href=${href('settings?s=' + id)}>
-    <span class="avatar"><${Icon} name=${icon} /></span>
+  const lobes = [9, 4, 6, 5, 8];
+  const row = ([id, label, sub, icon], i) => html`<li key=${id}><a class="row" href=${href('settings?s=' + id)}>
+    <span class="avatar"><${Shape} lobes=${lobes[i % lobes.length]} depth=${0.08} /><${Icon} name=${icon} /></span>
     <span class="grow track-text"><span class="title">${label}</span><span class="sub">${sub}</span></span>
     <${Icon} name="right" /></a></li>`;
   return html`<section>

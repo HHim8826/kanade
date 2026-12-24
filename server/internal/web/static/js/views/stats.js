@@ -100,7 +100,7 @@ function useShown(load) {
   return { ...load, data: load.data || last.current };
 }
 
-// Overview: today, this week, month and year. Each tile has its line under the time from the start,
+// Overview: today, this week, month and year. Each tile has what is under the time from the start (in the new looks, two lines),
 // so the answer does not push what is below down.
 function Overview({ q, rev }) {
   const data = useShown(useLoad(() => get('/stats/summary?' + q), [q], rev, 'stats/summary?' + q));
@@ -110,7 +110,7 @@ function Overview({ q, rev }) {
   return html`<div class=${'stat-tiles' + (data.loading ? ' refreshing' : '')}>${tiles.map(([k, label]) => html`<div key=${k} class="stat-tile">
     <div class="label">${label}</div>
     <div class="value">${s ? fmtDur(s[k].ms) : '—'}</div>
-    <div class="sub">${s ? `有效播放 ${s[k].plays} 次 · ${s[k].tracks} 首歌${k !== 'today' ? ` · ${s[k].active_days} 天有聽` : ''}` : '\u00a0'}</div>
+    <div class="sub"><span>${s ? `有效播放 ${s[k].plays} 次` : '\u00a0'}</span>${s && html`<i> · </i>`}<span>${s ? `${s[k].tracks} 首歌${k !== 'today' ? ` · ${s[k].active_days} 天有聽` : ''}` : '\u00a0'}</span></div>
   </div>`)}</div>`;
 }
 

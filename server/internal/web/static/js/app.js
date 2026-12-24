@@ -12,7 +12,8 @@ import { setPageTitle, site } from './site.js';
 import { useStore } from './store.js';
 import { UpdateBar, watchUpdates } from './update.js';
 import { href, useRoute } from './router.js';
-import { Boundary, DialogHost, Icon, MenuHost, Spinner, Toasts, html } from './ui.js';
+import { useAppTint } from './tint.js';
+import { Ambient, Boundary, DialogHost, Icon, MenuHost, Spinner, Toasts, html } from './ui.js';
 import { Playlist } from './views/collections.js';
 import { Album, Artist, Home, Library, Search } from './views/library.js';
 import { CategoryPage } from './views/categories.js';
@@ -66,8 +67,16 @@ function Page({ route, onLogout }) {
     case 'import': return html`<${ImportReview} id=${arg} />`;
     case 'feeds': return html`<${Feeds} tab=${route.query.get('tab') || 'items'} q=${route.query.get('q') || ''} />`;
     case 'settings': return html`<${Settings} onLogout=${onLogout} section=${route.query.get('s')} />`;
-    default: return html`<p>找不到頁面</p>`;
+    default: return html`<section><h1 class="page-title">找不到頁面</h1><p><a class="link" href=${href('home')}>回到首頁</a></p></section>`;
   }
+}
+
+// Light gives the page the song's colours, for the looks that take them, and is Neural Expressive's
+// light behind the whole app (D16).
+function Light({ place }) {
+  useAppTint();
+  const on = useStore(player, (s) => s.playing);
+  return html`<${Ambient} place=${place} on=${on} />`;
 }
 
 function App() {
@@ -117,7 +126,7 @@ function App() {
     };
   }, [auth]);
   if (auth === 'checking') return html`<main class="login"><${Spinner} /></main>`;
-  if (auth === 'out') return html`<${Login} onLogin=${() => setAuth('in')} /><${Toasts} /><${UpdateBar} />`;
+  if (auth === 'out') return html`<${Ambient} place="login" /><${Login} onLogin=${() => setAuth('in')} /><${Toasts} /><${UpdateBar} />`;
   const section = route.parts[0] || '';
   const active = (key) => key === section || (key === 'library' && ['album', 'artist', 'edits', 'splits', 'same', 'missing', 'organize', 'category', 'work'].includes(section))
     || (key === 'me' && section === 'playlist') || (key === 'tasks' && ['upload', 'import', 'feeds'].includes(section));
@@ -129,7 +138,7 @@ function App() {
   };
   // The page scrolls on its own above the player bar and the navigation, which keep their room
   // (review #48). On a phone, settings is reached from "my" page, which stands for it there.
-  return html`<div class="shell">
+  return html`<${Light} place=${nav.map(([key]) => key).find(active) || 'home'} /><div class="shell">
     <button class="skip-link" onClick=${skip}>跳到主要內容</button>
     <nav class="nav" aria-label="主要">
       ${nav.map(([key, icon, label]) => html`<a key=${key} href=${href(key)} aria-current=${active(key) ? 'page' : undefined}

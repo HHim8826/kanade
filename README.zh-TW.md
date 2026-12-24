@@ -20,7 +20,7 @@
 - **收藏**：我的最愛、歌單、依規則挑歌的智慧歌單（分類、歌手、作曲、播放次數、上次播放…）。這些都在「我的」頁，和書籤、播放記錄、聆聽統計與 Bangumi 收藏放在一起；曲庫只放音樂本身。
 - **尋找**：搜尋把最符合的結果放在最上面，歌曲、歌手、專輯、作品分組列出，在任何頁面按 `/` 或 Ctrl+K 就能搜尋，並記住最近的搜尋；曲庫的專輯、歌曲、歌手可以就地排序和篩選。
 - **我的聆聽**：每天實際聽了多久的年度熱圖、任意期間的排行與趨勢，可匯出 CSV 或 JSON。
-- **你的網站**：用密碼或 passkey 登入；三種配色，淺色、深色或跟隨系統；站名和圖示可以自訂（分頁、安裝的 App、登入頁和 Discord 狀態都跟著改），分頁標題也可以顯示正在播的歌和進度。單一個 Go 執行檔，以 1.5 GB 記憶體的 VPS 為準設計。
+- **你的網站**：用密碼或 passkey 登入；三種介面風格（經典、Material 3 Expressive，或光暈跟著封面變色的 Neural Expressive），三種配色，淺色、深色或跟隨系統；站名和圖示可以自訂（分頁、安裝的 App、登入頁和 Discord 狀態都跟著改），分頁標題也可以顯示正在播的歌和進度。單一個 Go 執行檔，以 1.5 GB 記憶體的 VPS 為準設計。
 
 | | |
 |---|---|
@@ -96,7 +96,7 @@ curl -fsSL https://github.com/HHim8826/kanade/releases/latest/download/kanade.sh
 | `scripts/kanade.sh` | 安裝與管理腳本（`kanade-manager`） |
 | `.github/workflows/ci.yml` | 推送到 main 與 pull request 的 CI：gofmt、vet、開 race detector 的測試（含 aria2 與 FFmpeg）、網頁端檢查（`server/scripts/check-web.mjs`）、瀏覽器測試、shellcheck 與 actionlint |
 | `.github/workflows/release.yml` | 每個版本標籤先跑 CI，再建置並發佈 release |
-| `docs/` | 決策（D1–D15）、含 API 的現行後端設計、記錄每一版做了什麼與怎麼驗證的變更紀錄；`docs/images/` 是上面的封面與截圖 |
+| `docs/` | 決策（D1–D16）、含 API 的現行後端設計、記錄每一版做了什麼與怎麼驗證的變更紀錄；`docs/images/` 是上面的封面與截圖 |
 
 ## 建置與執行
 

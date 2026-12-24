@@ -5,7 +5,8 @@ import { enqueue, fromEntry, intent, playNext, playQueue } from '../player.js';
 import { driveOnly, trashName, trashNote } from '../places.js';
 import { go } from '../router.js';
 import { siteName } from '../site.js';
-import { Cover, Dialog, Empty, ErrorBox, Icon, Spinner, html, showDialog, toast, useLoad } from '../ui.js';
+import { useLook } from '../theme.js';
+import { Cover, Dialog, Empty, ErrorBox, Icon, Spinner, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
 import { CHANGED, Field, GONE, KindPicker, changed, changedNote, done, stale, useRunner } from './organize.js';
 import { moveFiles } from './moves.js';
 import { linkAlbumsWorks } from './works.js';
@@ -36,6 +37,14 @@ async function setFavorites(kind, ids, on) {
 const Btn = ({ icon, label, onClick, danger }) => html`<button class=${'btn ' + (danger ? 'text danger-text' : 'tonal')} onClick=${onClick}>
   ${icon && html`<${Icon} name=${icon} />`}${label}</button>`;
 
+// Actions are the bar's buttons. The new looks show the first five and keep the rest, named the same,
+// in a menu, so the bar stays one row; the classic one shows them all.
+function Actions({ list }) {
+  const all = list.filter(Boolean), n = useLook() === 'classic' ? all.length : 5;
+  return html`${all.slice(0, n).map((a) => html`<${Btn} key=${a.label} ...${a} />`)}
+    ${all.length > n && html`<${Btn} icon="more" label="更多" onClick=${(e) => openMenu(e, all.slice(n))} />`}`;
+}
+
 // ---- albums ----
 
 // albumItems are the songs of albums, album by album in the order given.
@@ -52,19 +61,20 @@ export function AlbumActions({ sel }) {
     const asked = intent(); // another queue played while the albums are read stays; paused, they are only queued
     songs((items) => asked.stale() || playQueue(items, 0, !asked.held()));
   };
-  return html`
-    <${Btn} icon="play" label="播放" onClick=${play} />
-    <${Btn} icon="playNext" label="下一首播放" onClick=${() => songs(playNext)} />
-    <${Btn} icon="queue" label="加入佇列" onClick=${() => songs(enqueue)} />
-    <${Btn} icon="playlistAdd" label="加入歌單…" onClick=${() => songs(addToPlaylist)} />
-    <${Btn} icon="favorite" label="收藏" onClick=${() => setFavorites('album', ids, true)} />
-    <${Btn} icon="favoriteOff" label="取消收藏" onClick=${() => setFavorites('album', ids, false)} />
-    <${Btn} icon="folder" label="分類…" onClick=${() => showDialog((close) => html`<${Categorize} ids=${ids} close=${close} />`)} />
-    <${Btn} icon="work" label="關聯作品…" onClick=${() => linkAlbumsWorks(ids, chosen)} />
-    <${Btn} icon="merge" label="合併…" onClick=${() => showDialog((close) => html`<${MergeAlbums} albums=${chosen} close=${close} onDone=${sel.stop} />`)} />
-    <${Btn} icon="edit" label="修改資訊…" onClick=${() => showDialog((close) => html`<${EditAlbums} ids=${ids} close=${close} />`)} />
-    ${!driveOnly() && html`<${Btn} icon="move" label="搬移檔案…" onClick=${() => moveFiles({ albums: ids, title: chosen[0] ? chosen[0].title : '' })} />`}
-    <${Btn} icon="delete" label="移除…" danger onClick=${() => showDialog((close) => html`<${RemoveAlbums} ids=${ids} albums=${chosen} close=${close} onDone=${sel.stop} />`)} />`;
+  return html`<${Actions} list=${[
+    { icon: 'play', label: '播放', onClick: play },
+    { icon: 'playNext', label: '下一首播放', onClick: () => songs(playNext) },
+    { icon: 'queue', label: '加入佇列', onClick: () => songs(enqueue) },
+    { icon: 'playlistAdd', label: '加入歌單…', onClick: () => songs(addToPlaylist) },
+    { icon: 'favorite', label: '收藏', onClick: () => setFavorites('album', ids, true) },
+    { icon: 'favoriteOff', label: '取消收藏', onClick: () => setFavorites('album', ids, false) },
+    { icon: 'folder', label: '分類…', onClick: () => showDialog((close) => html`<${Categorize} ids=${ids} close=${close} />`) },
+    { icon: 'work', label: '關聯作品…', onClick: () => linkAlbumsWorks(ids, chosen) },
+    { icon: 'merge', label: '合併…', onClick: () => showDialog((close) => html`<${MergeAlbums} albums=${chosen} close=${close} onDone=${sel.stop} />`) },
+    { icon: 'edit', label: '修改資訊…', onClick: () => showDialog((close) => html`<${EditAlbums} ids=${ids} close=${close} />`) },
+    !driveOnly() && { icon: 'move', label: '搬移檔案…', onClick: () => moveFiles({ albums: ids, title: chosen[0] ? chosen[0].title : '' }) },
+    { icon: 'delete', label: '移除…', danger: true, onClick: () => showDialog((close) => html`<${RemoveAlbums} ids=${ids} albums=${chosen} close=${close} onDone=${sel.stop} />`) },
+  ]} />`;
 }
 
 // MergeAlbums puts the selected albums into one: one of them, or a new one; as sections (each album
@@ -194,19 +204,19 @@ export function SongActions({ sel, album }) {
   const ids = [...new Set(chosen.map((it) => it.trackId))];
   const removeFrom = () => post(`/albums/${album.id}/remove`, { entries: chosen.map((it) => it.entryId) })
     .then((res) => { if (done(res, `已從專輯移除 ${chosen.length} 首，歌曲仍在「歌曲」分頁`)) sel.stop(); }, report);
-  return html`
-    <${Btn} icon="play" label="播放" onClick=${() => playQueue(chosen, 0)} />
-    <${Btn} icon="playNext" label="下一首播放" onClick=${() => playNext(chosen)} />
-    <${Btn} icon="queue" label="加入佇列" onClick=${() => enqueue(chosen)} />
-    <${Btn} icon="playlistAdd" label="加入歌單…" onClick=${() => addToPlaylist(chosen)} />
-    <${Btn} icon="favorite" label="收藏" onClick=${() => setFavorites('track', ids, true)} />
-    <${Btn} icon="favoriteOff" label="取消收藏" onClick=${() => setFavorites('track', ids, false)} />
-    <${Btn} icon="album" label=${album ? '移到分區或專輯…' : '放進專輯…'}
-      onClick=${() => showDialog((close) => html`<${PlaceSongs} items=${chosen} album=${album} close=${close} onDone=${sel.stop} />`)} />
-    <${Btn} icon="edit" label="修改資訊…" onClick=${() => showDialog((close) => html`<${EditSongs} ids=${ids} close=${close} />`)} />
-    <${Btn} icon="mic" label="人聲判定…" onClick=${() => vocalsBatch(ids, `${ids.length} 首歌`)} />
-    ${album && html`<${Btn} icon="close" label="從專輯移除" onClick=${removeFrom} />`}
-    <${Btn} icon="delete" label="永久刪除…" danger onClick=${() => showDialog((close) => html`<${DeleteSongs} items=${chosen} close=${close} onDone=${sel.stop} />`)} />`;
+  return html`<${Actions} list=${[
+    { icon: 'play', label: '播放', onClick: () => playQueue(chosen, 0) },
+    { icon: 'playNext', label: '下一首播放', onClick: () => playNext(chosen) },
+    { icon: 'queue', label: '加入佇列', onClick: () => enqueue(chosen) },
+    { icon: 'playlistAdd', label: '加入歌單…', onClick: () => addToPlaylist(chosen) },
+    { icon: 'favorite', label: '收藏', onClick: () => setFavorites('track', ids, true) },
+    { icon: 'favoriteOff', label: '取消收藏', onClick: () => setFavorites('track', ids, false) },
+    { icon: 'album', label: album ? '移到分區或專輯…' : '放進專輯…', onClick: () => showDialog((close) => html`<${PlaceSongs} items=${chosen} album=${album} close=${close} onDone=${sel.stop} />`) },
+    { icon: 'edit', label: '修改資訊…', onClick: () => showDialog((close) => html`<${EditSongs} ids=${ids} close=${close} />`) },
+    { icon: 'mic', label: '人聲判定…', onClick: () => vocalsBatch(ids, `${ids.length} 首歌`) },
+    album && { icon: 'close', label: '從專輯移除', onClick: removeFrom },
+    { icon: 'delete', label: '永久刪除…', danger: true, onClick: () => showDialog((close) => html`<${DeleteSongs} items=${chosen} close=${close} onDone=${sel.stop} />`) },
+  ]} />`;
 }
 
 // AlbumSearch finds an album of the library to put songs into.

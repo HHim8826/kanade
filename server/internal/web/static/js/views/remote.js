@@ -6,7 +6,9 @@ import {
 import { device, deviceName, tab } from '../presence.js';
 import { command, control, controlDevice, devices, endControl, positionOf, send, target } from '../remote.js';
 import { useStore } from '../store.js';
-import { Cover, Dialog, Empty, Icon, IconButton, Spinner, Tip, fmtTime, html, openMenu, showDialog, toast, useLayer } from '../ui.js';
+import { useLook } from '../theme.js';
+import { useScreenTint, useTint } from '../tint.js';
+import { Ambient, Cover, Dialog, Empty, Icon, IconButton, PlayButton, SeekLine, Shape, Spinner, Tip, fmtTime, html, openMenu, showDialog, toast, useLayer } from '../ui.js';
 import { confirmDialog, textDialog } from './organize.js';
 
 // The account's other devices (review #138): the devices dialog lists them, to continue here what
@@ -234,10 +236,10 @@ function RemoteSeek({ d, className }) {
   const total = (d.duration_ms || 0) / 1000;
   const t = drag ?? positionOf(d) / 1000;
   const pct = total ? Math.min(t / total, 1) * 100 : 0;
-  return html`<input class=${'seek ' + className} type="range" min="0" max=${total} step="0.1" value=${t} disabled=${!d.online || !total}
-    style=${{ '--p': pct + '%' }} onInput=${(e) => setDrag(parseFloat(e.target.value))}
+  return html`<${SeekLine} pct=${pct} on=${d.online && d.state === 'playing'}><input class=${'seek ' + className} type="range" min="0" max=${total} step="0.1" value=${t} disabled=${!d.online || !total}
+    onInput=${(e) => setDrag(parseFloat(e.target.value))}
     onChange=${(e) => { setDrag(null); seek(parseFloat(e.target.value)); }} aria-label="播放位置"
-    aria-valuetext=${`${fmtTime(t * 1000)} / ${fmtTime(total * 1000)}`} />`;
+    aria-valuetext=${`${fmtTime(t * 1000)} / ${fmtTime(total * 1000)}`} /><//>`;
 }
 
 function RemoteVolume({ d }) {
@@ -286,26 +288,31 @@ function useTarget() {
 export function RemoteBar() {
   const d = useTarget();
   const { name, busy } = useStore(control);
+  const classic = useLook() === 'classic'; // as in PlayerBar
   if (!d) return null;
   const song = hasSong(d);
-  return html`<section class="player-bar remote-bar" aria-label="遙控播放器">
-    <${RemoteSeek} d=${d} className="bar-seek" />
-    <button class="now" onClick=${() => control.set({ open: true })} aria-label=${`開啟「${name}」的播放`}>
+  const on = d.state === 'playing';
+  const now = html`<button class="now" onClick=${() => control.set({ open: true })} aria-label=${`開啟「${name}」的播放`}>
       <${Cover} id=${song ? d.cover_id : 0} size=${96} className="thumb" />
       <span class="track-text"><span class="title">${song ? d.title : '沒有在播放'}</span>
-        <span class="sub remote-label"><${Icon} name="devices" size=${16} />正在控制「${name}」${d.online ? '' : '（離線）'}</span></span>
-    </button>
+        <span class="sub remote-label"><${Icon} name="devices" size=${16} /><span>正在控制「${name}」${d.online ? '' : '（離線）'}</span></span></span>
+    </button>`;
+  return html`<section class=${'player-bar remote-bar' + (on ? ' playing' : '')} aria-label="遙控播放器">
+    ${classic ? html`<${RemoteSeek} d=${d} className="bar-seek" />${now}` : html`
+      <div class="bar-line"><span class="bar-time">${fmtTime(positionOf(d))}</span><${RemoteSeek} d=${d} className="bar-seek" /><span class="bar-time">${fmtTime(d.duration_ms || 0)}</span></div>
+      <div class="bar-song">${now}</div>`}
     <div class="controls">
-      <span class="wide-only"><${RemoteShuffle} d=${d} /><${RemoteRepeat} d=${d} /></span>
-      <${IconButton} icon="prev" label="上一首" onClick=${prev} />
+      <span class="wide-only"><${RemoteShuffle} d=${d} />${classic && html`<${RemoteRepeat} d=${d} />`}</span>
+      <span class="roomy"><${IconButton} icon="prev" label="上一首" onClick=${prev} /></span>
       <span class="remote-play">
-        <${IconButton} icon=${d.state === 'playing' ? 'pause' : 'play'} label=${d.state === 'playing' ? '暫停' : '播放'} onClick=${toggle} filled />
+        <${PlayButton} on=${on} onClick=${toggle} />
         ${busy > 0 && html`<div class="spinner" role="status" aria-label="等待回應"></div>`}
       </span>
       <${IconButton} icon="next" label="下一首" onClick=${next} />
+      ${!classic && html`<span class="wide-only"><${RemoteRepeat} d=${d} /></span>`}
     </div>
     <div class="bar-extra">
-      <span class="bar-time wide-only">${fmtTime(positionOf(d))} / ${fmtTime(d.duration_ms || 0)}</span>
+      ${classic && html`<span class="bar-time wide-only">${fmtTime(positionOf(d))} / ${fmtTime(d.duration_ms || 0)}</span>`}
       <span class="wide-only"><${RemoteVolume} d=${d} /></span>
       <${DevicesButton} />
       <${IconButton} icon="close" label=${`結束控制「${name}」`} onClick=${endControl} />
@@ -328,17 +335,22 @@ function RemoteView() {
   const root = useRef(null);
   const close = () => control.set({ open: false });
   useLayer(root, close);
+  const tint = useTint(useLook() !== 'classic' && d && hasSong(d) ? d.cover_id : 0);
+  useScreenTint(tint.style);
   if (!d) return null;
   const song = hasSong(d);
-  return html`<div class="now-playing remote-view" role="dialog" aria-modal="true" aria-label=${`「${name}」正在播放`} ref=${root}>
+  const on = d.state === 'playing';
+  return html`<div class=${'now-playing remote-view' + tint.class + (on ? ' playing' : '')} style=${tint.style} role="dialog" aria-modal="true" aria-label=${`「${name}」正在播放`} ref=${root}>
+    <${Ambient} />
     <div class="np-top">
       <${IconButton} icon="expand" label="收起" onClick=${close} />
-      <span class="remote-label grow"><${Icon} name="devices" size=${18} />正在控制「${name}」${d.online ? '' : '（離線）'}</span>
+      <span class="remote-label grow"><${Icon} name="devices" size=${18} /><span>正在控制「${name}」${d.online ? '' : '（離線）'}</span></span>
       <${DevicesButton} />
       <button class="btn text" onClick=${() => { close(); endControl(); }}>結束控制</button>
     </div>
     <div class="np-main">
-      <${Cover} id=${song ? d.cover_id : 0} size=${600} alt=${d.album || d.title || ''} className="np-cover" />
+      <div class="np-art"><${Shape} className="turning" /><${Shape} lobes=${4} depth=${0.1} className="turning back" />
+        <${Cover} id=${song ? d.cover_id : 0} size=${600} alt=${d.album || d.title || ''} className="np-cover" /></div>
       <div class="np-info">
         <div class="np-title" title=${d.title}>${song ? d.title : '沒有在播放'}</div>
         ${song && html`<div class="sub">${d.artist || '未知歌手'}</div>${d.album && html`<div class="sub">${d.album}</div>`}`}
@@ -347,9 +359,9 @@ function RemoteView() {
           <span>${fmtTime(d.duration_ms || 0)}</span></div>
         <div class="np-controls">
           <${RemoteShuffle} d=${d} />
-          <${IconButton} icon="prev" label="上一首" onClick=${prev} size=${32} />
-          <${IconButton} icon=${d.state === 'playing' ? 'pause' : 'play'} label=${d.state === 'playing' ? '暫停' : '播放'} onClick=${toggle} filled size=${40} />
-          <${IconButton} icon="next" label="下一首" onClick=${next} size=${32} />
+          <${IconButton} icon="prev" label="上一首" onClick=${prev} size=${32} className="skip" />
+          <${PlayButton} on=${on} onClick=${toggle} size=${40} />
+          <${IconButton} icon="next" label="下一首" onClick=${next} size=${32} className="skip" />
           <${RemoteRepeat} d=${d} />
         </div>
         <${RemoteVolume} d=${d} />
@@ -398,7 +410,7 @@ export function Elsewhere() {
   return html`<section class="player-bar elsewhere" aria-label="其他裝置的播放">
     <${Cover} id=${d.cover_id} size=${96} className="thumb" />
     <span class="track-text grow"><span class="title">${d.title}</span>
-      <span class="sub"><${Icon} name="devices" size=${16} />「${nameOf(d)}」${d.state === 'playing' ? '播放中' : '已暫停'}</span></span>
+      <span class="sub remote-label"><${Icon} name="devices" size=${16} /><span>「${nameOf(d)}」${d.state === 'playing' ? '播放中' : '已暫停'}</span></span></span>
     <button class="btn tonal" onClick=${() => takeOver(d)}>在這裡接續</button>
     <span class="wide-only"><button class="btn text" onClick=${() => controlDevice(d)}>控制</button></span>
     <${DevicesButton} />

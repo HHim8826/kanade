@@ -960,7 +960,7 @@ export function Organize() {
   const songs = groups.reduce((n, x) => n + x.tracks.length, 0);
   const row = (to, icon, title, sub, warn) => html`<a class="card summary-card" href=${href(to)}>
     <${Icon} name=${icon} /><span class="grow track-text"><span class="title">${title}</span>${sub && html`<span class="sub">${sub}</span>`}</span>
-    ${warn ? html`<span class="pill warn">${warn}</span>` : html`<span class="sub">›</span>`}</a>`;
+    ${warn ? html`<span class="pill warn">${warn}</span>` : html`<${Icon} name="right" />`}</a>`;
   const nothing = att && !proposals && !pairCount && !songs && !att.without_album && !att.unknown_artist && !att.missing && !att.failed_imports;
   return html`<section>
     <h1 class="page-title">待整理</h1>
