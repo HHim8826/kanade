@@ -1,4 +1,4 @@
--- Organizing the library (P2-2, docs/p2-design.md): an edit log that can be undone, the original
+-- Organizing the library (P2-2): an edit log that can be undone, the original
 -- identity of albums and entries, aliases, and the fields identification fills in.
 
 ALTER TABLE albums ADD COLUMN catalog TEXT NOT NULL DEFAULT '';     -- catalog number, e.g. VICL-35899

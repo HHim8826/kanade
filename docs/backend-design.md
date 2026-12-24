@@ -1,6 +1,6 @@
 # 後端設計
 
-現在的架構：程式怎麼分、資料怎麼存、API 有什麼。依據 `plan-v0.5.md` 與 `decisions.md`。每一版做了什麼、為什麼那樣改、怎麼驗證的，記在 [`changelog.md`](changelog.md)。
+現在的架構：程式怎麼分、資料怎麼存、API 有什麼。依據 [`decisions.md`](decisions.md)。每一版做了什麼、為什麼那樣改、怎麼驗證的，記在 [`changelog.md`](changelog.md)。
 
 ## 程式與部署形態
 

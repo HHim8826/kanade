@@ -17,7 +17,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/db"
 )
 
-// Organizing the library (P2-2, docs/p2-design.md). Every metadata change goes through an editor,
+// Organizing the library (P2-2). Every metadata change goes through an editor,
 // which writes it to the edits table, so that an action can be undone field by field (plan §4).
 // Audio files are never rewritten; the database is the source of truth.
 

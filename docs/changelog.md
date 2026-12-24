@@ -1,6 +1,6 @@
 # 變更紀錄
 
-每一版後端與網頁端做了什麼、為什麼那樣改、怎麼驗證的，依時間排列。現在的架構見 [`backend-design.md`](backend-design.md)；設計上的決定見 [`decisions.md`](decisions.md)。
+每一版後端與網頁端做了什麼、為什麼那樣改、怎麼驗證的，依時間排列。現在的架構見 [`backend-design.md`](backend-design.md)；設計上的決定見 [`decisions.md`](decisions.md)。條目裡提到的 `plan-v0.5.md`、`p0-checklist.md`、`p2-design.md` 已在 2026-12-24 移除，內容留在 git 歷史。
 
 ### B1、B2（2026-10-02）
 

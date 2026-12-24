@@ -1,4 +1,4 @@
--- Drive and resources (P2-6, docs/p2-design.md).
+-- Drive and resources (P2-6).
 
 -- 'disk': paused by the disk guard; resumes by itself once space is back.
 ALTER TABLE downloads ADD COLUMN paused_by TEXT NOT NULL DEFAULT '';

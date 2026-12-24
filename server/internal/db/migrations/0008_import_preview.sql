@@ -1,4 +1,4 @@
--- Import preview (P2-3, docs/p2-design.md): a batch is analyzed first and, when asked, waits for the
+-- Import preview (P2-3): a batch is analyzed first and, when asked, waits for the
 -- user to check the grouping; ZIP archives; CUE and LOG files kept with their album.
 
 -- state: analyzing | review | running | done | canceled

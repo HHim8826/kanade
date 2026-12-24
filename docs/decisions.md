@@ -1,6 +1,6 @@
 # 決策紀錄
 
-各項決策覆蓋 `plan-v0.5.md` 中的對應內容；計畫書本身保留原樣。
+「計畫書」（程式註解裡的 plan §）是 2026-10-02 的原始計畫 v0.5，各項決策覆蓋它的對應內容。計畫書已在 2026-12-24 移除，內容留在 git 歷史：`git show 585bbf3:docs/plan-v0.5.md`。
 
 ## D1　Google Drive 存取比照 OpenList
 
@@ -229,12 +229,12 @@ Ktor client、kotlinx.serialization、Coil 3（圖片）、Media3。本地快取
 ### 已確認
 
 - 平台授權的 Google 帳號：專為本平台建立的獨立新帳號。使用者表示容量約 5 TB，P0 授權後以 Drive `about.storageQuota` 確認。
-- 既有曲庫：OpenList「Music」就是全部曲庫（約 1,000 首、29 GB，見 `library-survey.md`），儲存在 **OneDrive**，不是 Google Drive。
+- 既有曲庫：OpenList「Music」就是全部曲庫（約 1,000 首、29 GB），儲存在 **OneDrive**，不是 Google Drive。
 
 ### 對設計的影響
 
 - 第一版只有一個儲存來源：平台帳號的 Google Drive。不需要跨帳號或多來源設計，D1 不變。
-- `library-survey.md` 的內容分析（格式、標籤、分組難點）與儲存位置無關，仍然有效；只有「以 Drive `sha256Checksum` 原地索引」的建議不適用於 OneDrive 上的檔案。
+- 曲庫調查的內容分析（格式、標籤、分組難點）與儲存位置無關，仍然有效；只有「以 Drive `sha256Checksum` 原地索引」的建議不適用於 OneDrive 上的檔案。
 
 ### 日後遷移的選項（記錄備查，現在不決定）
 

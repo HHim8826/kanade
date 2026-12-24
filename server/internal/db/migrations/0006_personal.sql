@@ -1,4 +1,4 @@
--- Favorites, playlists and lyrics (P2-1, docs/p2-design.md).
+-- Favorites, playlists and lyrics (P2-1).
 
 CREATE TABLE favorite_tracks (
     track_id   INTEGER PRIMARY KEY REFERENCES tracks (id) ON DELETE CASCADE,

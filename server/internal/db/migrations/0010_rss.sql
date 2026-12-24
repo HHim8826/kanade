@@ -1,4 +1,4 @@
--- RSS sources (P2-5, plan §3, docs/p2-design.md).
+-- RSS sources (P2-5, plan §3).
 
 CREATE TABLE rss_sources (
     id            INTEGER PRIMARY KEY,

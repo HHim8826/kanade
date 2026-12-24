@@ -11,7 +11,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/db"
 )
 
-// Favorites, playlists, lyrics and history (P2-1, docs/p2-design.md).
+// Favorites, playlists, lyrics and history (P2-1).
 
 var (
 	ErrNotFound = errors.New("not found")

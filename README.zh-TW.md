@@ -96,7 +96,7 @@ curl -fsSL https://github.com/HHim8826/kanade/releases/latest/download/kanade.sh
 | `scripts/kanade.sh` | 安裝與管理腳本（`kanade-manager`） |
 | `.github/workflows/ci.yml` | 推送到 main 與 pull request 的 CI：gofmt、vet、開 race detector 的測試（含 aria2 與 FFmpeg）、網頁端檢查（`server/scripts/check-web.mjs`）、瀏覽器測試、shellcheck 與 actionlint |
 | `.github/workflows/release.yml` | 每個版本標籤先跑 CI，再建置並發佈 release |
-| `docs/` | 計畫、決策（D1–D13，優先於計畫）、含 API 的現行後端設計、記錄每一版做了什麼與怎麼驗證的變更紀錄、P0 驗證結果、曲庫調查；`docs/images/` 是上面的封面與截圖 |
+| `docs/` | 決策（D1–D15）、含 API 的現行後端設計、記錄每一版做了什麼與怎麼驗證的變更紀錄；`docs/images/` 是上面的封面與截圖 |
 
 ## 建置與執行
 

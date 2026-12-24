@@ -96,7 +96,7 @@ To change places, move the files: 搬移到… (Move to…) on a managed locatio
 | `scripts/kanade.sh` | Install and manage script (`kanade-manager`) |
 | `.github/workflows/ci.yml` | CI for pushes to main and pull requests: gofmt, vet, tests with the race detector (with aria2 and FFmpeg), the web client check (`server/scripts/check-web.mjs`), the web client in a browser, shellcheck and actionlint |
 | `.github/workflows/release.yml` | Runs CI, then builds and publishes a release for each version tag |
-| `docs/` | Plan, decisions (D1–D13, these override the plan), the current backend design with the API, a changelog of what each version did and how it was checked, P0 validation results, library survey; `docs/images/` holds the cover and the screenshots above |
+| `docs/` | Decisions (D1–D15), the current backend design with the API, a changelog of what each version did and how it was checked; `docs/images/` holds the cover and the screenshots above |
 
 ## Build and run
 
