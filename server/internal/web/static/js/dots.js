@@ -7,34 +7,34 @@ import { useLook } from './theme.js';
 // spread, and makes them larger and brighter; the rest are faint. It stops where it is when the
 // song does, and stands still where less motion is asked for. The colour is the card's (--dots).
 const FPS = 40;
+const GAP = 7; // px between dots
+const LEVELS = 12; // how many brightnesses there are: the dots of one are drawn at once
 
-// drawDots draws one moment (t, seconds) of the cloth, w by h pixels, gap between its dots, in the
-// canvas's fill colour.
-function drawDots(g, w, h, t, gap = 9) {
-  const k = gap / 9; // a cloth of wider gaps is the same one, larger
-  const levels = Array.from({ length: 8 }, () => new Path2D()); // dots as bright are drawn at once
-  for (let y = -gap; y < h + gap; y += gap) {
-    for (let x = w * 0.36; x < w + gap; x += gap) {
+// draw draws one moment (t, seconds) of the cloth, w by h pixels, in the canvas's fill colour.
+function draw(g, w, h, t) {
+  const levels = Array.from({ length: LEVELS }, () => new Path2D());
+  for (let y = -GAP; y < h + GAP; y += GAP) {
+    for (let x = w * 0.34; x < w + GAP; x += GAP) {
       // Two waves cross: a long one from the lower right, bent as it goes, and a slower one from above.
-      const a = (x * 0.0125 + y * 0.019) / k + 1.5 * Math.sin((y * 0.013) / k + t * 0.42) + t * 1.15;
-      const b = (x * 0.0075 - y * 0.021) / k - t * 0.7;
+      const a = x * 0.0125 + y * 0.019 + 1.5 * Math.sin(y * 0.013 + t * 0.42) + t * 1.15;
+      const b = x * 0.0075 - y * 0.021 - t * 0.7;
       const lift = 0.62 * Math.sin(a) + 0.38 * Math.sin(b); // −1 to 1
       const crest = Math.max(0, lift) ** 1.6;
-      const px = x + k * (7 * Math.cos(a) + 3 * Math.cos(b)), py = y + k * 5 * Math.sin(a + 0.8);
-      const side = Math.min(1, Math.max(0, (px / w - 0.4) / 0.42)); // clear of the words on the left
-      const light = side * (0.2 + 0.8 * crest);
-      if (light < 0.04) continue;
-      const r = k * (0.65 + 1.15 * crest);
-      const p = levels[Math.min(7, Math.floor(light * 8))];
-      p.moveTo(px + r, py);
-      p.arc(px, py, r, 0, 7);
+      const px = x + 8 * Math.cos(a) + 3 * Math.cos(b), py = y + 6 * Math.sin(a + 0.8);
+      const in01 = Math.min(1, Math.max(0, (px / w - 0.38) / 0.44)); // clear of the words on the left
+      const light = in01 * in01 * (3 - 2 * in01) * (0.16 + 0.84 * crest);
+      const level = Math.min(LEVELS - 1, Math.floor(light * LEVELS + 0.5) - 1);
+      if (level < 0) continue;
+      const r = 0.5 + 1.05 * crest;
+      levels[level].moveTo(px + r, py);
+      levels[level].arc(px, py, r, 0, 7);
     }
   }
+  g.clearRect(0, 0, w, h);
   levels.forEach((p, i) => {
-    g.globalAlpha = (i + 0.7) / 8;
+    g.globalAlpha = (i + 1) / LEVELS;
     g.fill(p);
   });
-  g.globalAlpha = 1;
 }
 
 export function Dots({ on }) {
@@ -47,8 +47,7 @@ export function Dots({ on }) {
     let w = 0, h = 0, frame = 0, last = 0, seen = true;
     const paint = () => {
       g.fillStyle = getComputedStyle(el).color;
-      g.clearRect(0, 0, w, h);
-      drawDots(g, w, h, at.current);
+      draw(g, w, h, at.current);
     };
     const fit = () => {
       const k = Math.min(devicePixelRatio || 1, 2);

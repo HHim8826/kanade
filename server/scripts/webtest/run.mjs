@@ -1257,7 +1257,7 @@ async function pictures(page, token) {
   if (!dir) return;
   fs.mkdirSync(dir, { recursive: true });
   const take = (name) => page.screenshot({ path: path.join(dir, name + '.png') });
-  const album = (await api('GET', '/albums?limit=50', undefined, token)).find((a) => a.title === 'Quiet Rooms');
+  const album = (await api('GET', '/albums?limit=50', undefined, token)).find((a) => a.title === 'Harbor Lights');
   const play = async () => {
     await at(page, 'album/' + album.id);
     await page.evaluate(() => [...document.querySelectorAll('.album-head .btn')].find((b) => b.textContent.includes('播放')).click());
@@ -1288,6 +1288,12 @@ async function pictures(page, token) {
   }
   await page.setViewport({ width: 1280, height: 900 });
   await look(page, 'violet', 'dark', 'material');
+  await page.evaluate(() => { document.querySelector('.player-bar .controls [aria-label="播放"]')?.click(); });
+  await page.click('.player-bar .now');
+  await sleep(700);
+  await take('material-playing');
+  await page.keyboard.press('Escape');
+  await sleep(500);
   for (const [name, from, to] of [['album', 'library/albums', 'album/' + album.id], ['settings', 'settings', 'settings?s=playback'], ['stats', 'me/playlists', 'me/stats']]) {
     await at(page, from);
     await page.evaluate(async (h) => {
@@ -1296,10 +1302,10 @@ async function pictures(page, token) {
       else location.hash = '#/' + h;
       const moving = () => document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.transitionProperty);
       const t0 = performance.now();
-      while (moving().length < 4 && performance.now() - t0 < 2000) await new Promise((r) => requestAnimationFrame(r));
+      while (moving().length < 3 && performance.now() - t0 < 2000) await new Promise((r) => requestAnimationFrame(r));
       for (const a of moving()) {
         a.pause();
-        a.currentTime = 170;
+        a.currentTime = 110;
       }
     }, to);
     await take(`material-${name}-coming`);
