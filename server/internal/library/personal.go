@@ -125,9 +125,11 @@ type PlaylistDetail struct {
 	Matches    int            `json:"matches,omitempty"` // songs fitting its conditions, before its limits
 }
 
-// itemAlbum is the album an item shows and plays in: the one it was added from, else the
-// track's first album.
-const itemAlbum = `coalesce(pi.album_id, (SELECT e.album_id FROM album_entries e WHERE e.track_id = pi.track_id ORDER BY e.id LIMIT 1))`
+// itemAlbum is the album an item shows and plays in: the one it was added from, or the one that was
+// merged into since (as rootsOf), else the track's first album.
+const itemAlbum = `coalesce((WITH RECURSIVE up(cur, into_id) AS (SELECT id, merged_into FROM albums WHERE id = pi.album_id
+	UNION SELECT a.id, a.merged_into FROM up JOIN albums a ON a.id = up.into_id) SELECT cur FROM up WHERE into_id IS NULL),
+	(SELECT e.album_id FROM album_entries e WHERE e.track_id = pi.track_id ORDER BY e.id LIMIT 1))`
 
 const playlistSQL = `SELECT p.id, p.name, p.description, p.updated_at,
 	(SELECT count(*) FROM playlist_items pi WHERE pi.playlist_id = p.id),
@@ -205,7 +207,7 @@ func (s *Store) Playlist(ctx context.Context, id int64) (*PlaylistDetail, error)
 		coalesce(al.title, ''), coalesce(al.id, 0), coalesce(al.cover_id, 0), t.kind, t.variant, `+briefCols+`
 		FROM playlist_items pi JOIN tracks t ON t.id = pi.track_id
 		JOIN assets a ON a.id = coalesce(pi.asset_id, (SELECT ta.asset_id FROM track_assets ta JOIN assets x ON x.id = ta.asset_id
-			WHERE ta.track_id = t.id AND x.state = 'verified' ORDER BY ta.asset_id LIMIT 1))
+			WHERE ta.track_id = t.id AND x.state IN ('verified', 'missing') ORDER BY x.state = 'verified' DESC, ta.asset_id LIMIT 1))
 		LEFT JOIN albums al ON al.id = `+itemAlbum+`
 		WHERE pi.playlist_id = ? ORDER BY pi.pos, pi.id`, id)
 	if err != nil {

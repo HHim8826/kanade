@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/HHim8826/kanade/server/internal/db"
 )
@@ -591,5 +592,26 @@ func TestDeletedSourceNumberNotGivenAgain(t *testing.T) {
 	}
 	if list, err := s.Sources(ctx); err != nil || len(list) != 1 || list[0].Name != "NewFeed" {
 		t.Fatalf("sources %+v %v", list, err)
+	}
+}
+
+// A feed whose poll cannot be put off (the disk is full) is not asked again and again meanwhile.
+func TestPollNotPutOff(t *testing.T) {
+	s, _, fs, feed := newService(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	if _, err := s.Create(ctx, SourceInput{Name: str("Test"), URL: str(feed), IntervalMin: ptr(30)}); err != nil {
+		t.Fatal(err)
+	}
+	s.db.Exec(`UPDATE rss_sources SET next_poll_at = 1`)
+	s.db.Exec(`CREATE TRIGGER full BEFORE UPDATE ON rss_sources BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END`)
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	time.Sleep(500 * time.Millisecond)
+	cancel()
+	<-done
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if fs.hits > 1 {
+		t.Errorf("asked %d times", fs.hits)
 	}
 }

@@ -357,6 +357,15 @@ func (s *Service) Run(ctx context.Context) {
 				if _, err := s.Poll(ctx, id); err != nil && ctx.Err() == nil {
 					s.log.Info("rss fetch failed", "source", id, "err", err)
 				}
+				// Not put off (the database cannot be written: the disk is full, say), it is due still:
+				// the feed is not to be asked again and again.
+				if s.db.QueryRowContext(ctx, `SELECT next_poll_at FROM rss_sources WHERE id = ?`, id).Scan(&next) == nil && time.Until(time.UnixMilli(next)) <= 0 {
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(time.Minute):
+					}
+				}
 				continue
 			} else if d < wait {
 				wait = d

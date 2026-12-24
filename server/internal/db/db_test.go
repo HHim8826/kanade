@@ -235,6 +235,54 @@ func TestRadioVersions(t *testing.T) {
 	}
 }
 
+// The import records of songs put on an album of their folder name their entries (0056), of songs
+// added to an album by hand not; and a deleted song's number is not given again while its listening
+// is kept.
+func TestFolderEntries(t *testing.T) {
+	ctx := context.Background()
+	p := filepath.Join(t.TempDir(), "db.sqlite")
+	d, err := OpenVersion(ctx, p, 52)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO tracks (id, title, created_at, updated_at) VALUES (1, 'folder', 1, 1), (2, 'by hand', 1, 1), (3, 'tagged', 1, 1), (4, 'deleted', 1, 1)`,
+		`INSERT INTO assets (id, sha256, size, format, codec, file_ref, state, created_at) VALUES
+			(1, 'x', 1, 'flac', 'flac', 'r1', 'verified', 1), (2, 'y', 1, 'flac', 'flac', 'r2', 'verified', 1), (3, 'z', 1, 'flac', 'flac', 'r3', 'verified', 1)`,
+		`INSERT INTO albums (id, title, created_at, updated_at) VALUES (1, 'A', 1, 1)`,
+		`INSERT INTO album_entries (id, album_id, track_id, asset_id, created_at, origin) VALUES (1, 1, 1, 1, 1, 'A'), (2, 1, 2, 2, 1, NULL), (3, 1, 3, 3, 1, 'A')`,
+		`INSERT INTO import_batches (id, kind, source, state, created_at) VALUES (1, 'local', '', 'done', 1)`,
+		`INSERT INTO import_items (id, batch_id, local_path, rel_path, state, track_id, asset_id, entry_id, updated_at) VALUES
+			(1, 1, '', 'a', 'published', 1, 1, NULL, 1), (2, 1, '', 'b', 'published', 2, 2, NULL, 1), (3, 1, '', 'c', 'published', 3, 3, 3, 1),
+			(4, 1, '', 'd', 'duplicate', 1, 1, NULL, 1), (5, 1, '', 'e', 'published', 3, 3, NULL, 1)`,
+		`INSERT INTO listening (bucket, track_id, ms, counted) VALUES (0, 4, 60000, 1)`,
+		`DELETE FROM tracks WHERE id = 4`,
+	} {
+		if _, err := d.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	d.Close()
+	if d, err = Open(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var got string
+	if err := d.QueryRowContext(ctx, `SELECT group_concat(coalesce(entry_id, 0), ' ') FROM (SELECT entry_id FROM import_items ORDER BY id)`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "1 0 3 0 0" {
+		t.Errorf("entries named: %s", got)
+	}
+	r, err := d.ExecContext(ctx, `INSERT INTO tracks (title, created_at, updated_at) VALUES ('new', 1, 1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := r.LastInsertId(); id != 5 {
+		t.Errorf("the new song is %d, the deleted one was 4", id)
+	}
+}
+
 // A test binary copies one database the migrations made for each new one: each is the latest
 // schema, and its own.
 func TestFromTemplate(t *testing.T) {

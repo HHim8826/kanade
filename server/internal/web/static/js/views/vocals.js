@@ -60,13 +60,13 @@ export function VocalSettings({ first }) {
       toast(err.message, 'error');
     });
   };
-  if (error) return html`<h2 class="section-title">人聲偵測</h2><${ErrorBox} error=${error} onRetry=${load} />`;
+  if (error && !st) return html`<h2 class="section-title">人聲偵測</h2><${ErrorBox} error=${error} onRetry=${load} />`;
   if (!st) return html`<h2 class="section-title">人聲偵測</h2><div class="card pad"><${Spinner} /></div>`;
   const c = st.config || { on: false, threads: 2, lo: 0.92, hi: 0.92, talk: 0.1 };
   const n = st.counts, scan = st.scan || {}, dl = st.download;
   const songs = n.yes + n.no + n.maybe + n.talk + n.acappella + n.unknown;
   const f = form || { threads: String(c.threads), lo: String(pct(c.lo)), hi: String(pct(c.hi)), talk: String(pct(c.talk)) };
-  const num = (k) => Number(f[k]);
+  const num = (k) => (String(f[k]).trim() === '' ? NaN : Number(f[k])); // emptied is not 0
   const ok = num('threads') >= 1 && num('threads') <= st.max_threads && num('lo') >= 0 && num('hi') <= 100 && num('lo') <= num('hi')
     && num('talk') > 0 && num('talk') <= 100;
   const changed = form && (num('threads') !== c.threads || num('lo') !== pct(c.lo) || num('hi') !== pct(c.hi) || num('talk') !== pct(c.talk));
@@ -83,6 +83,7 @@ export function VocalSettings({ first }) {
     store_auth: '有個儲存位置的授權失效，這次略過了那裡的歌；到「儲存位置」更新後按「繼續分析」。',
     store: '有些檔案這次沒能從儲存位置讀完，下次分析時會再試。',
     room: '暫存空間不夠複製某些檔案，下次分析時會再試。',
+    ffmpeg: 'FFmpeg 沒能執行（正在更新，或記憶體不足），還沒分析的檔案下次再處理。',
     changed: '有些檔案和匯入時的內容不同（在原來的位置被換掉了），這次沒有分析；換回原檔，或重新檢查那個儲存位置後再分析。',
     model: '模型檔不見了或不完整；關閉再開啟會重新下載。',
   }[scan.reason] || scan.error;
@@ -90,6 +91,7 @@ export function VocalSettings({ first }) {
     onInput=${(x) => setForm({ ...f, [k]: x })} hint=${hint} />`;
   const heading = '門檻改了立即套用，不必重新分析。標題寫著 Instrumental、Off Vocal、カラオケ 等的歌一律算純伴奏，寫著 A Cappella 的算清唱。在歌曲或專輯的「⋯」選單可以手動標記，手動標記優先於模型。';
   return html`<${Tip} as="h2" className="section-title" tip=${heading}>人聲偵測<//>
+    ${error && html`<${ErrorBox} error=${error} onRetry=${load} />`}
     <div class="card pad settings-form">
       <${Toggle} label="辨識歌曲有沒有人聲" sub=${`在伺服器上逐首分析，用在「只放有人聲的歌」和智慧歌單的「人聲」條件。第一次開啟會下載模型檔（${fmtBytes(st.model_bytes || 0)}），不必安裝其他程式。標成廣播劇或談話的不分析，沒標到的依說話聲認出來。`}
         checked=${c.on} disabled=${!st.available && !c.on} onChange=${turn} />

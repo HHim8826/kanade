@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { get } from '../api.js';
 import { favs, trackMenu } from '../actions.js';
-import { fromEntry, fromTrack, playQueue, player, warmStarts } from '../player.js';
+import { fromEntry, fromTrack, intent, playQueue, player, warmStarts } from '../player.js';
 import { href } from '../router.js';
 import { useStore } from '../store.js';
 import { Cover, Empty, Icon, IconButton, fmtQuality, fmtTime, html } from '../ui.js';
@@ -208,19 +208,23 @@ export function TrackList({ items, queue, showNumber, showAlbum, menuExtra, onRe
 
 // playInAlbum plays a track inside the album it came from, so the queue continues with the album.
 // position_ms resumes a half-heard track; finished moves on to the next one (the album's start
-// after its last track).
+// after its last track). Another queue played while the album is read is left playing; paused
+// meanwhile, the album is only queued (intent).
 export async function playInAlbum(item) {
+  const asked = intent();
   if (item.album_id) {
     try {
       const a = await get('/albums/' + item.album_id);
+      if (asked.stale()) return;
       const items = a.entries.map((e) => fromEntry(e, a));
       const i = items.findIndex((q) => q.assetId === item.asset.id);
-      if (i >= 0 && item.finished) return playQueue(items, i + 1 < items.length ? i + 1 : 0);
+      if (i >= 0 && item.finished) return playQueue(items, i + 1 < items.length ? i + 1 : 0, !asked.held());
       if (i >= 0) {
         items[i] = { ...items[i], resumeMs: item.position_ms || 0 };
-        return playQueue(items, i);
+        return playQueue(items, i, !asked.held());
       }
     } catch { /* fall back to the single track */ }
+    if (asked.stale()) return;
   }
-  playQueue([{ ...fromTrack(item), resumeMs: item.finished ? 0 : item.position_ms || 0 }], 0);
+  playQueue([{ ...fromTrack(item), resumeMs: item.finished ? 0 : item.position_ms || 0 }], 0, !asked.held());
 }

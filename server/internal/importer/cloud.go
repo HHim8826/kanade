@@ -15,6 +15,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/gdrive"
 	"github.com/HHim8826/kanade/server/internal/media"
+	"github.com/HHim8826/kanade/server/internal/names"
 	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
@@ -96,7 +97,7 @@ func (im *Importer) workPath(batchID int64, rel string) string {
 	if !filepath.IsLocal(p) {
 		p = filepath.Base(p)
 	}
-	return filepath.Join(im.workDir(batchID), "source", p)
+	return filepath.Join(im.workDir(batchID), "source", names.DistinctPath(p))
 }
 
 func (im *Importer) files() (Files, bool) {
@@ -173,11 +174,11 @@ func fetchObject(ctx context.Context, files Files, ref string, o storage.Object,
 		return err
 	}
 	defer rc.Close()
-	part := dst + ".part"
-	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(dst), ".part-*") // not dst with an ending: its name may be as long as names get
 	if err != nil {
 		return err
 	}
+	part := f.Name()
 	check := storage.NewChecker(o)
 	n, err := io.Copy(check.Writer(f), io.LimitReader(rc, o.Size+1))
 	if cerr := f.Close(); err == nil {

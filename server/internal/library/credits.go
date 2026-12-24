@@ -219,23 +219,38 @@ func credit(ctx context.Context, tx *sql.Tx, trackID int64) error {
 // another spelling: MergeArtists) holds wherever the name is credited, whole or as one of several
 // names, or as a character's voice.
 func sameAs(ctx context.Context, q querier, name string) (string, error) {
+	end, _, err := follow(ctx, q, name, "")
+	return end, err
+}
+
+// follow goes from a name through the names the user said it is to the last (sameAs), and says
+// whether it comes by another name on the way.
+func follow(ctx context.Context, q querier, name, by string) (end string, comes bool, err error) {
 	seen := map[string]bool{name: true}
 	for {
+		comes = comes || name == by
 		var v sql.NullString
 		err := q.QueryRowContext(ctx, `SELECT parts FROM artist_splits WHERE name = ?`, name).Scan(&v)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && !v.Valid {
-			return name, nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", false, err
 		}
-		if err != nil {
-			return "", err
+		next := oneName(v.String)
+		if next == "" || seen[next] {
+			return name, comes, nil
 		}
-		var parts []Part
-		if json.Unmarshal([]byte(v.String), &parts) != nil || len(parts) != 1 || parts[0].CV != "" || seen[parts[0].Name] {
-			return name, nil
-		}
-		name = parts[0].Name
+		name = next
 		seen[name] = true
 	}
+}
+
+// oneName is the other name a word on how a name divides says it is; "" when it divides it, or says
+// it is one artist, or nothing.
+func oneName(parts string) string {
+	var list []Part
+	if parts == "" || json.Unmarshal([]byte(parts), &list) != nil || len(list) != 1 || list[0].CV != "" {
+		return ""
+	}
+	return list[0].Name
 }
 
 // knownAs says what an artist is, unless that was known already.

@@ -201,3 +201,15 @@ func must(b []byte, ok bool) []byte {
 	}
 	return b
 }
+
+// A name that is none of the icon's files is not served, and no picture is decoded to say so.
+func TestUnknownIconFile(t *testing.T) {
+	s, _ := open(t)
+	if err := s.SetIcon(context.Background(), bytes.NewReader(picture(t, 512, 512))); err != nil {
+		t.Fatal(err)
+	}
+	s.icon = []byte("not decoded")
+	if _, ok := s.IconFile("no-such-file"); ok {
+		t.Error("served")
+	}
+}

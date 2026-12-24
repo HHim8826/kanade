@@ -434,6 +434,10 @@ export function Toasts() {
 
 const menus = createStore({ menu: null });
 
+// While a menu is up the keys are its own, not those of the dialog or the viewer under it. Its Esc
+// is marked as taken: the menu can be gone by the time they hear of it.
+export const menuHas = (e) => !!menus.get().menu || e.defaultPrevented;
+
 export function openMenu(e, items) {
   e.stopPropagation();
   const opener = e.currentTarget;
@@ -477,7 +481,10 @@ export function MenuHost() {
     const items = () => [...ref.current.querySelectorAll('[role=menuitem]')];
     items()[0]?.focus({ preventScroll: true });
     const onKey = (e) => {
-      if (e.key === 'Escape') return closeMenu(true);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        return closeMenu(true);
+      }
       const list = items(), at = list.indexOf(document.activeElement);
       const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: list.length - 1 }[e.key];
       if (to === undefined || !list.length) return;
@@ -553,6 +560,11 @@ function inertUnderTop() {
 addEventListener('popstate', () => {
   const top = layers[layers.length - 1];
   if (!top) return;
+  if (menus.get().menu) { // a menu over it closes first
+    closeMenu(true);
+    pushLayer();
+    return;
+  }
   if (top.hold()) { // stays: its entry is put back
     pushLayer();
     return;
@@ -666,7 +678,7 @@ export function Dialog({ title, onClose, children, actions, wide, dirty }) {
   useEffect(() => () => { if (toastID.current) dropToast(toastID.current); }, []);
   useLayer(box, onClose, undefined, hold);
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && onClose();
+    const onKey = (e) => e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && !menuHas(e) && onClose();
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, [onClose]);

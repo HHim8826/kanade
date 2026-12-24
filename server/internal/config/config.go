@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/HHim8826/kanade/server/internal/clientip"
 )
@@ -138,4 +139,23 @@ func (c Config) Prepare() error {
 		}
 	}
 	return os.Chmod(c.DataDir, 0o700)
+}
+
+// ErrInUse is a data directory another Kanade serves already.
+var ErrInUse = errors.New("another Kanade is running with this data directory")
+
+// Lock takes the data directory for this process until it ends or unlock is called: two servers on
+// one would import, download and delete each other's files. A process that was killed holds nothing.
+func (c Config) Lock() (unlock func(), err error) {
+	f, err := os.OpenFile(c.Path("kanade.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		f.Close()
+		return nil, fmt.Errorf("%w (%s)", ErrInUse, c.DataDir)
+	}
+	// Some network shares know no locks: Kanade runs there as it did.
+	return func() { f.Close() }, nil
 }

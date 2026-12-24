@@ -309,7 +309,8 @@ func (s *Service) Unlink(ctx context.Context, user int64) error {
 			s.Log.Info("discord: revoking", "err", err)
 		}
 	}
-	_, err = s.DB.ExecContext(ctx, `DELETE FROM discord_links WHERE user_id = ?`, user)
+	// Discord took the token back: the link goes too, even when the one who asked is gone.
+	_, err = s.DB.ExecContext(context.WithoutCancel(ctx), `DELETE FROM discord_links WHERE user_id = ?`, user)
 	s.mu.Lock()
 	delete(s.states, user)
 	s.mu.Unlock()

@@ -624,6 +624,7 @@ func (im *Importer) RemoveSource(ctx context.Context, id int64, prefix string, r
 		return err
 	}
 	for _, b := range canceled {
+		im.endAnalysis(b)
 		os.RemoveAll(im.workDir(b))
 		var source string
 		im.db.QueryRowContext(ctx, `SELECT source FROM import_batches WHERE id = ?`, b).Scan(&source)

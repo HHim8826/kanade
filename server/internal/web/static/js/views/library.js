@@ -164,20 +164,21 @@ const PAGE = 200;
 // as was loaded, where it was left (review 2.1).
 const pagesKept = new Map();
 
-// LoadMore loads the next page when it scrolls into view, or when tapped.
-function LoadMore({ onMore, busy }) {
+// LoadMore loads the next page when it scrolls into view, or when tapped: only then after one failed,
+// not again and again while the button stays in view.
+function LoadMore({ onMore, busy, failed }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
+    if (!el || failed || typeof IntersectionObserver === 'undefined') return;
     // The page scrolls inside .content, so that is where to look ahead from.
     const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && onMore(),
       { root: el.closest('.content'), rootMargin: '400px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [onMore]);
+  }, [onMore, failed]);
   return html`<div class="actions center" ref=${ref}>
-    <button class="btn tonal" disabled=${busy} onClick=${onMore}>${busy ? '載入中…' : '載入更多'}</button></div>`;
+    <button class="btn tonal" disabled=${busy} onClick=${onMore}>${busy ? '載入中…' : failed ? '沒能載入，再試一次' : '載入更多'}</button></div>`;
 }
 
 // Filters of the songs tab: the songs the home page asks to sort out.
@@ -260,7 +261,7 @@ export function Library({ tab = 'albums', filter = '', find = '' }) {
   const [more, setMore] = useState(() => pagesKept.get(key) || { key: null, pages: [], done: false, busy: false });
   const own = more.key === key ? more : { key, pages: [], done: false, busy: false };
   useEffect(() => {
-    if (more.key && !more.busy) {
+    if (more.key && !more.busy && !more.failed) {
       pagesKept.delete(more.key);
       pagesKept.set(more.key, more);
       if (pagesKept.size > 10) pagesKept.delete(pagesKept.keys().next().value);
@@ -270,13 +271,13 @@ export function Library({ tab = 'albums', filter = '', find = '' }) {
   const done = !paged || !data.data || data.data.length < PAGE || own.done;
   const loadMore = useCallback(async () => {
     if (own.busy || done) return;
-    setMore({ ...own, busy: true });
+    setMore({ ...own, busy: true, failed: false });
     try {
       const next = await get(`${base}&offset=${list.length}`);
       setMore((m) => (m.key === key ? { key, pages: [...m.pages, next], done: next.length < PAGE, busy: false } : m));
     } catch (e) {
       toast(e.message, 'error');
-      setMore((m) => ({ ...m, busy: false }));
+      setMore((m) => (m.key === key ? { ...m, busy: false, failed: true } : m));
     }
   }, [key, list && list.length, own.busy, done]);
   // Albums and songs can be selected to act on them at once (review #83); another tab or filter
@@ -323,7 +324,7 @@ export function Library({ tab = 'albums', filter = '', find = '' }) {
     ${list && cardsIn && tab === 'tracks' && (list.length
       ? html`<${TrackList} items=${list.map(fromTrack)} showAlbum sel=${sel} />`
       : html`<${Empty}>${q ? `沒有符合「${q}」的歌。` : filter === 'no_album' ? '每首歌都有專輯了。' : filter === 'no_artist' ? '每首歌都有歌手了。' : '還沒有歌曲。'}<//>`)}
-    ${list && cardsIn && !done && html`<${LoadMore} onMore=${loadMore} busy=${own.busy} />`}
+    ${list && cardsIn && !done && html`<${LoadMore} onMore=${loadMore} busy=${own.busy} failed=${own.failed} />`}
     ${data.data && tab === 'categories' && html`<${CategoriesTab} data=${data.data} />`}
     ${data.data && tab === 'works' && html`<${WorksTab} data=${data.data} />`}
     ${selectable && html`<${SelectBar} sel=${sel} noun=${tab === 'albums' ? '張' : '首'} loaded=${keys} more=${!done}

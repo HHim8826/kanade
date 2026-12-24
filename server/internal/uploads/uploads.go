@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/HHim8826/kanade/server/internal/db"
+	"github.com/HHim8826/kanade/server/internal/names"
 	"github.com/HHim8826/kanade/server/internal/staging"
 )
 
@@ -39,7 +40,9 @@ var (
 	ErrLowDisk    = errors.New("the disk is nearly full; new uploads wait until space is freed")
 	ErrOffset     = errors.New("chunk does not continue where the upload stopped")
 	ErrNotFound   = errors.New("no such upload")
-	groupRe       = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	// ErrRefused marks a file that cannot be taken as it is, however often it is sent.
+	ErrRefused = errors.New("this file cannot be uploaded")
+	groupRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 )
 
 type Upload struct {
@@ -85,15 +88,15 @@ func (s *Store) GroupDir(group string) string { return filepath.Join(s.root, gro
 // no empty or dot components, so a client cannot write outside its group folder.
 func CleanPath(p string) (string, error) {
 	p = strings.ReplaceAll(p, `\`, "/")
-	if p == "" || strings.HasPrefix(p, "/") || len(p) > 1024 {
+	if p == "" || strings.HasPrefix(p, "/") || len(p) > 3000 {
 		return "", errors.New("path must be relative")
 	}
 	for _, part := range strings.Split(p, "/") {
-		if part == "" || part == "." || part == ".." || len(part) > 255 || strings.ContainsRune(part, 0) {
+		if part == "" || part == "." || part == ".." || strings.ContainsRune(part, 0) {
 			return "", fmt.Errorf("invalid path component %q", part)
 		}
 	}
-	return path.Clean(p), nil
+	return names.DistinctPath(path.Clean(p)), nil // a phone's or Windows' may be longer than the disk here takes
 }
 
 func (s *Store) lock(id int64) func() {
@@ -144,13 +147,25 @@ func (s *Store) Committed(ctx context.Context) int64 {
 
 // Usage is the staged upload data, and what receiving uploads still have to send. It is counted
 // from the uploads' records, what a receiving one has and the whole of the others (review #258:
-// walking the folder for each new upload made a selection of N files cost N walks of it). The
+// walking the folder for each new upload made a selection of N files cost N walks of it); of those
+// handed to an import, which deletes them as it saves them, what is still on disk. The
 // folder is walked again at most once a minute, for what no record accounts for: a chunk cut off
 // by a stop, a group whose removal stopped halfway.
 func (s *Store) Usage(ctx context.Context) staging.Usage {
 	var have, pending int64
 	s.db.QueryRowContext(ctx, `SELECT coalesce(sum(CASE WHEN state = ?1 THEN min(received, size) ELSE size END), 0),
-		coalesce(sum(CASE WHEN state = ?1 THEN max(size - received, 0) ELSE 0 END), 0) FROM uploads`, StateReceiving).Scan(&have, &pending)
+		coalesce(sum(CASE WHEN state = ?1 THEN max(size - received, 0) ELSE 0 END), 0) FROM uploads WHERE state != ?2`,
+		StateReceiving, StateImported).Scan(&have, &pending)
+	if rows, err := s.db.QueryContext(ctx, `SELECT `+cols+` FROM uploads WHERE state = ?`, StateImported); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			if u, err := scan(rows); err == nil {
+				if info, err := os.Stat(s.finalPath(u)); err == nil {
+					have += info.Size()
+				}
+			}
+		}
+	}
 	return staging.Usage{Disk: have + s.unrecorded(have), Pending: pending}
 }
 
@@ -195,23 +210,23 @@ func (s *Store) SetLowDisk(on bool) { s.lowDisk.Store(on) }
 // client can resume after losing its state.
 func (s *Store) Create(ctx context.Context, group, p string, size int64, sha string) (*Upload, error) {
 	if !groupRe.MatchString(group) {
-		return nil, errors.New("group must be 8-64 letters, digits, - or _")
+		return nil, fmt.Errorf("%w: group must be 8-64 letters, digits, - or _", ErrRefused)
 	}
 	clean, err := CleanPath(p)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrRefused, err)
 	}
 	if size <= 0 {
-		return nil, errors.New("size must be positive")
+		return nil, fmt.Errorf("%w: size must be positive", ErrRefused)
 	}
 	if sha != "" {
 		if b, err := hex.DecodeString(sha); err != nil || len(b) != sha256.Size {
-			return nil, errors.New("sha256 must be 64 hex characters")
+			return nil, fmt.Errorf("%w: sha256 must be 64 hex characters", ErrRefused)
 		}
 	}
 	if u, err := scan(s.db.QueryRowContext(ctx, `SELECT `+cols+` FROM uploads WHERE grp = ? AND path = ?`, group, clean)); err == nil {
 		if u.Size != size {
-			return nil, fmt.Errorf("%s was already started with a different size", clean)
+			return nil, fmt.Errorf("%w: %s was already started with a different size", ErrRefused, clean)
 		}
 		return u, nil
 	} else if !errors.Is(err, ErrNotFound) {
@@ -464,10 +479,20 @@ func (s *Store) ReadyForImport(ctx context.Context, group string) (complete int,
 	return complete, nil
 }
 
-func (s *Store) MarkImported(ctx context.Context, group string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE uploads SET state = ?, updated_at = ? WHERE grp = ? AND state = ?`,
+// ErrImported is a group that was handed to an import already.
+var ErrImported = errors.New("these files are being imported already")
+
+// MarkImported marks a group handed to an import, in the transaction that makes the import.
+func (s *Store) MarkImported(ctx context.Context, tx *sql.Tx, group string) error {
+	res, err := tx.ExecContext(ctx, `UPDATE uploads SET state = ?, updated_at = ? WHERE grp = ? AND state = ?`,
 		StateImported, db.Now(), group, StateComplete)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrImported
+	}
+	return nil
 }
 
 // RemoveGroup deletes a group's staging folder (including images that were sent only for

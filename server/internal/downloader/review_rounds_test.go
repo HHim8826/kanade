@@ -58,6 +58,7 @@ func newRigWith(t *testing.T, budget int64, extra map[string]string, runImporter
 		names = append(names, dst)
 	}
 	for dst, body := range extra {
+		os.MkdirAll(filepath.Dir(filepath.Join(content, "Box", dst)), 0o755)
 		os.WriteFile(filepath.Join(content, "Box", dst), []byte(body), 0o644)
 		names = append(names, dst)
 	}

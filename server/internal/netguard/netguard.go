@@ -116,19 +116,21 @@ func Transport() *http.Transport {
 		}
 		return Dial(ctx, network, addr)
 	}
-	return &http.Transport{DialContext: dial, Proxy: checkedProxy, ForceAttemptHTTP2: true,
+	proxy := func(req *http.Request) (*url.URL, error) { return checkedProxy(req, len(proxies) > 0) }
+	return &http.Transport{DialContext: dial, Proxy: proxy, ForceAttemptHTTP2: true,
 		TLSHandshakeTimeout: 15 * time.Second, IdleConnTimeout: 90 * time.Second, MaxIdleConns: 10}
 }
 
 // envProxy is http.ProxyFromEnvironment, which reads the environment once; replaced in tests.
 var envProxy = http.ProxyFromEnvironment
 
-// checkedProxy is the proxy the environment gives, after checking the request's own host when a
-// proxy is to fetch it.
-func checkedProxy(req *http.Request) (*url.URL, error) {
+// checkedProxy is the proxy the environment gives, after checking the request's own host: a proxy
+// connects to whatever it is asked for, and the proxy's own address, let be here, may be what is
+// asked for. some: there are proxies to let be; with none, Dial checks what it dials.
+func checkedProxy(req *http.Request, some bool) (*url.URL, error) {
 	p, err := envProxy(req)
-	if err != nil || p == nil {
-		return p, err
+	if err != nil || p == nil && !some {
+		return nil, err
 	}
 	if _, err := resolve(req.Context(), req.URL.Hostname()); err != nil {
 		return nil, err

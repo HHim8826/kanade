@@ -749,3 +749,39 @@ func TestOtherBytesNotKeptAsAsked(t *testing.T) {
 		t.Fatalf("copy past the cache: %v", err)
 	}
 }
+
+// A file moved to another place as its check ends is known there: OnWhole is told one of its names
+// (run with -race).
+func TestMovedAsItIsChecked(t *testing.T) {
+	const size = blockSize + 7
+	for range 50 {
+		c, _ := newCache(t, size, 4*size, 0)
+		var wg sync.WaitGroup
+		wg.Add(1)
+		c.OnWhole = func(string) { wg.Done() }
+		get(c, "a", size, "")
+		for moved := false; !moved; {
+			c.Moved("a", "b")
+			c.mu.Lock()
+			_, moved = c.files["b"]
+			c.mu.Unlock()
+		}
+		wg.Wait()
+	}
+}
+
+// A range asked for of other content (If-Range) is answered with the whole of this (RFC 9110 13.1.5).
+func TestIfRange(t *testing.T) {
+	const size = blockSize + 7
+	c, _ := newCache(t, size, 4*size, 0)
+	for etag, want := range map[string]int{`"abc"`: 206, `"abc-opus128"`: 200} {
+		req := httptest.NewRequest("GET", "/x", nil)
+		req.Header.Set("Range", "bytes=100-")
+		req.Header.Set("If-Range", etag)
+		rec := httptest.NewRecorder()
+		c.Serve(rec, req, "a", size, "audio/flac", "abc")
+		if rec.Code != want {
+			t.Errorf("If-Range %s: %d %s", etag, rec.Code, rec.Header().Get("Content-Range"))
+		}
+	}
+}

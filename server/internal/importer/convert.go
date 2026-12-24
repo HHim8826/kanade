@@ -106,13 +106,38 @@ func (im *Importer) pendingAudio(ctx context.Context, batchID int64) ([]audioIte
 	return out, rows.Err()
 }
 
-// splitCues cuts each disc image that a CUE sheet of the batch describes into songs. A sheet already
-// imported is read again only for an image cut before whose songs are to be made again (review #65).
-func (im *Importer) splitCues(ctx context.Context, batchID int64) error {
-	rows, err := im.db.QueryContext(ctx, `SELECT local_path, rel_path, state = 'pending' FROM import_items WHERE batch_id = ? AND role = ?
-		AND state NOT IN (?, ?) AND lower(rel_path) LIKE '%.cue'`, batchID, RoleSidecar, StateExcluded, StateDiscarded)
+// images lists the batch's audio a sheet may be of, in the order of their paths: what is still to
+// import, and what was cut before (cut).
+func (im *Importer) images(ctx context.Context, batchID int64) (audio []audioItem, cut map[int64]bool, err error) {
+	if audio, err = im.pendingAudio(ctx, batchID); err != nil {
+		return nil, nil, err
+	}
+	rows, err := im.db.QueryContext(ctx, `SELECT id, local_path, rel_path FROM import_items WHERE batch_id = ? AND role = ? AND state = ?
+		AND source_kind = ''`, batchID, RoleAudio, StateSplit)
 	if err != nil {
-		return err
+		return nil, nil, err
+	}
+	defer rows.Close()
+	cut = map[int64]bool{}
+	for rows.Next() {
+		var a audioItem
+		if err := rows.Scan(&a.id, &a.path, &a.rel); err != nil {
+			return nil, nil, err
+		}
+		audio, cut[a.id] = append(audio, a), true
+	}
+	return audio, cut, rows.Err()
+}
+
+// splitCues cuts each disc image that a CUE sheet of the batch describes into songs, once: another
+// sheet of it (in another encoding, say) is of it too, not of what is left in the folder. A sheet
+// already imported is read again only for an image cut before whose songs are to be made again (review
+// #65). It returns the images there is no room to cut yet (errLater).
+func (im *Importer) splitCues(ctx context.Context, batchID int64) (later []int64, err error) {
+	rows, err := im.db.QueryContext(ctx, `SELECT local_path, rel_path, state = 'pending' FROM import_items WHERE batch_id = ? AND role = ?
+		AND state NOT IN (?, ?) AND lower(rel_path) LIKE '%.cue' ORDER BY rel_path`, batchID, RoleSidecar, StateExcluded, StateDiscarded)
+	if err != nil {
+		return nil, err
 	}
 	type cueItem struct {
 		path, rel string
@@ -123,26 +148,20 @@ func (im *Importer) splitCues(ctx context.Context, batchID int64) error {
 		var c cueItem
 		if err := rows.Scan(&c.path, &c.rel, &c.pending); err != nil {
 			rows.Close()
-			return err
+			return nil, err
 		}
 		cues = append(cues, c)
 	}
 	rows.Close()
 	cutBefore, err := im.strings(ctx, `SELECT DISTINCT source_path FROM import_items WHERE batch_id = ? AND source_kind = ?`, batchID, SourceSplit)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	audio, cut, err := im.images(ctx, batchID)
+	if err != nil {
+		return nil, err
 	}
 	for _, c := range cues {
-		audio, err := im.pendingAudio(ctx, batchID)
-		if err != nil {
-			return err
-		}
-		if !c.pending {
-			audio = slices.DeleteFunc(audio, func(a audioItem) bool { return !slices.Contains(cutBefore, a.path) })
-			if len(audio) == 0 {
-				continue
-			}
-		}
 		data, err := os.ReadFile(c.path)
 		if err != nil || len(data) > 1<<20 {
 			continue
@@ -154,15 +173,22 @@ func (im *Importer) splitCues(ctx context.Context, batchID int64) error {
 				continue // a file per song: nothing to cut
 			}
 			img := resolveCueFile(path.Dir(c.rel), f.Name, audio, len(sheet.Files) == 1)
-			if img == nil {
+			if img == nil || cut[img.id] || !c.pending && !slices.Contains(cutBefore, img.path) {
 				continue
 			}
-			if err := im.splitImage(ctx, batchID, img, sheet, f); err != nil {
-				return err
+			cut[img.id] = true
+			err := errLater
+			if len(later) == 0 {
+				err = im.splitImage(ctx, batchID, img, sheet, f)
+			}
+			if err == errLater {
+				later = append(later, img.id)
+			} else if err != nil {
+				return nil, err
 			}
 		}
 	}
-	return nil
+	return later, nil
 }
 
 // resolveCueFile finds the audio a CUE FILE line means: the named file; else the same name with
@@ -223,6 +249,9 @@ func (im *Importer) splitImage(ctx context.Context, batchID int64, img *audioIte
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if im.afterOthers(ctx, batchID, err) {
+			return errLater
+		}
 		return fail("cannot fetch the disc image from Drive: " + err.Error())
 	}
 	s, err := im.FFmpeg.Probe(ctx, img.path)
@@ -268,7 +297,10 @@ func (im *Importer) splitImage(ctx context.Context, batchID int64, img *audioIte
 		limits[i] = ffmpeg.MaxFLAC(s, max(end-p.Start, 1), size)
 		need += limits[i]
 	}
-	release, err := im.holdOutput(ctx, img.id, need, img.path, size)
+	release, err := im.holdOutput(ctx, batchID, img.id, need, img.path, size)
+	if err == errLater {
+		return err
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -412,21 +444,40 @@ func (im *Importer) splitImage(ctx context.Context, batchID int64, img *audioIte
 	return tx.Commit()
 }
 
-// convertAll turns the batch's convertible files into FLAC.
-func (im *Importer) convertAll(ctx context.Context, batchID int64) error {
+// convertAll turns the batch's convertible files into FLAC, but for those left for later: it returns
+// them with those there is no room for yet (errLater), as all that come after the first of them, so
+// that an album is made in as few parts as can be.
+func (im *Importer) convertAll(ctx context.Context, batchID int64, later []int64) ([]int64, error) {
 	audio, err := im.pendingAudio(ctx, batchID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	slices.SortFunc(audio, func(a, b audioItem) int { return strings.Compare(a.rel, b.rel) })
 	for _, a := range audio {
-		if !needsConversion(&a.info) {
+		if !needsConversion(&a.info) || slices.Contains(later, a.id) {
 			continue
 		}
-		if err := im.convert(ctx, batchID, a); err != nil {
-			return err
+		err := errLater
+		if len(later) == 0 {
+			err = im.convert(ctx, batchID, a)
+		}
+		if err == errLater {
+			later = append(later, a.id)
+		} else if err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return later, nil
+}
+
+// afterOthers reports whether a file that could not be fetched for want of staging space has only to
+// wait for the batch's songs made so far to be imported.
+func (im *Importer) afterOthers(ctx context.Context, batchID int64, err error) bool {
+	if !noRoom(err) {
+		return false
+	}
+	songs, first, _ := im.ready(ctx, batchID)
+	return songs && first
 }
 
 func (im *Importer) convert(ctx context.Context, batchID int64, a audioItem) error {
@@ -437,6 +488,9 @@ func (im *Importer) convert(ctx context.Context, batchID int64, a audioItem) err
 	if err := im.local(ctx, batchID, &a); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if im.afterOthers(ctx, batchID, err) {
+			return errLater
 		}
 		return fail("cannot fetch it from Drive: " + err.Error())
 	}
@@ -459,7 +513,10 @@ func (im *Importer) convert(ctx context.Context, batchID int64, a audioItem) err
 		return nil
 	}
 	limit := ffmpeg.MaxFLAC(s, 0, size)
-	release, err := im.holdOutput(ctx, a.id, limit, a.path, size)
+	release, err := im.holdOutput(ctx, batchID, a.id, limit, a.path, size)
+	if err == errLater {
+		return err
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

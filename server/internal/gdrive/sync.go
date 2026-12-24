@@ -155,6 +155,9 @@ func (r *ReaderAt) block(n int64) ([]byte, error) {
 }
 
 func (r *ReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 { // a malformed file's own numbers: an error, as a file on disk gives
+		return 0, errors.New("a read before the start of the file")
+	}
 	if off >= r.size {
 		return 0, io.EOF
 	}

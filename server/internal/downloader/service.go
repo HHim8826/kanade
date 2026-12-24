@@ -979,8 +979,8 @@ func retryable(files []FileView) []FileView {
 	return out
 }
 
-// importsSaved reports whether every import of a download is done and its files are in the library,
-// excluded, or discarded: nothing needs its files any more (review #1).
+// importsSaved reports whether every import of a download is done (or was canceled) and its files are
+// in the library, excluded, or discarded: nothing needs its files any more (review #1).
 func (s *Service) importsSaved(ctx context.Context, r *row) bool {
 	for _, b := range r.batches() {
 		var state string
@@ -990,7 +990,7 @@ func (s *Service) importsSaved(ctx context.Context, r *row) bool {
 			FROM import_batches b WHERE b.id = ?`, b).Scan(&state, &keep); err != nil {
 			return false
 		}
-		if state != "done" || keep > 0 {
+		if state != "done" && state != "canceled" || keep > 0 {
 			return false
 		}
 	}
@@ -1344,7 +1344,7 @@ func (s *Service) reseed(ctx context.Context, r *row) error {
 	if err != nil {
 		return err
 	}
-	if err := s.aria.RPC.Call(ctx, "changeOption", nil, gid, map[string]string{"select-file": strings.Join(pick, ",")}); err == nil {
+	if err = s.aria.RPC.Call(ctx, "changeOption", nil, gid, map[string]string{"select-file": strings.Join(pick, ",")}); err == nil {
 		err = s.aria.RPC.Call(ctx, "unpause", nil, gid)
 	}
 	if err != nil {

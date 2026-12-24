@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,5 +34,23 @@ func TestSettingsFile(t *testing.T) {
 	got = c
 	if got.Apply(); got.Listen != "127.0.0.1:8080" || got.PublicURL != "https://music.example.com" {
 		t.Fatalf("after clearing listen: %+v", got)
+	}
+}
+
+// One data directory is served by one Kanade at a time.
+func TestLock(t *testing.T) {
+	c := Config{DataDir: t.TempDir()}
+	unlock, err := c.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Lock(); !errors.Is(err, ErrInUse) {
+		t.Errorf("taken twice: %v", err)
+	}
+	unlock()
+	if unlock, err = c.Lock(); err != nil {
+		t.Errorf("once let go of: %v", err)
+	} else {
+		unlock()
 	}
 }

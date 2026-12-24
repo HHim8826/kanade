@@ -117,12 +117,13 @@ type Store struct {
 	bad           map[string]time.Time // songs that could not be made -> until when they are sent as they are
 	plain         map[string]bool      // songs not smaller re-encoded: sent as they are until a restart
 	later         map[string]bool      // the song played, sent as it is while it is (ErrLater)
-	plays         map[string]playPin   // playbacks sent the original (Song.Play/checksum)
+	plays         map[string]playPin   // which of the two each playback is sent (Song.Play/checksum)
 	current, next string               // the song played last and the one preloaded last (checksums)
 	used          int64                // bytes in dir; -1 until counted
 }
 
-// playPin is a playback sent the original, and why (ErrLater, ErrNotSmaller, ...).
+// playPin is a playback sent the original, and why (ErrLater, ErrNotSmaller, ...), or, err nil, the
+// song re-encoded.
 type playPin struct {
 	at  time.Time
 	err error
@@ -222,6 +223,7 @@ func (s *Store) get(ctx context.Context, o Song, from int64, ahead, grow bool) (
 		return nil, nil, ErrLater
 	}
 	if f, err := s.openLocked(key); err == nil {
+		s.pinLocked(pin, nil) // its later requests are of it too: made again, should it go (the cache emptied)
 		s.mu.Unlock()
 		return f, nil, nil
 	}
@@ -355,8 +357,8 @@ func (g *Growing) Close() error {
 	return g.f.Close()
 }
 
-// pinLocked records that playback pin (Song.Play/checksum) is sent the original, err saying why, and
-// returns err. Those of more than a day ago are forgotten as others come, the oldest first past
+// pinLocked records that playback pin (Song.Play/checksum) is sent the original, err saying why, or
+// the song re-encoded (err nil), and returns err. Those of more than a day ago are forgotten as others come, the oldest first past
 // maxPlays.
 func (s *Store) pinLocked(pin string, err error) error {
 	if pin == "" {

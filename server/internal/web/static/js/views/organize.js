@@ -76,6 +76,7 @@ function conflictText(c) {
   if (c.reason === 'gone') return '已不存在';
   if (c.field === 'row') return c.now ? '收錄已在專輯中' : '收錄之後被移除了';
   if (c.reason === 'failed') return '無法還原（例如會和其他收錄重複）';
+  if (c.reason === 'merged') return c.field === 'album_id' ? '原來的專輯之後合併到現在這張了' : '之後反過來合併了';
   return `之後改成了「${shown(c.now, c.field)}」`;
 }
 
@@ -1097,7 +1098,7 @@ export function Splits() {
       ${tab === 'proposals' && d.proposals.length > 1 && html`<button class="btn tonal" disabled=${busy} onClick=${all}>全部照建議拆分</button>`}</div>`}
     ${data.loading && !d ? html`<${Spinner} />` : html`<${ErrorBox} error=${data.error} onRetry=${data.reload} />`}
     ${d && !list.length && html`<${Empty} icon="person">${tab === 'proposals' ? '沒有看起來是多位歌手的名稱。' : '還沒有確認過任何名稱。'}<//>`}
-    <ul class="split-list">${list.slice(0, count).map((s) => html`<${SplitItem} key=${s.name + rev} s=${s} decided=${tab === 'decided'} busy=${busy} decide=${decide} />`)}</ul>
+    <ul class="split-list">${list.slice(0, count).map((s) => html`<${SplitItem} key=${tab + ':' + s.name + (tab === 'decided' ? JSON.stringify(s.parts) : '')} s=${s} decided=${tab === 'decided'} busy=${busy} decide=${decide} />`)}</ul>
     ${list.length > count && html`<div class="actions center"><button class="btn tonal" onClick=${() => setCount(count + SHOWN)}>顯示更多（還有 ${list.length - count} 個）</button></div>`}
   </section>`;
 }

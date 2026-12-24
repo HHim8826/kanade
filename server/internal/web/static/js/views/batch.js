@@ -1,7 +1,7 @@
 import { useEffect, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
 import { addToPlaylist, favs } from '../actions.js';
-import { enqueue, fromEntry, playNext, playQueue } from '../player.js';
+import { enqueue, fromEntry, intent, playNext, playQueue } from '../player.js';
 import { driveOnly, trashName, trashNote } from '../places.js';
 import { go } from '../router.js';
 import { siteName } from '../site.js';
@@ -48,8 +48,12 @@ export function AlbumActions({ sel }) {
   const ids = sel.keys;
   const chosen = sel.chosen();
   const songs = (f) => albumItems(ids).then(f, report);
+  const play = () => {
+    const asked = intent(); // another queue played while the albums are read stays; paused, they are only queued
+    songs((items) => asked.stale() || playQueue(items, 0, !asked.held()));
+  };
   return html`
-    <${Btn} icon="play" label="播放" onClick=${() => songs((items) => playQueue(items, 0))} />
+    <${Btn} icon="play" label="播放" onClick=${play} />
     <${Btn} icon="playNext" label="下一首播放" onClick=${() => songs(playNext)} />
     <${Btn} icon="queue" label="加入佇列" onClick=${() => songs(enqueue)} />
     <${Btn} icon="playlistAdd" label="加入歌單…" onClick=${() => songs(addToPlaylist)} />

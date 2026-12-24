@@ -170,6 +170,11 @@ func serve(ctx context.Context, cfg config.Config, args []string) error {
 		fmt.Fprintln(os.Stderr, "logging to", *logPath) // stderr keeps only this and crashes
 	}
 	log := slog.New(slog.NewTextHandler(logOut, nil))
+	unlock, err := cfg.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if limit := memoryLimit(); limit > 0 {
 		log.Info("memory limit", "MiB", limit>>20)
 	}

@@ -1,6 +1,7 @@
-import { useState } from '../../vendor/hooks.module.js';
+import { useEffect } from '../../vendor/hooks.module.js';
 import { ApiError, api, get, post } from '../api.js';
 import { go } from '../router.js';
+import { createStore, useStore } from '../store.js';
 import { ErrorBox, FilePick, Icon, PageTitle, fmtBytes, html, toast, useLoad } from '../ui.js';
 import { confirmDialog } from './organize.js';
 import { uuid } from '../uuid.js';
@@ -14,7 +15,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Sends one file in chunks, resuming from whatever the server already has (decision D4).
 async function sendFile(group, entry, onProgress) {
-  const { upload: up, chunk_size: chunk } = await post('/uploads', { group, path: entry.path, size: entry.file.size });
+  const { upload: up, chunk_size: chunk } = await post('/uploads', { group, path: entry.path, size: entry.file.size }).catch((e) => {
+    if (e.status === 400) e.refused = true; // this file, for good: its name, say
+    throw e;
+  });
   if (up.state !== 'receiving') return;
   let offset = up.received;
   for (let attempt = 0; offset < entry.file.size;) {
@@ -29,7 +33,7 @@ async function sendFile(group, entry, onProgress) {
         offset = e.body.received; // the server has a different count: continue from there
         continue;
       }
-      if (attempt++ >= 5 || (e instanceof ApiError && e.status < 500 && e.status !== 409)) throw e;
+      if (attempt++ >= 5 || (e instanceof ApiError && e.status && e.status < 500 && e.status !== 409)) throw e;
       await sleep(1000 * 2 ** attempt); // network hiccup: back off and retry the chunk
     }
   }
@@ -61,10 +65,11 @@ function forgetGroup(key) {
   } catch { /* nothing kept */ }
 }
 
-// Unfinished lists selections the server still holds: being sent, or sent and not imported.
-function Unfinished({ rev, onChange }) {
+// Unfinished lists selections the server still holds: sent in part, or sent and not imported; not
+// the one being sent from here (sending).
+function Unfinished({ rev, sending, onChange }) {
   const list = useLoad(() => get('/uploads'), [rev]);
-  const groups = (list.data || []).filter((g) => !g.importing);
+  const groups = (list.data || []).filter((g) => !g.importing && g.group !== sending);
   if (!groups.length) return null;
   const cancel = (g) => confirmDialog({
     title: '取消這次上傳', action: '取消上傳', danger: true,
@@ -84,11 +89,55 @@ function Unfinished({ rev, onChange }) {
     </li>`)}</ul>`;
 }
 
+// The upload goes on while other pages are shown: what is chosen and how far it is stay here, for the
+// page to show when it is come back to. group: what the server knows it by; progress: { sent, total,
+// index, fileSent }; empty: files of no bytes left out; refused: files the server did not take.
+const job = createStore({ entries: [], empty: 0, group: null, progress: null, error: null, refused: [], rev: 0 });
+let shown = 0; // the upload page on screen
+
+async function start() {
+  const { entries } = job.get();
+  const total = entries.reduce((a, e) => a + e.file.size, 0);
+  const key = selectionKey(entries);
+  const group = groupFor(key);
+  const refused = [];
+  let sent = 0;
+  job.set({ group, error: null, refused });
+  try {
+    for (const [index, entry] of entries.entries()) {
+      const base = sent;
+      job.set({ progress: { sent, total, index, fileSent: 0 } });
+      try {
+        await sendFile(group, entry, (n) => job.set({ progress: { sent: base + n, total, index, fileSent: n } }));
+      } catch (e) {
+        if (!e.refused) throw e;
+        refused.push(entry.path); // one the server cannot take does not keep the others from it
+      }
+      sent = base + entry.file.size;
+    }
+    job.set({ progress: { sent: total, total, index: entries.length, importing: true } });
+    const r = await post('/imports', { upload_group: group, preview: true });
+    forgetGroup(key);
+    job.set((s) => ({ entries: [], empty: 0, group: null, progress: null, rev: s.rev + 1 }));
+    const but = refused.length ? `（${refused.length} 個檔案伺服器沒有收：${refused.slice(0, 3).join('、')}${refused.length > 3 ? '…' : ''}）` : '';
+    if (shown) {
+      toast(`已上傳${but}，請確認要怎麼匯入`, but ? 'error' : 'info');
+      go('import/' + r.id);
+    } else { // on another page: left there
+      toast(`已上傳${but}，確認要怎麼匯入後才會開始`, but ? 'error' : 'info', { label: '前往確認', onClick: () => go('import/' + r.id) });
+    }
+  } catch (e) {
+    job.set((s) => ({ error: e, refused, group: null, progress: null, rev: s.rev + 1 }));
+    if (!shown) toast('上傳中斷：' + e.message, 'error', { label: '查看', onClick: () => go('upload') });
+  }
+}
+
 export function Upload() {
-  const [entries, setEntries] = useState([]);
-  const [progress, setProgress] = useState(null); // { sent, total, file }
-  const [error, setError] = useState(null);
-  const [rev, setRev] = useState(0);
+  const { entries, empty, group, progress, error, refused, rev } = useStore(job);
+  useEffect(() => {
+    shown++;
+    return () => { shown--; };
+  }, []);
 
   const pick = (e) => {
     const files = [...e.target.files];
@@ -97,8 +146,8 @@ export function Upload() {
     const list = files
       .filter((f) => AUDIO.test(f.name) || SIDECAR.test(f.name) || ARCHIVE.test(f.name) || (folder && IMAGE.test(f.name)))
       .map((f) => ({ file: f, path: f.webkitRelativePath || f.name }));
-    setEntries(list);
-    setError(null);
+    const full = list.filter((x) => x.file.size > 0);
+    job.set({ entries: full, empty: list.length - full.length, error: null, refused: [] });
     e.target.value = '';
   };
 
@@ -107,30 +156,6 @@ export function Upload() {
   const imageCount = entries.filter((e) => IMAGE.test(e.path)).length;
   const otherCount = entries.length - audioCount - zipCount - imageCount;
   const totalBytes = entries.reduce((a, e) => a + e.file.size, 0);
-
-  const start = async () => {
-    const key = selectionKey(entries);
-    const group = groupFor(key);
-    let sent = 0;
-    setError(null);
-    try {
-      for (const [index, entry] of entries.entries()) {
-        const base = sent;
-        setProgress({ sent, total: totalBytes, index, fileSent: 0 });
-        await sendFile(group, entry, (n) => setProgress({ sent: base + n, total: totalBytes, index, fileSent: n }));
-        sent = base + entry.file.size;
-      }
-      setProgress({ sent: totalBytes, total: totalBytes, index: entries.length, importing: true });
-      const r = await post('/imports', { upload_group: group, preview: true });
-      forgetGroup(key);
-      toast('已上傳，請確認要怎麼匯入');
-      go('import/' + r.id);
-    } catch (e) {
-      setError(e);
-      setProgress(null);
-      setRev((n) => n + 1);
-    }
-  };
 
   const busy = progress !== null;
   return html`<section>
@@ -141,12 +166,15 @@ export function Upload() {
         accept="audio/*,.flac,.ape,.tak,.wv,.opus,.lrc,.cue,.log,.zip,application/zip" />
       <${FilePick} label="選擇資料夾" icon="album" directory disabled=${busy} onPick=${pick} />
     </div>
+    ${!entries.length && empty > 0 && html`<p class="hint">選擇的檔案都是空的（0 位元組），沒有可以上傳的。</p>`}
     ${entries.length > 0 && html`<div class="card pad">
       <div class="title">${[audioCount && `${audioCount} 首音樂`, zipCount && `${zipCount} 個壓縮檔`, imageCount && `${imageCount} 張圖片`, otherCount && `${otherCount} 個歌詞或附屬檔`].filter(Boolean).join('、')}，共 ${fmtBytes(totalBytes)}</div>
       <ul class="items compact">${entries.slice(0, 50).map((e, i) => html`<li key=${e.path} class=${busy && i === progress.index ? 'current' : ''}>
         <span class="grow path">${e.path}</span><span class="sub">${!busy ? fmtBytes(e.file.size) : i < progress.index ? '已上傳'
           : i === progress.index ? `上傳中 ${fmtBytes(progress.fileSent)} / ${fmtBytes(e.file.size)}` : `等待中 · ${fmtBytes(e.file.size)}`}</span></li>`)}</ul>
       ${entries.length > 50 && html`<div class="sub">…還有 ${entries.length - 50} 個檔案</div>`}
+      ${empty > 0 && html`<div class="sub">略過 ${empty} 個空的檔案</div>`}
+      ${refused.length > 0 && !busy && html`<div class="sub">伺服器沒有收 ${refused.length} 個檔案：${refused.slice(0, 5).join('、')}${refused.length > 5 ? '…' : ''}</div>`}
       ${busy
         ? html`<div class="upload-progress">
             <div class="progress"><div style=${{ width: `${(progress.sent / progress.total) * 100}%` }}></div></div>
@@ -155,6 +183,6 @@ export function Upload() {
         : html`<div class="actions"><button class="btn filled" disabled=${!audioCount && !zipCount} onClick=${start}><${Icon} name="upload" />${error ? '繼續上傳' : '開始上傳'}</button></div>`}
     </div>`}
     <${ErrorBox} error=${error} />
-    <${Unfinished} rev=${rev} onChange=${() => setRev((n) => n + 1)} />
+    <${Unfinished} rev=${rev} sending=${group} onChange=${() => job.set((s) => ({ rev: s.rev + 1 }))} />
   </section>`;
 }

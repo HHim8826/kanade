@@ -143,6 +143,11 @@ func (im *Importer) processImage(ctx context.Context, it *item) (outcome, error)
 		m.Path = strings.TrimPrefix(it.rel, folder+"/")
 	}
 	m.Kind, m.Disc = imageKind(m.Path), imageDisc(m.Path)
+	if _, g, err := im.collectionAlbum(ctx, it.batchID); err == nil && g != nil {
+		if section, _, ok := strings.Cut(m.Path, "/"); ok && slices.Contains(g.Sections, section) {
+			m.Disc = slices.Index(g.Sections, section) + 1
+		}
+	}
 	if it.ref != "" { // in a source (#99): kept where it is, in place of what was there (review #238)
 		m.Ref = it.ref
 		added, err := im.lib.PlaceImage(ctx, m)
@@ -482,6 +487,13 @@ func (im *Importer) AddAlbumImage(ctx context.Context, albumID int64, name, p st
 // imageAlbum is the album a picture at rel goes with, as it is now (merged since: the album it went
 // into), and the folder it was imported from: the nearest folder above the picture that an album was.
 func (im *Importer) imageAlbum(ctx context.Context, batchID int64, rel string) (int64, string, error) {
+	if id, g, err := im.collectionAlbum(ctx, batchID); err != nil || id != 0 {
+		top, _, ok := strings.Cut(rel, "/")
+		if !ok || g != nil && slices.Contains(g.Sections, top) {
+			top = "."
+		}
+		return id, top, err
+	}
 	for d := path.Dir(rel); ; d = path.Dir(d) {
 		id, err := im.folderAlbum(ctx, batchID, d)
 		if err != nil || id != 0 {

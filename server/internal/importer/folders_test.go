@@ -75,6 +75,10 @@ func TestFolderGroups(t *testing.T) {
 	if groups, _ := im.FolderGroups(ctx); len(groups) != 1 {
 		t.Fatalf("offered: %+v", groups)
 	}
+	// what is imported from the folder later (pictures, a CUE sheet) finds the album
+	if id, err := im.folderAlbum(ctx, batch, "ARIA/Due COUR.1"); err != nil || id != made {
+		t.Fatalf("the folder's album is %d (%v), want %d", id, err, made)
+	}
 	if _, err := im.MakeFolderAlbums(ctx, []FolderChoice{{Folder: "Set"}}); err != nil {
 		t.Fatal(err)
 	}

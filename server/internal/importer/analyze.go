@@ -116,11 +116,49 @@ func (im *Importer) nextAnalysis(ctx context.Context) int64 {
 	return id
 }
 
+// analyzeBatch analyzes a batch until it is done or the batch is canceled meanwhile, and clears what
+// the analysis of one canceled still made.
+func (im *Importer) analyzeBatch(ctx context.Context, id int64) error {
+	actx, stop := context.WithCancel(ctx)
+	defer stop()
+	im.mu.Lock()
+	im.analyzing, im.stopAnalysis = id, stop
+	im.mu.Unlock()
+	err := im.analyze(actx, id)
+	im.mu.Lock()
+	im.analyzing, im.stopAnalysis = 0, nil
+	im.mu.Unlock()
+	var state string
+	if ctx.Err() == nil && im.db.QueryRowContext(ctx, `SELECT state FROM import_batches WHERE id = ?`, id).Scan(&state) == nil && state == BatchCanceled {
+		im.db.ExecContext(ctx, `UPDATE import_items SET state = ?, updated_at = ? WHERE batch_id = ? AND state = 'pending'`,
+			StateExcluded, db.Now(), id)
+		os.RemoveAll(im.workDir(id))
+		return nil
+	}
+	return err
+}
+
+// endAnalysis stops the analysis of a batch that was canceled, if it is the one under way.
+func (im *Importer) endAnalysis(id int64) {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	if im.analyzing == id {
+		im.stopAnalysis()
+	}
+}
+
 // analyze expands archives, reads every file's tags, plans the batch and moves it on to review or
 // running. Problems with single files are recorded on them; an error return is a database failure.
 func (im *Importer) analyze(ctx context.Context, batchID int64) error {
 	var kind string
-	if err := im.db.QueryRowContext(ctx, `SELECT kind FROM import_batches WHERE id = ?`, batchID).Scan(&kind); err != nil {
+	err := im.db.QueryRowContext(ctx, `SELECT kind FROM import_batches WHERE id = ? AND state = ?`, batchID, BatchAnalyzing).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // canceled just now
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := im.db.ExecContext(ctx, `UPDATE import_items SET later = 0, error = '' WHERE batch_id = ? AND later = 1`, batchID); err != nil {
 		return err
 	}
 	if err := im.fetchInboxLocal(ctx, batchID); err != nil { // inbox sidecars and archives are needed here
@@ -137,13 +175,17 @@ func (im *Importer) analyze(ctx context.Context, batchID int64) error {
 	}
 	// Disc images are cut by their CUE sheets first; what is left that players cannot play is
 	// converted; then the new files are read like the others.
-	if err := im.splitCues(ctx, batchID); err != nil {
+	later, err := im.splitCues(ctx, batchID)
+	if err != nil {
 		return err
 	}
-	if err := im.convertAll(ctx, batchID); err != nil {
+	if later, err = im.convertAll(ctx, batchID, later); err != nil {
 		return err
 	}
 	if err := im.probeAll(ctx, batchID); err != nil {
+		return err
+	}
+	if err := im.postpone(ctx, batchID, later); err != nil {
 		return err
 	}
 	if err := im.planNew(ctx, batchID); err != nil {
@@ -158,6 +200,30 @@ func (im *Importer) analyze(ctx context.Context, batchID int64) error {
 	}
 	im.finishIfIdle(ctx, batchID)
 	return nil
+}
+
+// postpone leaves files to be made for another analysis, once the batch's songs made so far are
+// imported (finishIfIdle).
+func (im *Importer) postpone(ctx context.Context, batchID int64, later []int64) error {
+	if len(later) == 0 {
+		return nil
+	}
+	tx, err := im.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range later {
+		if _, err := tx.ExecContext(ctx, `UPDATE import_items SET later = 1, error = ?, updated_at = ? WHERE id = ? AND state = 'pending'`,
+			errLater.Error(), db.Now(), id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE import_batches SET options = json_set(coalesce(nullif(options, ''), '{}'), '$.parts', json('true'))
+		WHERE id = ?`, batchID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // expandZips turns each archive of the batch into items for the files it holds.
@@ -360,6 +426,7 @@ type batchOptions struct {
 	Encoding string    `json:"encoding,omitempty"` // re-decode legacy tag bytes with this encoding (D2 §4)
 	Grouping *Grouping `json:"grouping,omitempty"` // how its songs go into albums (review #82)
 	Store    int64     `json:"store,omitempty"`    // a source's batch: the source (#99)
+	Parts    bool      `json:"parts,omitempty"`    // imported in parts, for want of staging space (postpone)
 }
 
 func (im *Importer) options(ctx context.Context, batchID int64) batchOptions {
@@ -381,7 +448,7 @@ type probed struct {
 func (im *Importer) loadProbed(ctx context.Context, batchID int64) ([]probed, error) {
 	enc := im.options(ctx, batchID).Encoding
 	rows, err := im.db.QueryContext(ctx, `SELECT id, rel_path, info FROM import_items
-		WHERE batch_id = ? AND role = ? AND state IN ('pending', ?) AND info IS NOT NULL ORDER BY rel_path`, batchID, RoleAudio, StateExcluded)
+		WHERE batch_id = ? AND role = ? AND state IN ('pending', ?) AND info IS NOT NULL AND later = 0 ORDER BY rel_path`, batchID, RoleAudio, StateExcluded)
 	if err != nil {
 		return nil, err
 	}
@@ -697,14 +764,28 @@ func (im *Importer) groupAlbum(ctx context.Context, batchID int64, group string)
 	return id
 }
 
-// finishIfIdle closes a running batch that has nothing left to do (all files skipped, for example).
+// finishIfIdle closes a running batch that has nothing left to do (all files skipped, for example), or
+// goes back to one whose files wait for their turn to be converted or cut (postpone).
 func (im *Importer) finishIfIdle(ctx context.Context, batchID int64) {
 	im.finishing.Add(1)
 	defer im.finishing.Add(-1)
-	res, err := im.db.ExecContext(ctx, `UPDATE import_batches SET state = ?, finished_at = ? WHERE id = ? AND state = ?
+	res, err := im.db.ExecContext(ctx, `UPDATE import_batches SET state = ?1, options = json_set(coalesce(nullif(options, ''), '{}'), '$.rerun', json('true'))
+		WHERE id = ?2 AND state = ?3 AND EXISTS (SELECT 1 FROM import_items WHERE batch_id = ?2 AND state = 'pending' AND later = 1)
+		AND NOT EXISTS (SELECT 1 FROM import_items WHERE batch_id = ?2 AND (state = 'uploading' OR state = 'pending' AND role = ?4 AND later = 0))`,
+		BatchAnalyzing, batchID, BatchRunning, RoleAudio)
+	if err != nil {
+		im.log.Warn("finish an import; tried again later", "batch", batchID, "err", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		im.Wake()
+		return
+	}
+	res, err = im.db.ExecContext(ctx, `UPDATE import_batches SET state = ?, finished_at = ? WHERE id = ? AND state = ?
 		AND NOT EXISTS (SELECT 1 FROM import_items WHERE batch_id = ? AND state IN ('pending', 'uploading'))`,
 		BatchDone, db.Now(), batchID, BatchRunning, batchID)
 	if err != nil {
+		im.log.Warn("finish an import; tried again later", "batch", batchID, "err", err)
 		return
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
@@ -723,14 +804,20 @@ func sortedGroups(keys []string) []string {
 }
 
 // scopeOf names the album folder of a download batch's file for album_scopes: the download's
-// folder, the album folder in it and the group's album tag. Other batches have none.
+// folder, the album folder in it and the group's album tag. A batch imported in parts (postpone) is
+// like a download's rounds, for itself alone; others have none.
 func (im *Importer) scopeOf(ctx context.Context, it *item) string {
 	p := it.plan
-	if it.kind != "download" || p == nil || p.Group == "" || p.Album == "" || p.NewAlbum {
+	if p == nil || p.Group == "" || p.Album == "" || p.NewAlbum {
 		return ""
 	}
 	var root string
-	if im.db.QueryRowContext(ctx, `SELECT root FROM import_batches WHERE id = ?`, it.batchID).Scan(&root) != nil || root == "" {
+	if it.kind != "download" {
+		if !im.options(ctx, it.batchID).Parts {
+			return ""
+		}
+		root = "batch " + strconv.FormatInt(it.batchID, 10)
+	} else if im.db.QueryRowContext(ctx, `SELECT root FROM import_batches WHERE id = ?`, it.batchID).Scan(&root) != nil || root == "" {
 		return ""
 	}
 	if p.Folders {

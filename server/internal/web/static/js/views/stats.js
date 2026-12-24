@@ -277,7 +277,7 @@ function Period({ q, today, rev }) {
   const [custom, setCustom] = useState({ from: addDays(today, -29), to: today });
   const range = preset === 'custom' ? custom : preset === 'year' ? { from: today.slice(0, 4) + '-01-01', to: today }
     : { from: addDays(today, 1 - Number(preset)), to: today };
-  const bad = range.from > range.to || (dayOf(range.to) - dayOf(range.from)) / 86400000 >= 400;
+  const bad = !range.from || !range.to || range.from > range.to || (dayOf(range.to) - dayOf(range.from)) / 86400000 >= 400;
   const rq = `${q}&from=${range.from}&to=${range.to}`;
   // The summary and the charts show together, once both are read, and the rankings under them only
   // then: a part coming in later would push the others down (review 3.2).

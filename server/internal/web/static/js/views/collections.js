@@ -167,10 +167,10 @@ export function Playlist({ id }) {
 }
 
 // SmartPlaylist shows what a smart playlist picks now (review #96), to play as it is or on and on.
-function SmartPlaylist({ p, names }) {
+function SmartPlaylist({ p, names, reload }) {
   const items = p.items.map((it, i) => ({ ...fromTrack(it), key: 's' + it.id + ':' + i }));
   const rename = () => showDialog((close) => html`<${NameDialog} title="重新命名歌單" action="儲存" initial=${p.name} close=${close}
-    onSubmit=${async (name) => { await api('PATCH', '/playlists/' + p.id, { name, description: p.description }); go('playlist/' + p.id); }} />`);
+    onSubmit=${async (name) => { await api('PATCH', '/playlists/' + p.id, { name, description: p.description }); reload(); }} />`);
   const destroy = () => showDialog((close) => html`<${Dialog} title="刪除智慧歌單" onClose=${close} actions=${html`
       <button class="btn text" onClick=${close}>取消</button>
       <button class="btn filled danger" onClick=${async () => {

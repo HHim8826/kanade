@@ -68,7 +68,7 @@ func probeMP4(r io.ReaderAt, size int64, info *Info) error {
 		} else if n == 0 {
 			n = size - pos
 		}
-		if n < hdr || pos+n > size {
+		if n < hdr || n > size-pos {
 			return errors.New("mp4: malformed box")
 		}
 		if string(h[4:8]) == "moov" {

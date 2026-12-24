@@ -82,8 +82,9 @@ func probeMP3(r io.ReaderAt, size int64, info *Info) error {
 	hasV1 := false
 	if info.Tags == (Tags{}) {
 		hasV1 = parseID3v1(r, size, info)
-	} else if b, err := readAt(r, size-128, 3); err == nil && string(b) == "TAG" {
-		hasV1 = true
+	} else if size >= 128 {
+		b, err := readAt(r, size-128, 3)
+		hasV1 = err == nil && string(b) == "TAG"
 	}
 	audioEnd := size
 	if hasV1 {

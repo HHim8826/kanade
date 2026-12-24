@@ -1036,6 +1036,187 @@ async function steady(page, token) {
   await page.setViewport({ width: 1280, height: 900 });
 }
 
+// The review of v0.3.16: what happens when an answer does not come, when a page is left, and when two
+// things lie over each other. A page of a list that could not be read is not asked for again and
+// again; lyrics that could not be read are not written over; a menu over a dialog takes the keys and
+// the way back; a smart playlist renamed says so; a folder is made in the picker; the queue going on
+// by itself switched off while its next song is picked stops; an upload left goes on and leaves the
+// page it finds alone, the empty file in it left out.
+async function leftAndLate(page, token) {
+  const album = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
+  const songs = await api('GET', '/tracks?limit=50', undefined, token);
+  const click = (sel, text) => page.evaluate((s, t) => {
+    const e = [...document.querySelectorAll(s)].find((x) => x.textContent.includes(t) || x.getAttribute('aria-label') === t);
+    if (!e) throw new Error(`no ${s} "${t}"`);
+    e.click();
+  }, sel, text);
+  const mod = (name, use) => page.evaluate(`import(new URL('${name}', document.querySelector('script[type=module]').src).href).then((m) => (${use})(m))`);
+  // answering answers some of the requests itself: with(req) says how, or nothing for the server to.
+  const answering = async (how) => {
+    const on = (req) => {
+      if (req.isInterceptResolutionHandled()) return;
+      const [status, body] = how(req) || [];
+      if (status) req.respond({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      else req.continue();
+    };
+    await page.setRequestInterception(true);
+    page.on('request', on);
+    return async () => {
+      page.off('request', on);
+      await page.setRequestInterception(false);
+    };
+  };
+  const dialog = () => page.evaluate(() => document.querySelector('[role=dialog]')?.getAttribute('aria-label') || '');
+
+  expected.push(/\/api\/v1\/tracks\?/, /\/lyrics$/); // the 418s given below
+  let more = 0;
+  let stop = await answering((r) => {
+    const u = new URL(r.url());
+    if (u.pathname !== '/api/v1/tracks') return null;
+    if (!Number(u.searchParams.get('offset'))) {
+      return [200, Array.from({ length: Number(u.searchParams.get('limit')) }, (_, i) => ({ ...songs[0], id: 100000 + i, title: 'Song ' + i }))];
+    }
+    more++;
+    return [418, { error: 'not now' }];
+  });
+  await at(page, 'library/tracks');
+  await page.evaluate(() => { const c = document.querySelector('.content'); c.scrollTop = c.scrollHeight; });
+  await sleep(2500);
+  const once = more;
+  await click('main .actions button', '再試一次').catch(() => {});
+  await sleep(800);
+  ok(once === 1 && more === 2, `a page of the list that failed is asked for again by its button only: ${once}, then ${more}`);
+  await stop();
+
+  const words = await api('GET', `/tracks/${songs.find((t) => t.title === 'Paper Window').id}/lyrics`, undefined, token);
+  await at(page, 'album/' + album.id);
+  await click('.album-info .actions button', '播放');
+  await sleep(800);
+  await mod('player.js', '(P) => P.pause()');
+  await page.click('.player-bar .now');
+  await sleep(800);
+  stop = await answering((r) => (r.method() === 'GET' && /\/tracks\/\d+\/lyrics$/.test(r.url()) ? [418, { error: 'not now' }] : null));
+  await click('.now-playing .np-top [aria-label]', '更多');
+  await sleep(300);
+  await click('.menu [role=menuitem]', '編輯歌詞');
+  await sleep(800);
+  const unread = await page.evaluate(() => {
+    const d = document.querySelector('.dialog');
+    return { error: !!d.querySelector('.error-box'), box: !!d.querySelector('textarea'), save: [...d.querySelectorAll('button')].find((b) => b.textContent.trim() === '儲存').disabled };
+  });
+  await stop();
+  await click('.dialog .error-box button', '重試');
+  await sleep(800);
+  const read = await page.evaluate(() => document.querySelector('.dialog textarea')?.value || '');
+  ok(unread.error && !unread.box && unread.save && read === words.text, `lyrics that could not be read are not written over: ${JSON.stringify(unread)}, then ${JSON.stringify(read.slice(0, 20))}`);
+  await page.keyboard.press('Escape');
+  await sleep(300);
+
+  // A menu over now playing: going back closes it alone; over a dialog, Esc does.
+  await click('.now-playing .np-top [aria-label]', '更多');
+  await sleep(300);
+  await page.goBack();
+  await sleep(400);
+  const under = await page.evaluate(() => ({ menu: !!document.querySelector('.menu'), playing: !!document.querySelector('.now-playing') }));
+  ok(!under.menu && under.playing, `going back closes the menu over now playing, not both: ${JSON.stringify(under)}`);
+  await at(page, 'me');
+  await mod('views/remote.js', '(m) => m.showDevices()');
+  await sleep(500);
+  await click('[role=dialog] [aria-label]', '這個裝置的選項');
+  await sleep(300);
+  const menu = !!(await page.$('.menu'));
+  await page.keyboard.press('Escape');
+  await sleep(300);
+  ok(menu && !(await page.$('.menu')) && (await dialog()) === '播放裝置', `Esc closes the menu over a dialog, not both: "${await dialog()}"`);
+  await page.keyboard.press('Escape');
+  await sleep(300);
+
+  const smart = await api('POST', '/playlists', { name: 'Rainy', rules: { match: 'all', conditions: [] } }, token);
+  await at(page, 'playlist/' + smart.id);
+  await click('main [aria-label]', '更多');
+  await sleep(300);
+  await click('.menu [role=menuitem]', '重新命名');
+  await sleep(400);
+  await page.$eval('[role=dialog] input', (i) => i.select());
+  await page.keyboard.type('Rainy evenings');
+  await page.keyboard.press('Enter');
+  await sleep(1500);
+  const named = (await texts(page, 'main h1'))[0];
+  ok(named === 'Rainy evenings', `a smart playlist renamed shows its new name: ${named}`);
+  await api('DELETE', '/playlists/' + smart.id, undefined, token);
+
+  const made = [];
+  stop = await answering((r) => {
+    const u = new URL(r.url());
+    if (!u.pathname.endsWith('/storage/77/folders')) return null;
+    if (r.method() === 'POST') {
+      made.push(JSON.parse(r.postData()).name);
+      return [200, { id: 'NEW', name: made[0] }];
+    }
+    const parent = u.searchParams.get('parent');
+    return [200, { here: { id: parent || 'ROOT', path: parent ? '/' + made[0] : '/' }, folders: [] }];
+  });
+  await mod('views/storage.js', "(m) => m.chooseFolder({ id: 77, kind: 'onedrive', mode: 'managed', name: 'Cloud', signed_in: true, config: {} }, () => {})");
+  await sleep(600);
+  await click('[role=dialog] button', '新增資料夾');
+  await sleep(300);
+  await page.keyboard.type('Music');
+  await page.keyboard.press('Enter');
+  await sleep(800);
+  const inside = (await texts(page, '[role=dialog] .crumbs .here'))[0];
+  ok(made[0] === 'Music' && inside === 'Music', `a folder made in the picker is the one shown: made ${JSON.stringify(made)}, at "${inside}"`);
+  await stop();
+
+  // The last song over, the next one still being picked, and going on switched off.
+  await at(page, 'album/' + album.id);
+  await mod('player.js', "(P) => P.setPrefs({ autoContinue: true, repeat: 'off', shuffle: false })");
+  const letPick = await holding(page, (r) => r.url().includes('/tracks/random'));
+  await click('main .tracks .track-main', 'Stairwell');
+  await sleep(6500);
+  const waiting = await mod('player.js', '(P) => P.player.get().playing');
+  await mod('player.js', '(P) => P.setPrefs({ autoContinue: false })');
+  await sleep(300);
+  const off = await mod('player.js', '(P) => P.player.get().playing');
+  const picks = await letPick();
+  await sleep(800);
+  const after = await mod('player.js', '(P) => ({ playing: P.player.get().playing, title: P.player.get().queue[P.player.get().index].title })');
+  ok(picks > 0 && waiting && !off && !after.playing && after.title === 'Stairwell',
+    `going on by itself switched off at the queue's end stops: held ${picks}, playing ${waiting}, then ${off}, ${JSON.stringify(after)}`);
+
+  // The upload.
+  const file = path.join(tmp, 'Evening Walk.flac'), empty = path.join(tmp, 'nothing.flac');
+  run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=777:duration=3', '-metadata', 'title=Evening Walk', '-metadata', 'artist=Nao Ito', '-metadata', 'album=Evening Walk', file]);
+  fs.writeFileSync(empty, '');
+  await at(page, 'upload');
+  const letSend = await holding(page, (r) => r.method() === 'PUT' && r.url().includes('/uploads/'));
+  await (await page.$('main input[type=file]')).uploadFile(file, empty);
+  await sleep(500);
+  const left = (await texts(page, 'main .sub')).some((t) => t.includes('略過 1 個空的檔案'));
+  await click('main button', '開始上傳');
+  await sleep(800);
+  await page.evaluate(() => { location.hash = '#/me/playlists'; });
+  await sleep(800);
+  await page.evaluate(() => { location.hash = '#/upload'; });
+  await sleep(800);
+  const going = await page.evaluate(() => ({ bar: !!document.querySelector('.upload-progress'), unfinished: [...document.querySelectorAll('main h2')].some((h) => h.textContent === '未完成的上傳') }));
+  await page.evaluate(() => { location.hash = '#/me/playlists'; });
+  await sleep(800);
+  await click('main button', '新增歌單');
+  await sleep(300);
+  await page.keyboard.type('Walks');
+  const sent = await letSend();
+  await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('前往確認')), { timeout: 10000 }).catch(() => {});
+  const there = await page.evaluate(() => ({ at: location.hash, typed: document.querySelector('.dialog input')?.value, toast: [...document.querySelectorAll('.toast')].map((t) => t.textContent).join('|') }));
+  ok(left && sent === 1 && going.bar && !going.unfinished && there.at === '#/me/playlists' && there.typed === 'Walks' && there.toast.includes('前往確認'),
+    `an upload left goes on, and leaves the page it finds alone: ${JSON.stringify({ left, sent, going, there })}`);
+  await page.keyboard.press('Escape');
+  await click('.toast button', '前往確認');
+  await sleep(1000);
+  const batch = Number((await page.evaluate(() => location.hash)).split('/').pop());
+  ok(batch > 0, `its toast leads to the import to be confirmed: ${batch}`);
+  if (batch > 0) await api('POST', `/imports/${batch}/cancel`, undefined, token);
+}
+
 // Keyboard and focus (review #265–#271).
 async function keyboard(page) {
   await look(page, 'violet', 'light');
@@ -1131,6 +1312,7 @@ try {
   await leftOpen(o.page);
   await flows(o.page, token);
   await second(o.page, token);
+  await leftAndLate(o.page, token);
   await keyboard(o.page);
   await accessibility(o.page, token);
   const seen = [...new Set(errors)];

@@ -65,8 +65,8 @@ type Info struct {
 const maxPicture = 16 << 20
 
 func readAt(r io.ReaderAt, off int64, n int) ([]byte, error) {
-	if n < 0 {
-		return nil, errors.New("negative length")
+	if n < 0 || off < 0 {
+		return nil, errors.New("a length or an offset below zero")
 	}
 	b := make([]byte, n)
 	got, err := r.ReadAt(b, off)

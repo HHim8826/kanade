@@ -321,6 +321,8 @@ func (o *OneDrive) call(ctx context.Context, method, rel string, body any, out a
 		case resp.StatusCode == http.StatusUnauthorized && stale == "":
 			stale = tok // expired or revoked early: refreshed once
 			continue
+		case resp.StatusCode == http.StatusInsufficientStorage || e.Error.Code == "quotaLimitReached": // not one of the 5xx to wait out
+			return fmt.Errorf("%w: %s", ErrNoRoom, msg)
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable ||
 			resp.StatusCode == 509 || resp.StatusCode >= 500:
 			if n >= odTries {
@@ -336,8 +338,6 @@ func (o *OneDrive) call(ctx context.Context, method, rel string, body any, out a
 			return fmt.Errorf("%w: %s", errConflict, msg)
 		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 			return fmt.Errorf("%w: %s", ErrAuth, msg)
-		case resp.StatusCode == http.StatusInsufficientStorage || e.Error.Code == "quotaLimitReached":
-			return fmt.Errorf("%w: %s", ErrNoRoom, msg)
 		}
 		return fmt.Errorf("OneDrive: %s %s", resp.Status, msg)
 	}
@@ -885,13 +885,25 @@ func (o *OneDrive) Put(ctx context.Context, f PutFile) (string, error) {
 			var ses odSession
 			if json.Unmarshal([]byte(raw), &ses) == nil && ses.URL != "" && ses.SHA256 == f.SHA256 && ses.Size == f.Size {
 				key, err := o.send(ctx, f, qx, &ses)
-				if err == nil || !errors.Is(err, errUploadGone) {
+				if err == nil || !errors.Is(err, errUploadGone) && !errors.Is(err, errConflict) { // taken since: a fresh one goes by another name
 					return key, err
 				}
 			}
 			f.Sessions.DeleteSession(ctx)
 		}
 	}
+	key, err := o.put(ctx, f, qx)
+	if errors.Is(err, ErrNotFound) { // a folder known from before was deleted there: looked for, or made, again
+		o.mu.Lock()
+		clear(o.dirs)
+		o.mu.Unlock()
+		key, err = o.put(ctx, f, qx)
+	}
+	return key, err
+}
+
+// put sends f to a free name in its folder.
+func (o *OneDrive) put(ctx context.Context, f PutFile, qx string) (string, error) {
 	parent, err := o.dir(ctx, f.Dir)
 	if err != nil {
 		return "", err
@@ -1094,7 +1106,7 @@ func (o *OneDrive) upload(ctx context.Context, method, link string, body func() 
 			}
 			continue
 		}
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 && resp.StatusCode != http.StatusInsufficientStorage {
 			resp.Body.Close()
 			if n >= odTries {
 				return nil, offline("OneDrive is busy (%s); try again later", resp.Status)

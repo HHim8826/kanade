@@ -1023,3 +1023,24 @@ func TestGrowMadeAlready(t *testing.T) {
 		t.Fatalf("grow: %v %v", g, err)
 	}
 }
+
+// The other way round of #242: a playback that got the lite file goes on with it once it is gone (the
+// cache emptied while another player plays), made again rather than the original sent to its next range.
+func TestPlaybackKeepsTheLiteFile(t *testing.T) {
+	src, enc := newSource(t), &encoder{}
+	s := store(t, 1<<20, enc, src)
+	ctx := context.Background()
+	x := src.add("x", []byte("song x"))
+	got(t, s, ctx, x) // made on an earlier day
+	x.Play = "a"
+	got(t, s, ctx, x)
+	y := src.add("y", []byte("song y"))
+	y.Play = "b"
+	got(t, s, ctx, y) // another player
+	s.Trim()
+	f, err := s.Get(ctx, x, 3)
+	if err != nil {
+		t.Fatalf("its next range: %v", err)
+	}
+	f.Close()
+}

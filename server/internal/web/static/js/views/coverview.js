@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { coverURL } from '../api.js';
 import { player } from '../player.js';
-import { Icon, IconButton, Spinner, html, showDialog, useLayer } from '../ui.js';
+import { Icon, IconButton, Spinner, html, menuHas, showDialog, useLayer } from '../ui.js';
 
 // ---- a picture, whole: an album's cover (review #134), or its gallery's ----
 // Over everything else, uncropped: fitted to the window first, zoomed and moved by the wheel, a
@@ -161,6 +161,7 @@ export function PictureViewer({ items, start = 0, title, label = '封面', more,
 
   useEffect(() => {
     const onKey = (e) => {
+      if (menuHas(e)) return;
       if (e.key === 'Escape') close();
       else if (e.key === '+' || e.key === '=') zoomAt(view2.s * 1.25);
       else if (e.key === '-') zoomAt(view2.s / 1.25);

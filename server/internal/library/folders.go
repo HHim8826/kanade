@@ -121,6 +121,12 @@ func (e *editor) makeAlbum(a NewAlbum) error {
 			continue
 		}
 		id, _ := r.LastInsertId()
+		// The import of its file names it, as when an import makes an album: what comes of the folder
+		// later (pictures, a CUE sheet, a collection of the whole download) finds the album by it.
+		if _, err := tx.ExecContext(ctx, `UPDATE import_items SET entry_id = ? WHERE entry_id IS NULL AND role = 'audio' AND state = 'published'
+			AND track_id = ? AND asset_id = ?`, id, en.TrackID, en.AssetID); err != nil {
+			return err
+		}
 		row, _, err := e.current("entry", id, "row")
 		if err != nil {
 			return err

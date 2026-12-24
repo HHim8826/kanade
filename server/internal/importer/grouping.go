@@ -200,6 +200,21 @@ func (im *Importer) ScopeAlbum(ctx context.Context, scope string) (int64, error)
 	return id, err
 }
 
+// collectionAlbum is the album of a batch grouped as a collection, whichever of its folders a file is
+// in, and the grouping; 0 for another batch, or before a song of it is in.
+func (im *Importer) collectionAlbum(ctx context.Context, batchID int64) (int64, *Grouping, error) {
+	g := im.options(ctx, batchID).Grouping
+	if g == nil || g.Mode != GroupCollection || strings.TrimSpace(g.Title) == "" {
+		return 0, nil, nil
+	}
+	var root string
+	if err := im.db.QueryRowContext(ctx, `SELECT root FROM import_batches WHERE id = ?`, batchID).Scan(&root); err != nil {
+		return 0, nil, err
+	}
+	id, err := im.ScopeAlbum(ctx, CollectionScope(root, g.Title))
+	return id, g, err
+}
+
 // SetScopeAlbum records the album of a scope (an organized collection: its later rounds join it).
 func (im *Importer) SetScopeAlbum(ctx context.Context, scope string, albumID int64, artist string) error {
 	_, err := im.db.ExecContext(ctx, `INSERT INTO album_scopes (scope, album_id, artist, derived, created_at) VALUES (?, ?, ?, 0, ?)

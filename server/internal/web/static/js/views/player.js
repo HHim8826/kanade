@@ -637,8 +637,8 @@ function LyricsEditor({ item, close, online: startOnline }) {
       <button class="btn text" onClick=${() => setOnline(true)}>線上尋找</button>
       <span class="grow"></span>
       <button class="btn text" onClick=${close}>取消</button>
-      <button class="btn filled" disabled=${busy || !value.trim()} onClick=${() => save(value)}>儲存</button>`}>
-    ${data.loading ? html`<${Spinner} />` : html`
+      <button class="btn filled" disabled=${busy || data.loading || !!data.error || !value.trim()} onClick=${() => save(value)}>儲存</button>`}>
+    ${data.loading ? html`<${Spinner} />` : data.error ? html`<${ErrorBox} error=${data.error} onRetry=${data.reload} />` : html`
       <p class="hint">可貼上一般文字，或含時間標記的 LRC（例如 <code>[01:23.45]歌詞</code>），有時間標記時播放頁會逐行顯示。手動輸入的歌詞不會被之後的匯入覆蓋。</p>
       <label class="field">歌詞<textarea rows="14" value=${value} onInput=${(e) => setText(e.target.value)}></textarea></label>`}
   <//>`;

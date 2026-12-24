@@ -102,6 +102,20 @@ func TestImportedDownloadBecomesCollection(t *testing.T) {
 		t.Fatalf("by tags: %v", got)
 	}
 
+	// The albums removed and that undone: the import still knows its songs' places on them.
+	var ids []int64
+	list, _ := lib.Albums(ctx, 50, 0, false)
+	for _, a := range list {
+		ids = append(ids, a.ID)
+	}
+	gone, err := lib.RemoveAlbums(ctx, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, conflicts, err := lib.Undo(ctx, gone); err != nil || len(conflicts) != 0 {
+		t.Fatal(conflicts, err)
+	}
+
 	p, err := svc.CollectionPlan(ctx, 1, "The Collection", "")
 	if err != nil {
 		t.Fatal(err)

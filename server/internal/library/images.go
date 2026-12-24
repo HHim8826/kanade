@@ -429,8 +429,9 @@ func (s *Store) HideImage(ctx context.Context, id int64) (int64, error) {
 }
 
 // LetAlbumFilesGo lets go of what an album deleted with its songs kept besides them, with the albums
-// merged into it (review #247): its gallery's pictures are taken out, its sidecars dropped, and its
-// cover too where no other album has it. A managed store's file nothing else uses goes to its
+// merged into it (review #247): its gallery's pictures and sidecars are dropped, and its cover too
+// where no other album has it; imported again, it has them again. Pictures the user took out of the
+// gallery before stay known as such (hidden), so importing them again does not bring them back. A managed store's file nothing else uses goes to its
 // trash; a source's stays where it is.
 func (s *Store) LetAlbumFilesGo(ctx context.Context, albumID int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -460,7 +461,7 @@ func (s *Store) LetAlbumFilesGo(ctx context.Context, albumID int64) error {
 		return err
 	}
 	for _, q := range []string{
-		mergedFrom + ` UPDATE album_images SET hidden = 1 WHERE album_id IN ` + fam,
+		mergedFrom + ` DELETE FROM album_images WHERE hidden = 0 AND album_id IN ` + fam,
 		mergedFrom + ` DELETE FROM sidecars WHERE album_id IN ` + fam,
 		mergedFrom + ` UPDATE albums SET cover_id = NULL, updated_at = ?2 WHERE id IN ` + fam + ` AND cover_id IS NOT NULL`,
 	} {

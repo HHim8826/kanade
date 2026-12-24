@@ -48,8 +48,9 @@ export async function api(method, path, body, opts = {}) {
   try {
     res = await fetch('/api/v1' + path, { method, headers, body: payload, credentials: 'same-origin', signal, keepalive: !!opts.keepalive });
     text = await res.text();
-  } catch (e) {
-    throw e.name === 'TimeoutError' ? new ApiError(0, '伺服器沒有回應，請稍後再試') : e;
+  } catch (e) { // status 0: no answer at all; the browser's own words for it ("Failed to fetch") say little
+    if (e.name === 'AbortError') throw e;
+    throw new ApiError(0, e.name === 'TimeoutError' ? '伺服器沒有回應，請稍後再試' : '連不上伺服器，請檢查網路後再試');
   }
   if (res.status === 401 && !opts.allow401) onUnauthorized();
   let data = null;

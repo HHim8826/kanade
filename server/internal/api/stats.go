@@ -211,7 +211,9 @@ func (s *Server) statsExport(w http.ResponseWriter, r *http.Request) {
 			_, err := w.Write(b)
 			return err
 		})
-		w.Write([]byte("]\n"))
+		if err == nil {
+			w.Write([]byte("]\n"))
+		}
 	} else {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.csv"`)
@@ -226,6 +228,7 @@ func (s *Server) statsExport(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.log.Warn("export listening", "err", err)
+		panic(http.ErrAbortHandler) // the download fails, rather than a file that looks whole
 	}
 }
 

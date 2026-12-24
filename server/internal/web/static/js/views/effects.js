@@ -118,7 +118,7 @@ function Measured({ first }) {
     return () => clearInterval(t);
   }, [st && st.scan.running]);
   const act = (body) => post('/loudness/scan', body).then((v) => setSt(v), (err) => toast(err.message, 'error'));
-  if (error) return html`<${ErrorBox} error=${error} onRetry=${load} />`;
+  if (error && !st) return html`<${ErrorBox} error=${error} onRetry=${load} />`;
   if (!st) return null;
   const { status: s, scan } = st;
   if (!st.available) return html`<p class="hint">伺服器沒有安裝 FFmpeg，無法分析歌曲的響度；裝好之後就會開始。</p>`;
@@ -132,9 +132,10 @@ function Measured({ first }) {
     store_auth: '有個儲存位置的授權失效，這次略過了那裡的歌；到「儲存位置」更新後按「繼續分析」。',
     store: '有些檔案這次沒能從儲存位置讀完，下次分析時會再試。',
     room: '暫存空間不夠複製某些檔案，下次分析時會再試。',
+    ffmpeg: 'FFmpeg 沒能執行（正在更新，或記憶體不足），還沒分析的檔案下次再處理。',
     changed: '有些檔案和匯入時的內容不同（在原來的位置被換掉了），這次沒有分析；換回原檔，或重新檢查那個儲存位置後再分析。',
   }[scan.reason] || scan.error;
-  return html`<div class="measured">
+  return html`${error && html`<${ErrorBox} error=${error} onRetry=${load} />`}<div class="measured">
     <${Tip} as="span" className="sub tip-line" tip=${left > 0 ? `分析從${driveOnly() ? ' Google Drive ' : '歌曲所在的位置'}逐首讀取還沒分析的歌（約 ${fmtBytes(s.pending_bytes)}），只讀不存。` : ''}>已分析 ${s.measured}／${s.files} 首${
       scan.running ? `，正在分析（這次 ${scan.done} 首）…` : left > 0 ? `，還有 ${left} 首` : ''}${s.failed ? `；${s.failed} 首無法分析` : ''}<//>
     ${scan.running

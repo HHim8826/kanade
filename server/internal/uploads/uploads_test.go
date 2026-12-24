@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -406,5 +407,54 @@ func TestUsageFromRecords(t *testing.T) {
 	}
 	if u := s.Usage(ctx); u.Disk != 50 || u.Pending != 0 {
 		t.Fatalf("after removal %+v", u)
+	}
+}
+
+// Files an import saved and deleted take no room, though one of their group is still to be dealt with.
+func TestImportedFilesTakeNoRoom(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, 1000)
+	for _, p := range []string{"a.flac", "b.flac", "bad.mp3"} {
+		if _, err := s.Complete(ctx, send(t, s, "group-0001", p, make([]byte, 300)).ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkImported(ctx, tx, "group-0001"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkImported(ctx, tx, "group-0001"); !errors.Is(err, ErrImported) {
+		t.Errorf("twice: %v", err)
+	}
+	tx.Commit()
+	if u := s.Usage(ctx); u.Disk != 900 {
+		t.Errorf("before the import: %+v", u)
+	}
+	for _, p := range []string{"a.flac", "b.flac"} {
+		os.Remove(filepath.Join(s.GroupDir("group-0001"), p))
+	}
+	if u := s.Usage(ctx); u.Disk != 300 {
+		t.Errorf("with one file left: %+v", u)
+	}
+	if _, err := s.Create(ctx, "group-0002", "next.flac", 600, ""); err != nil {
+		t.Error(err)
+	}
+}
+
+// A name longer than the disk takes is shortened, not refused, and is the same upload when sent again.
+func TestLongUploadName(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, 1<<20)
+	p := "Album/" + strings.Repeat("長", 90) + ".mp3"
+	u := send(t, s, "group-0001", p, make([]byte, 10))
+	if _, err := s.Complete(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.Create(ctx, "group-0001", p, 10, "")
+	if err != nil || again.ID != u.ID || filepath.Ext(again.Path) != ".mp3" {
+		t.Errorf("%+v %v", again, err)
 	}
 }

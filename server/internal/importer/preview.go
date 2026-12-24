@@ -608,6 +608,7 @@ func (im *Importer) Cancel(ctx context.Context, batchID int64) error {
 	}
 	im.db.ExecContext(ctx, `UPDATE import_items SET state = ?, updated_at = ? WHERE batch_id = ? AND state = 'pending'`,
 		StateExcluded, db.Now(), batchID)
+	im.endAnalysis(batchID)
 	os.RemoveAll(im.workDir(batchID))
 	var kind, source string
 	im.db.QueryRowContext(ctx, `SELECT kind, source FROM import_batches WHERE id = ?`, batchID).Scan(&kind, &source)

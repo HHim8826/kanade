@@ -12,14 +12,16 @@ import (
 	"strings"
 
 	"github.com/HHim8826/kanade/server/internal/media"
+	"github.com/HHim8826/kanade/server/internal/names"
 )
 
 // ZIP limits (plan §4): an archive that breaks one is refused as a whole, before anything is
 // extracted, with the reason.
 const (
 	zipMaxEntries = 5000
-	zipMaxRatio   = 100     // music hardly compresses; a higher ratio means a ZIP bomb
-	zipMaxFile    = 4 << 30 // one file
+	zipMaxRatio   = 100       // music hardly compresses; a higher ratio of a large file means a ZIP bomb
+	zipRatioFrom  = 256 << 20 // smaller files may: a track of silence is a few KB in a ZIP
+	zipMaxFile    = 4 << 30   // one file
 )
 
 // zipWanted is what an import uses from an archive: audio, sidecars, lyrics and pictures.
@@ -58,17 +60,18 @@ func (im *Importer) expandZip(ctx context.Context, zipPath, dir string) ([]strin
 			continue
 		}
 		clean := path.Clean(name)
-		if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, ":") {
-			return nil, fmt.Errorf("a file in the ZIP points outside it: %s", name)
-		}
 		if !zipWanted(clean) {
 			continue
 		}
+		if !filepath.IsLocal(filepath.FromSlash(clean)) {
+			return nil, fmt.Errorf("a file in the ZIP points outside it: %s", name)
+		}
+		clean = names.DistinctPath(clean)
 		size := f.UncompressedSize64
 		if size > zipMaxFile {
 			return nil, fmt.Errorf("%s is larger than %d GB", clean, zipMaxFile>>30)
 		}
-		if size > 0 && (f.CompressedSize64 == 0 || size/f.CompressedSize64 > zipMaxRatio) {
+		if size > zipRatioFrom && (f.CompressedSize64 == 0 || size/f.CompressedSize64 > zipMaxRatio) {
 			return nil, fmt.Errorf("%s expands more than %d times: not a music file", clean, zipMaxRatio)
 		}
 		total += int64(size)
@@ -88,9 +91,6 @@ func (im *Importer) expandZip(ctx context.Context, zipPath, dir string) ([]strin
 			return out, err
 		}
 		dst := filepath.Join(dir, filepath.FromSlash(e.name))
-		if rel, err := filepath.Rel(dir, dst); err != nil || strings.HasPrefix(rel, "..") {
-			return out, fmt.Errorf("a file in the ZIP points outside it: %s", e.name)
-		}
 		if err := extract(e.f, dst); err != nil {
 			return out, fmt.Errorf("%s: %w", e.name, err)
 		}

@@ -519,6 +519,65 @@ type s3SentPart struct {
 	ETag string `json:"etag"`
 }
 
+// s3Writing are the object names being written. A bucket replaces what a name holds, so a name is
+// looked at and written by one Put at a time: another waits, and then finds what the first kept.
+var s3Writing nameLocks
+
+type nameLocks struct {
+	mu   sync.Mutex
+	held map[string]chan struct{} // closed when let go
+}
+
+func (l *nameLocks) lock(ctx context.Context, name string) (unlock func(), err error) {
+	for {
+		l.mu.Lock()
+		wait, busy := l.held[name]
+		if !busy {
+			if l.held == nil {
+				l.held = map[string]chan struct{}{}
+			}
+			done := make(chan struct{})
+			l.held[name] = done
+			l.mu.Unlock()
+			return func() {
+				l.mu.Lock()
+				delete(l.held, name)
+				l.mu.Unlock()
+				close(done)
+			}, nil
+		}
+		l.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-wait:
+		}
+	}
+}
+
+// errNameTaken is another file kept under the name meanwhile.
+var errNameTaken = errors.New("the name holds another file")
+
+// claim takes an object name to write f there until unlock. there says f's content is in it already;
+// errNameTaken that another's is.
+func (s *S3) claim(ctx context.Context, f PutFile, name string) (unlock func(), there bool, err error) {
+	unlock, err = s3Writing.lock(ctx, s.base.Host+"/"+s.cfg.Bucket+"/"+name)
+	if err != nil {
+		return nil, false, err
+	}
+	o, h, err := s.head(ctx, name)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return unlock, false, nil
+	case err == nil && o.Size == f.Size && strings.EqualFold(h.Get(metaSHA256), f.SHA256):
+		return unlock, true, nil // an earlier attempt, or the same file again
+	case err == nil:
+		err = errNameTaken
+	}
+	unlock()
+	return nil, false, err
+}
+
 // Put keeps f at Dir/Name, or at "Name (2)" and so on when that holds other content; a file there
 // with f's content (size and SHA-256) is f's.
 func (s *S3) Put(ctx context.Context, f PutFile) (string, error) {
@@ -529,7 +588,7 @@ func (s *S3) Put(ctx context.Context, f PutFile) (string, error) {
 		if raw, err := f.Sessions.LoadSession(ctx); err == nil && raw != "" {
 			var ses s3Session
 			if json.Unmarshal([]byte(raw), &ses) == nil && ses.Upload != "" && ses.SHA256 == f.SHA256 && ses.Size == f.Size {
-				key, err := s.resume(ctx, f, &ses)
+				key, err := s.pickUp(ctx, f, &ses)
 				if err == nil || !errors.Is(err, errUploadGone) {
 					return key, err
 				}
@@ -549,15 +608,16 @@ func (s *S3) Put(ctx context.Context, f PutFile) (string, error) {
 		if dir != "" {
 			key = dir + "/" + name
 		}
-		o, h, err := s.head(ctx, s.full(key))
-		switch {
-		case err == nil:
-			if o.Size == f.Size && strings.EqualFold(h.Get(metaSHA256), f.SHA256) {
-				return key, nil // there already: an earlier attempt, or the same file again
-			}
+		unlock, there, err := s.claim(ctx, f, s.full(key))
+		if errors.Is(err, errNameTaken) {
 			continue
-		case !errors.Is(err, ErrNotFound):
+		}
+		if err != nil {
 			return "", err
+		}
+		defer unlock()
+		if there {
+			return key, nil
 		}
 		if f.Size <= s3Whole {
 			return key, s.putWhole(ctx, f, key)
@@ -566,6 +626,30 @@ func (s *S3) Put(ctx context.Context, f PutFile) (string, error) {
 		return s.resume(ctx, f, ses)
 	}
 	return "", fmt.Errorf("no free name for %s in %s", f.Name, f.Dir)
+}
+
+// pickUp goes on with an upload cut off earlier, unless another file was kept under its name since:
+// then it is given up (errUploadGone) for one under a free name.
+func (s *S3) pickUp(ctx context.Context, f PutFile, ses *s3Session) (string, error) {
+	unlock, there, err := s.claim(ctx, f, ses.Name)
+	if err == nil {
+		defer unlock()
+	}
+	if err == nil && !there {
+		return s.resume(ctx, f, ses)
+	}
+	if err != nil && !errors.Is(err, errNameTaken) {
+		return "", err
+	}
+	if resp, err := s.do(ctx, s3Request{method: http.MethodDelete, name: ses.Name, query: url.Values{"uploadId": {ses.Upload}}}); err == nil {
+		resp.Body.Close()
+	}
+	key, ok := s.rel(ses.Name)
+	if !there || !ok {
+		return "", errUploadGone
+	}
+	f.Sessions.DeleteSession(ctx)
+	return key, nil
 }
 
 func (s *S3) putWhole(ctx context.Context, f PutFile, key string) error {
@@ -596,8 +680,8 @@ func (s *S3) stale() {
 	s.mu.Unlock()
 }
 
-// verify checks a stored copy: its size, and the SHA-256 it keeps. One that is not f is removed
-// (it was just written under a free name: nothing else is there).
+// verify checks a stored copy: its size, and the SHA-256 it keeps. One that is not f is removed (it
+// was just written under a free name), unless it says it is another file: not one from here then.
 func (s *S3) verify(ctx context.Context, f PutFile, name string) error {
 	s.stale()
 	o, h, err := s.head(ctx, name)
@@ -606,6 +690,9 @@ func (s *S3) verify(ctx context.Context, f PutFile, name string) error {
 	}
 	if o.Size == f.Size && strings.EqualFold(h.Get(metaSHA256), f.SHA256) {
 		return nil
+	}
+	if sum := h.Get(metaSHA256); sum != "" && !strings.EqualFold(sum, f.SHA256) {
+		return fmt.Errorf("another file was written there meanwhile (%d bytes, SHA-256 %q)", o.Size, sum)
 	}
 	if resp, err := s.do(ctx, s3Request{method: http.MethodDelete, name: name}); err == nil {
 		resp.Body.Close()

@@ -10,6 +10,7 @@
 package vocals
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -141,7 +142,10 @@ type ScanState struct {
 
 type scan struct {
 	ScanState
-	cancel context.CancelFunc
+	cancel   context.CancelFunc
+	stopping bool // Stop was called; it ends after the song it is at
+	again    bool // Scan was called since: another starts when it ends
+	failed   bool // with those that could not be before
 }
 
 // Download is the model files being downloaded.
@@ -167,14 +171,24 @@ func (s *Service) init() {
 	}
 }
 
-// Config reads the settings.
+// Config reads the settings: the defaults for those that cannot be.
 func (s *Service) Config(ctx context.Context) Config {
+	c, _ := s.read(ctx)
+	return c
+}
+
+func (s *Service) read(ctx context.Context) (Config, error) {
 	d := library.DefaultVocalThresholds
 	c := Config{Threads: DefaultThreads(), Lo: d.Lo, Hi: d.Hi, Talk: d.Talk}
 	if s.DB == nil {
-		return c
+		return c, nil
 	}
-	get := func(k string) string { return s.setting(ctx, k) }
+	var failed error
+	get := func(k string) string {
+		v, err := db.GetSetting(ctx, s.DB, k)
+		failed = cmp.Or(failed, err)
+		return v
+	}
 	c.On = get(keyOn) == "on"
 	c.Album = get(keyAlbum) == "on"
 	if n, err := strconv.Atoi(get(keyThreads)); err == nil && n >= 1 {
@@ -188,8 +202,13 @@ func (s *Service) Config(ctx context.Context) Config {
 	if talk, err := strconv.ParseFloat(get(keyTalk), 64); err == nil && (library.VocalThresholds{Hi: 1, Talk: talk}).Valid() {
 		c.Talk = talk
 	}
-	return c
+	return c, failed
 }
+
+// BadConfig is settings asked for that cannot be: what was asked, not Kanade, is at fault.
+type BadConfig struct{ error }
+
+func (e *BadConfig) Unwrap() error { return e.error }
 
 // Apply has the library count songs by the thresholds set: at start.
 func (s *Service) Apply(ctx context.Context) {
@@ -210,22 +229,25 @@ func (s *Service) SetConfig(ctx context.Context, c Config) error {
 func (s *Service) ChangeConfig(ctx context.Context, change func(*Config) error) (Config, error) {
 	s.cfg.Lock()
 	defer s.cfg.Unlock()
-	c := s.Config(ctx)
+	c, err := s.read(ctx)
+	if err != nil {
+		return c, err // not the defaults, which would be kept in place of what is set
+	}
 	if err := change(&c); err != nil {
-		return c, err
+		return c, &BadConfig{err}
 	}
 	return c, s.setConfig(ctx, c)
 }
 
 func (s *Service) setConfig(ctx context.Context, c Config) error {
 	if c.Threads < 1 || c.Threads > MaxThreads() {
-		return fmt.Errorf("threads: 1 to %d", MaxThreads())
+		return &BadConfig{fmt.Errorf("threads: 1 to %d", MaxThreads())}
 	}
 	if !(library.VocalThresholds{Lo: c.Lo, Hi: c.Hi, Talk: c.Talk}).Valid() {
-		return errors.New("thresholds: from 0 to 1, the lower first; talk above 0")
+		return &BadConfig{errors.New("thresholds: from 0 to 1, the lower first; talk above 0")}
 	}
 	if c.On && !s.Available() {
-		return errors.New("FFmpeg is not installed, so songs cannot be analyzed")
+		return &BadConfig{errors.New("FFmpeg is not installed, so songs cannot be analyzed")}
 	}
 	onOff := func(b bool) string {
 		if b {
@@ -457,6 +479,9 @@ func (s *Service) Remove() error {
 // detection is on, until ctx ends.
 func (s *Service) Run(ctx context.Context) {
 	s.init()
+	if s.Temp != "" {
+		os.RemoveAll(s.Temp) // copies left by a stop
+	}
 	var scanAt <-chan time.Time
 	if s.Available() {
 		scanAt = time.After(firstScan)
@@ -550,8 +575,8 @@ func (s *Service) fromCache(ctx context.Context, u library.ToAnalyze, sha string
 	return s.analyze(ctx, u, path, nil)
 }
 
-// errTransient is an analysis that did not get the whole file (Drive, the network): nothing is
-// recorded, so it is tried again later.
+// errTransient is an analysis that did not get the whole file (Drive, the network) or no FFmpeg to
+// run: nothing is recorded, so it is tried again later.
 type errTransient struct{ err error }
 
 func (e errTransient) Error() string { return e.err.Error() }
@@ -593,16 +618,20 @@ func (s *Service) analyze(ctx context.Context, u library.ToAnalyze, path string,
 		err = ffErr
 	}
 	undecoded := err != nil && ffErr != nil && !errors.Is(ffErr, context.Canceled) && !errors.Is(err, context.Canceled)
-	if (undecoded || errors.Is(err, ErrTooShort)) && count != nil && count.Err == nil && scanning.Err() == nil {
-		io.Copy(io.Discard, count) // the rest: other bytes than the file's are no failure of it
+	if undecoded && errors.Is(ffErr, ffmpeg.ErrNotRun) && scanning.Err() == nil {
+		return errTransient{ffErr}
+	}
+	told := err == nil || undecoded || errors.Is(err, ErrTooShort) // something of the bytes read
+	if told && count != nil && count.Err == nil && scanning.Err() == nil {
+		io.Copy(io.Discard, count) // the rest: other bytes than the file's are no failure of it, and no score
 	}
 	switch {
 	case count != nil && count.Err != nil:
 		return errTransient{fmt.Errorf("reading the file: %w", count.Err)}
-	case count != nil && (count.N > u.Size || count.N == u.Size && !count.Same() || (undecoded || errors.Is(err, ErrTooShort)) && count.N != u.Size):
+	case scanning.Err() != nil:
+		return scanning.Err()
+	case count != nil && told && (count.N != u.Size || !count.Same()): // read to its end: a connection cut short is an error
 		return storage.ErrChangedContent
-	case count != nil && count.N != u.Size && (err == nil || errors.Is(err, ErrTooShort)): // the source stopped sending
-		return errTransient{fmt.Errorf("got %d of %d bytes", count.N, u.Size)}
 	case undecoded:
 		return s.failed(u.AssetID, ffErr)
 	case errors.Is(err, ErrTooShort):
@@ -634,13 +663,19 @@ func (s *Service) Scan(failed bool) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.scan != nil {
+	if s.scan != nil { // already running, or about to end
+		s.scan.again, s.scan.failed = s.scan.stopping, s.scan.failed || failed
 		return nil
 	}
+	s.start(failed)
+	return nil
+}
+
+// start starts a scan, with mu held.
+func (s *Service) start(failed bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.scan = &scan{ScanState: ScanState{Running: true}, cancel: cancel}
 	go s.runScan(ctx, s.scan, failed)
-	return nil
 }
 
 // Stop ends a scan after the song it is analyzing.
@@ -648,6 +683,7 @@ func (s *Service) Stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.scan != nil {
+		s.scan.stopping, s.scan.again, s.scan.failed = true, false, false
 		s.scan.cancel()
 	}
 }
@@ -679,6 +715,9 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 		}
 		st := sc.ScanState
 		s.last, s.scan = st, nil
+		if sc.again {
+			s.start(sc.failed)
+		}
 		s.mu.Unlock()
 		sc.cancel()
 		if st.Failed > 0 || st.Error != "" {
@@ -729,6 +768,9 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 			transient := errors.As(err, &t)
 			if transient {
 				down, reason = places.Failed(u.Ref, err)
+				if errors.Is(err, ffmpeg.ErrNotRun) {
+					reason = "ffmpeg"
+				}
 			} else {
 				places.Read(u.Ref)
 			}
@@ -793,10 +835,10 @@ func (s *Service) fromSource(ctx context.Context, u library.ToAnalyze) error {
 	copied := storage.ReadContent(resp.Body, u.SHA256)
 	n, err := io.Copy(f, copied)
 	f.Close()
-	if err != nil || n != u.Size {
-		return errTransient{fmt.Errorf("copying the file: %d of %d bytes: %v", n, u.Size, err)}
+	if err != nil {
+		return errTransient{fmt.Errorf("copying the file: %d of %d bytes: %w", n, u.Size, err)}
 	}
-	if !copied.Same() {
+	if n != u.Size || !copied.Same() {
 		return storage.ErrChangedContent
 	}
 	return s.analyze(ctx, u, filepath.Clean(f.Name()), nil)

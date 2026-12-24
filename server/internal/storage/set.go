@@ -92,11 +92,11 @@ func (s *Set) httpClient() *http.Client {
 
 // storeClient reaches buckets and OneDrive: a server that takes a request and does not answer it
 // is given up on (and the request tried again as a failure to connect would be), instead of
-// holding it, and whatever waits on it, for good.
+// holding it, and whatever waits on it, for good; so is one that stops halfway (unstalling).
 var storeClient = &http.Client{Transport: func() http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.ResponseHeaderTimeout = 2 * time.Minute // a copy of a large object is answered when it is done
-	return t
+	return unstalling{t}
 }()}
 
 // tryFor bounds trying a new bucket's keys or a OneDrive app's client secret: someone waits on it.

@@ -701,15 +701,16 @@ func (cf *file) verify() {
 	}
 	close(cf.checked)
 	cf.mu.Unlock()
+	id := cf.id // under mu: Moved renames it
 	if !ok {
-		c.log.Warn("stream cache: other content than the library read", "file", cf.id)
-		if c.files[cf.id] == cf {
-			c.forgetLocked(cf.id)
+		c.log.Warn("stream cache: other content than the library read", "file", id)
+		if c.files[id] == cf {
+			c.forgetLocked(id)
 		}
 	}
 	c.mu.Unlock()
 	if ok && c.OnWhole != nil {
-		c.OnWhole(cf.id)
+		c.OnWhole(id)
 	}
 }
 
@@ -845,7 +846,11 @@ func (c *Cache) serve(w http.ResponseWriter, r *http.Request, id string, size in
 	if etag != "" {
 		h.Set("ETag", `"`+etag+`"`)
 	}
-	start, end, partial, err := parseRange(r.Header.Get("Range"), size)
+	want := r.Header.Get("Range")
+	if v := r.Header.Get("If-Range"); v != "" && v != h.Get("ETag") {
+		want = "" // it holds a part of something else (the song re-encoded, say): the whole of this
+	}
+	start, end, partial, err := parseRange(want, size)
 	if err != nil {
 		h.Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 		http.Error(w, err.Error(), http.StatusRequestedRangeNotSatisfiable)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,6 +107,23 @@ type entryRow struct {
 	TrackNo   int     `json:"track_no"`
 	CreatedAt int64   `json:"created_at"`
 	Origin    *string `json:"origin"`
+	// Items are the import records of its file, which name it: put back with it, so the import's
+	// folder still finds its album.
+	Items []int64 `json:"items,omitempty"`
+}
+
+// sameValue says whether two stored values of a field are one; an entry's import records are not
+// part of what it is.
+func sameValue(target, field string, a, b *string) bool {
+	if same(a, b) || target != "entry" || field != "row" || a == nil || b == nil {
+		return same(a, b)
+	}
+	var x, y entryRow
+	if json.Unmarshal([]byte(*a), &x) != nil || json.Unmarshal([]byte(*b), &y) != nil {
+		return false
+	}
+	x.Items, y.Items = nil, nil
+	return reflect.DeepEqual(x, y)
 }
 
 type querier interface {
@@ -209,6 +227,9 @@ func (e *editor) current(target string, id int64, field string) (v *string, ok b
 			return nil, true, nil
 		}
 		if err != nil {
+			return nil, false, err
+		}
+		if r.Items, err = idsTx(e.ctx, e.tx, `SELECT id FROM import_items WHERE entry_id = ? ORDER BY id`, id); err != nil {
 			return nil, false, err
 		}
 		b, _ := json.Marshal(r)
@@ -446,9 +467,17 @@ func (e *editor) write(target string, id int64, field string, v *string) error {
 		if err := json.Unmarshal([]byte(*v), &r); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO album_entries (id, album_id, track_id, asset_id, disc_no, track_no, created_at, origin)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, r.AlbumID, r.TrackID, r.AssetID, r.DiscNo, r.TrackNo, r.CreatedAt, r.Origin)
-		return err
+		if _, err := tx.ExecContext(ctx, `INSERT INTO album_entries (id, album_id, track_id, asset_id, disc_no, track_no, created_at, origin)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, r.AlbumID, r.TrackID, r.AssetID, r.DiscNo, r.TrackNo, r.CreatedAt, r.Origin); err != nil {
+			return err
+		}
+		for _, item := range r.Items { // one that names another entry by now stays with that
+			if _, err := tx.ExecContext(ctx, `UPDATE import_items SET entry_id = ? WHERE id = ? AND entry_id IS NULL AND asset_id = ?`,
+				id, item, r.AssetID); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	var arg any
 	if v != nil {
@@ -1056,6 +1085,7 @@ func (s *Store) RestoreAlbum(ctx context.Context, id int64, original OriginalFun
 		query += ` OR substr(origin, 1, length(?)) = ?`
 		args = append(args, prefix, prefix)
 	}
+	query += ` ORDER BY id`
 	type ent struct {
 		id, track int64
 		origin    string
@@ -1086,16 +1116,26 @@ func (s *Store) RestoreAlbum(ctx context.Context, id int64, original OriginalFun
 	return s.edit(ctx, SourceRestore, fmt.Sprintf("恢復「%s」的原標籤", title), func(e *editor) error {
 		if origin.Valid {
 			t, a, _ := strings.Cut(origin.String, sep)
-			date := ""
-			for _, en := range ents {
-				if o := originals[en.track]; o != nil && o.Date != "" && strings.HasPrefix(en.origin, origin.String+sep) {
-					date = o.Date
+			// The date its songs were tagged with. The songs of an album made of a folder or of a whole
+			// download have albums of their own in their tags: then any song's; none known, it stays.
+			var date *string
+			for _, own := range []bool{true, false} {
+				for _, en := range ents {
+					if o := originals[en.track]; o != nil && deref(date) == "" && (!own || strings.HasPrefix(en.origin, origin.String+sep)) {
+						date = &o.Date
+					}
+				}
+				if date != nil {
 					break
 				}
 			}
-			for _, c := range []Change{{"album", id, "title", &t}, {"album", id, "album_artist", &a}, {"album", id, "date", &date},
+			changes := []Change{{"album", id, "title", &t}, {"album", id, "album_artist", &a},
 				{"album", id, "catalog", Str("")}, {"album", id, "edition", Str("")}, {"album", id, "mb_release", Str("")},
-				{"album", id, "merged_into", nil}} {
+				{"album", id, "merged_into", nil}}
+			if date != nil {
+				changes = append(changes, Change{"album", id, "date", date})
+			}
+			for _, c := range changes {
 				if err := e.set(c); err != nil {
 					return err
 				}
@@ -1115,6 +1155,8 @@ func (s *Store) RestoreAlbum(ctx context.Context, id int64, original OriginalFun
 						if err := e.set(Change{"album", other, "merged_into", nil}); err != nil {
 							return err
 						}
+					} else if disc, track, err = e.placeImported(en.id, disc, track); err != nil {
+						return err
 					}
 				}
 				for _, c := range []Change{{"entry", en.id, "album_id", num(home)}, {"entry", en.id, "disc_no", num(int64(max(disc, 1)))},
@@ -1130,6 +1172,15 @@ func (s *Store) RestoreAlbum(ctx context.Context, id int64, original OriginalFun
 		}
 		return nil
 	})
+}
+
+// placeImported is the disc and track number an import gave an entry of an album that is not its
+// tags' own (made of a folder, or of a whole download with a section for each folder): those its
+// import record keeps; without one, those it has.
+func (e *editor) placeImported(entry int64, disc, track int) (int, int, error) {
+	err := e.tx.QueryRowContext(e.ctx, `SELECT coalesce(json_extract(i.plan, '$.disc'), e.disc_no), coalesce(json_extract(i.plan, '$.track'), e.track_no)
+		FROM album_entries e LEFT JOIN import_items i ON i.entry_id = e.id WHERE e.id = ? ORDER BY i.id LIMIT 1`, entry).Scan(&disc, &track)
+	return max(disc, 1), track, err
 }
 
 func (e *editor) restoreTrack(id int64, o *EntryInput) error {
@@ -1171,7 +1222,7 @@ type Conflict struct {
 	ID     int64   `json:"id"`
 	Field  string  `json:"field"`
 	Name   string  `json:"name"`
-	Reason string  `json:"reason"` // changed: edited again since; gone: the object no longer exists; failed
+	Reason string  `json:"reason"` // changed: edited again since; gone: the object no longer exists; merged: what it goes back to was merged into this since; failed
 	Want   *string `json:"want"`   // the value undo would have replaced
 	Now    *string `json:"now"`    // what is there now
 }
@@ -1218,18 +1269,26 @@ func (s *Store) Undo(ctx context.Context, groupID int64) (int64, []Conflict, err
 			switch {
 			case !ok:
 				c.Reason = "gone"
-			case later || !same(cur, ed.New): // changed since, even if back to the same value (review #20)
+			case later || !sameValue(ed.Target, ed.Field, cur, ed.New): // changed since, even if back to the same value (review #20)
 				c.Reason = "changed"
 			default:
+				old, loop, err := e.goesBack(ed)
+				if err != nil {
+					return err
+				}
+				if loop || same(cur, old) { // same: an entry's old album was merged into the one it is on
+					c.Reason = "merged"
+					break
+				}
 				if _, err := e.tx.ExecContext(ctx, `SAVEPOINT undo_one`); err != nil {
 					return err
 				}
-				if err := e.write(ed.Target, ed.ID, ed.Field, ed.Old); err != nil {
+				if err := e.write(ed.Target, ed.ID, ed.Field, old); err != nil {
 					e.tx.ExecContext(ctx, `ROLLBACK TO undo_one`)
 					c.Reason = "failed"
 				} else {
 					e.tx.ExecContext(ctx, `RELEASE undo_one`)
-					if err := e.record(ed.Target, ed.ID, ed.Field, cur, ed.Old); err != nil {
+					if err := e.record(ed.Target, ed.ID, ed.Field, cur, old); err != nil {
 						return err
 					}
 					continue
@@ -1253,6 +1312,41 @@ func (s *Store) Undo(ctx context.Context, groupID int64) (int64, []Conflict, err
 		conflicts[i].Name = s.targetName(ctx, conflicts[i].Target, conflicts[i].ID, conflicts[i].Want)
 	}
 	return g, conflicts, nil
+}
+
+// goesBack is the value undoing a change writes: the one before it. An entry goes to the album its
+// old one was merged into since, as an import with its tags would. loop says the old value would
+// have two albums merged into each other, or two artists each be the other: a merge undone, made
+// the other way round and then redone.
+func (e *editor) goesBack(ed Edit) (v *string, loop bool, err error) {
+	if ed.Old == nil {
+		return nil, false, nil
+	}
+	switch ed.Target + "." + ed.Field {
+	case "album.merged_into":
+		into, _ := strconv.ParseInt(*ed.Old, 10, 64)
+		loop, err = comesBy(e.ctx, e.tx, into, ed.ID)
+		return ed.Old, loop, err
+	case "entry.album_id":
+		id, _ := strconv.ParseInt(*ed.Old, 10, 64)
+		end, err := albumEnd(e.ctx, e.tx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ed.Old, false, nil
+		}
+		return num(end), false, err
+	case "split.parts":
+		var name string
+		if err := e.tx.QueryRowContext(e.ctx, `SELECT name FROM artist_splits WHERE id = ?`, ed.ID).Scan(&name); err != nil {
+			return nil, false, err
+		}
+		to := oneName(*ed.Old)
+		if to == "" {
+			return ed.Old, false, nil
+		}
+		_, loop, err = follow(e.ctx, e.tx, to, name)
+		return ed.Old, loop, err
+	}
+	return ed.Old, false, nil
 }
 
 // laterEdit reports whether a change after group touched the same field and still stands, field by

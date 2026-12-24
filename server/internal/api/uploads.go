@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"net/http"
 	"strconv"
@@ -12,6 +13,8 @@ func (s *Server) uploadError(w http.ResponseWriter, u *uploads.Upload, err error
 	switch {
 	case errors.Is(err, uploads.ErrNotFound):
 		writeError(w, http.StatusNotFound, err)
+	case errors.Is(err, uploads.ErrRefused):
+		writeError(w, http.StatusBadRequest, err)
 	case errors.Is(err, uploads.ErrBusy):
 		writeError(w, http.StatusConflict, err)
 	case errors.Is(err, uploads.ErrOverBudget):
@@ -41,6 +44,10 @@ func (s *Server) createUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.uploads.Create(r.Context(), req.Group, req.Path, req.Size, req.SHA256)
 	if err != nil {
+		if !errors.Is(err, uploads.ErrRefused) && !errors.Is(err, uploads.ErrOverBudget) && !errors.Is(err, uploads.ErrLowDisk) {
+			s.internal(w, r, err) // not the file's fault: the web client leaves out one that is refused (400)
+			return
+		}
 		s.uploadError(w, u, err)
 		return
 	}
@@ -102,13 +109,15 @@ func (s *Server) importUploadGroup(w http.ResponseWriter, r *http.Request, group
 		writeError(w, http.StatusConflict, err)
 		return
 	}
-	id, n, err := s.importer.CreateBatch(r.Context(), "upload", group, s.uploads.GroupDir(group), preview)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
+	// Marked with the batch: a second request of it (a tab sending again) makes no second import.
+	id, n, err := s.importer.CreateBatchDir(r.Context(), "upload", group, s.uploads.GroupDir(group), preview,
+		func(tx *sql.Tx, _ int64) error { return s.uploads.MarkImported(r.Context(), tx, group) })
+	if errors.Is(err, uploads.ErrImported) {
+		writeError(w, http.StatusConflict, err)
 		return
 	}
-	if err := s.uploads.MarkImported(r.Context(), group); err != nil {
-		s.internal(w, r, err)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "files": n})

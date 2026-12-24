@@ -92,6 +92,8 @@ type Importer struct {
 	scanning     map[int64]bool           // sources being scanned
 	removing     map[int64]bool           // sources being removed: their files are not imported
 	stopItem     map[int64]func()         // source -> stops the file of it being imported
+	analyzing    int64                    // the batch being analyzed
+	stopAnalysis func()                   // stops that
 	// finishing counts batches marked done whose clearing up (batchDone) has not ended: counted
 	// before the batch looks done, so whoever sees it done can wait for what it leaves to go.
 	finishing atomic.Int64
@@ -199,6 +201,12 @@ var audioExt = map[string]bool{
 // CreateBatch queues every audio file, CUE or LOG sidecar, picture and ZIP archive under dir
 // (recursively) and wakes the worker. With preview the batch waits for the user after analysis.
 func (im *Importer) CreateBatch(ctx context.Context, kind, source, dir string, preview bool) (int64, int, error) {
+	return im.CreateBatchDir(ctx, kind, source, dir, preview, nil)
+}
+
+// CreateBatchDir is CreateBatch with link run in the same transaction (CreateBatchLinked).
+func (im *Importer) CreateBatchDir(ctx context.Context, kind, source, dir string, preview bool,
+	link func(tx *sql.Tx, batchID int64) error) (int64, int, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return 0, 0, err
@@ -216,7 +224,7 @@ func (im *Importer) CreateBatch(ctx context.Context, kind, source, dir string, p
 	if err != nil {
 		return 0, 0, err
 	}
-	return im.CreateBatchFiles(ctx, kind, source, dir, files, preview)
+	return im.CreateBatchLinked(ctx, kind, source, dir, files, preview, link)
 }
 
 // ErrNothingToImport is a batch with no audio file or archive among its files.
@@ -260,7 +268,11 @@ func (im *Importer) CreateBatchLinked(ctx context.Context, kind, source, root st
 		}
 	}
 	if count == 0 {
-		return 0, 0, ErrNothingToImport
+		// A later round of a download that brings only scans or sheets: they go with the album an
+		// earlier round made.
+		if kind != "download" || len(files) == 0 || !im.importedFrom(ctx, kind, root) {
+			return 0, 0, ErrNothingToImport
+		}
 	}
 	tx, err := im.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -294,6 +306,14 @@ func (im *Importer) CreateBatchLinked(ctx context.Context, kind, source, root st
 	}
 	im.Wake()
 	return batchID, count, nil
+}
+
+// importedFrom reports whether an earlier batch took audio from the same place.
+func (im *Importer) importedFrom(ctx context.Context, kind, root string) bool {
+	var n int
+	im.db.QueryRowContext(ctx, `SELECT count(*) FROM import_batches b WHERE b.kind = ? AND b.root = ? AND b.root != ''
+		AND EXISTS (SELECT 1 FROM import_items i WHERE i.batch_id = b.id AND i.role = ?)`, kind, root, RoleAudio).Scan(&n)
+	return n > 0
 }
 
 func (im *Importer) Wake() {
@@ -576,6 +596,13 @@ func (im *Importer) savedElsewhere(ctx context.Context, f lostFile) (bool, error
 // again, checked against the torrent: they are imported as they are now, and what was made from
 // them is made again.
 func (im *Importer) RetryFetched(ctx context.Context, batchID int64, paths []string) (RetryResult, error) {
+	var state string
+	if err := im.db.QueryRowContext(ctx, `SELECT state FROM import_batches WHERE id = ?`, batchID).Scan(&state); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return RetryResult{}, err
+	}
+	if state != "" && state != BatchDone && state != BatchCanceled { // Retry would leave them: the hand-over is tried again
+		return RetryResult{}, errors.New("the import is still busy")
+	}
 	now := db.Now()
 	for _, p := range paths {
 		var zip int64
@@ -625,9 +652,10 @@ func exists(p string) bool {
 func (im *Importer) Run(ctx context.Context) {
 	// Items interrupted mid-upload resume from their saved session.
 	im.db.ExecContext(ctx, `UPDATE import_items SET state = 'pending' WHERE state = 'uploading'`)
+	im.tidyUp(ctx)
 	for {
 		if id := im.nextAnalysis(ctx); id != 0 {
-			if err := im.analyze(ctx, id); err != nil {
+			if err := im.analyzeBatch(ctx, id); err != nil {
 				if ctx.Err() != nil {
 					return
 				}
@@ -645,6 +673,7 @@ func (im *Importer) Run(ctx context.Context) {
 			im.log.Error("import queue", "err", err)
 		}
 		if it == nil {
+			im.finishIdle(ctx)
 			select {
 			case <-ctx.Done():
 				return
@@ -655,6 +684,48 @@ func (im *Importer) Run(ctx context.Context) {
 		}
 		im.handle(ctx, it)
 	}
+}
+
+// finishIdle ends the running batches with nothing left to do that were not ended when their last
+// file was: the write failed, or the process stopped in between.
+func (im *Importer) finishIdle(ctx context.Context) {
+	for _, id := range im.batchIDs(ctx, `SELECT id FROM import_batches b WHERE state = ? AND NOT EXISTS (SELECT 1 FROM import_items i
+		WHERE i.batch_id = b.id AND i.state IN ('pending', 'uploading') AND NOT (i.later = 1 OR i.role != ?))`, BatchRunning, RoleAudio) {
+		im.finishIfIdle(ctx, id)
+	}
+}
+
+// tidyUp finishes, at start, what a stop cut short: the clearing up of batches that ended, whose work
+// folder or uploaded files are still here.
+func (im *Importer) tidyUp(ctx context.Context) {
+	im.finishIdle(ctx)
+	for _, id := range im.batchIDs(ctx, `SELECT id FROM import_batches WHERE state IN (?, ?) ORDER BY id DESC`, BatchDone, BatchCanceled) {
+		if exists(im.workDir(id)) {
+			im.clearWork(ctx, id)
+		}
+	}
+	for _, id := range im.batchIDs(ctx, `SELECT id FROM import_batches b WHERE kind = 'upload' AND state = ?
+		AND EXISTS (SELECT 1 FROM uploads u WHERE u.grp = b.source)`, BatchDone) {
+		im.batchDone(ctx, id)
+	}
+}
+
+func (im *Importer) batchIDs(ctx context.Context, query string, args ...any) (ids []int64) {
+	rows, err := im.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		if ctx.Err() == nil {
+			im.log.Warn("list import batches", "err", err)
+		}
+		return nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 type item struct {
@@ -676,15 +747,18 @@ type item struct {
 }
 
 // next is the oldest waiting item of a running batch; a batch's sidecars and pictures wait for its
-// audio, so they can join the album it made.
+// audio, so they can join the album it made. Files still to be converted or cut (later) wait for the
+// next analysis, and those with them.
 func (im *Importer) next(ctx context.Context) (*item, error) {
 	var it item
 	var plan string
 	err := im.db.QueryRowContext(ctx, `SELECT i.id, i.batch_id, i.local_path, i.rel_path, b.kind, i.role, coalesce(i.plan, ''), i.temp,
 		i.source_path, i.source_kind, i.source_sha256, i.source_size, i.source_piece, i.source_cut, i.drive_id, i.drive_parent, i.sha256, i.drive_size, i.ref, i.fetch
 		FROM import_items i JOIN import_batches b ON b.id = i.batch_id
-		WHERE i.state = 'pending' AND b.state = ? AND i.role IN (?, ?, ?) ORDER BY i.batch_id, i.role != ?, i.id LIMIT 1`,
-		BatchRunning, RoleAudio, RoleSidecar, RoleImage, RoleAudio).
+		WHERE i.state = 'pending' AND b.state = ?2 AND i.role IN (?1, ?3, ?4) AND i.later = 0
+		AND (i.role = ?1 OR NOT EXISTS (SELECT 1 FROM import_items l WHERE l.batch_id = i.batch_id AND l.state = 'pending' AND l.later = 1))
+		ORDER BY i.batch_id, i.role != ?1, i.id LIMIT 1`,
+		RoleAudio, BatchRunning, RoleSidecar, RoleImage).
 		Scan(&it.id, &it.batchID, &it.path, &it.rel, &it.kind, &it.role, &plan, &it.temp,
 			&it.sourcePath, &it.sourceKind, &it.sourceSHA, &it.sourceSize, &it.sourcePiece, &it.sourceCut, &it.driveID, &it.driveParent, &it.sha, &it.driveSize, &it.ref, &it.fetch)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -768,8 +842,23 @@ func (im *Importer) handle(ctx context.Context, it *item) {
 		case it.kind == "upload":
 			im.removeStaged(it.path) // client uploads are copies
 		}
+		im.letSourceGo(ctx, it)
 	}
 	im.finishIfIdle(ctx, it.batchID)
+}
+
+// letSourceGo deletes the copy a saved song was converted or cut from, uploaded or unpacked here, once
+// nothing of the batch still needs it: a batch of many need not hold them all to its end.
+func (im *Importer) letSourceGo(ctx context.Context, it *item) {
+	if it.sourcePath == "" || !im.inWork(it.batchID, it.sourcePath) && it.kind != "upload" {
+		return
+	}
+	var needed int
+	if err := im.db.QueryRowContext(ctx, `SELECT count(*) FROM import_items i WHERE i.batch_id = ? AND (i.source_path = ?2 OR i.local_path = ?2)
+		AND `+KeepsSource("i"), it.batchID, it.sourcePath).Scan(&needed); err != nil || needed > 0 {
+		return
+	}
+	im.removeStaged(it.sourcePath)
 }
 
 // saved is an item state whose file is in the library, verified in Drive.
@@ -784,19 +873,59 @@ func (im *Importer) hold(ctx context.Context, need int64) (release func(), err e
 	return im.Budget.Hold(ctx, need)
 }
 
+// errLater is a file that waits for the batch's songs made before it: imported, they leave it room.
+var errLater = errors.New("waiting for the songs before it to be imported")
+
+func noRoom(err error) bool {
+	return errors.Is(err, staging.ErrOverBudget) || errors.Is(err, staging.ErrReserve)
+}
+
+// ownStaging is what the batch itself has in staging: its work folder, the files uploaded for it, and
+// src, of size bytes, the file it is working on. The rest may be let go of by others; this is not.
+func (im *Importer) ownStaging(ctx context.Context, batchID int64, src string, size int64) int64 {
+	own := dirSize(im.workDir(batchID))
+	var kind, root string
+	im.db.QueryRowContext(ctx, `SELECT kind, root FROM import_batches WHERE id = ?`, batchID).Scan(&kind, &root)
+	within := func(dir string) bool {
+		rel, err := filepath.Rel(dir, src)
+		return dir != "" && err == nil && filepath.IsLocal(rel)
+	}
+	uploaded := kind == "upload" && root != ""
+	if uploaded {
+		own += dirSize(root)
+	}
+	if !im.inWork(batchID, src) && !(uploaded && within(root)) && within(im.Budget.Dir) {
+		own += size
+	}
+	return own
+}
+
+// ready reports whether the batch has songs whose import would free staging space (songs), and may
+// import them before the rest of it is made (first): not one that waits for the user's word on all of
+// it.
+func (im *Importer) ready(ctx context.Context, batchID int64) (songs, first bool, kind string) {
+	im.db.QueryRowContext(ctx, `SELECT b.kind, b.preview = 0 OR coalesce(json_extract(nullif(b.options, ''), '$.rerun'), 0),
+		EXISTS (SELECT 1 FROM import_items i WHERE i.batch_id = b.id AND i.role = ? AND i.state = 'pending'
+			AND (i.temp = 1 OR b.kind = 'upload') AND (i.source_kind != '' OR json_extract(i.info, '$.playable')))
+		FROM import_batches b WHERE b.id = ?`, RoleAudio, batchID).Scan(&kind, &first, &songs)
+	return songs, first, kind
+}
+
 // holdOutput holds staging for FFmpeg output made from src, of size bytes. Output larger than
-// the whole budget may be made alone, when staging holds little besides that source and the disk
-// has room. When others hold the space, it waits for them up to SpaceWait, saying so on the item,
-// rather than failing at once (review #46).
-func (im *Importer) holdOutput(ctx context.Context, itemID, need int64, src string, size int64) (release func(), err error) {
+// the whole budget may be made alone, when staging holds little besides what is the batch's own and
+// the disk has room. When the batch's songs made so far take the space, they are to be imported first
+// (errLater); an upload the user is to review whole is made whole, being no larger than the budget
+// itself. When others hold the space, it waits for them up to SpaceWait, saying so on the item, rather
+// than failing at once (review #46).
+func (im *Importer) holdOutput(ctx context.Context, batchID, itemID, need int64, src string, size int64) (release func(), err error) {
 	if im.Budget == nil {
 		return func() {}, nil
 	}
-	var own int64 // the source counts as the request's own only where the budget counts it
-	if dir := im.Budget.Dir; dir != "" {
-		if rel, err := filepath.Rel(dir, src); err == nil && filepath.IsLocal(rel) {
-			own = size
-		}
+	songs, first, kind := im.ready(ctx, batchID)
+	whole := !first && kind == "upload"
+	var own int64
+	if !songs || whole {
+		own = im.ownStaging(ctx, batchID, src, size)
 	}
 	deadline := time.Now().Add(im.SpaceWait)
 	waiting := false
@@ -807,8 +936,15 @@ func (im *Importer) holdOutput(ctx context.Context, itemID, need int64, src stri
 	}()
 	for {
 		release, err = im.Budget.HoldRequest(ctx, staging.Request{Need: need, Alone: true, Own: own})
-		if err == nil || !(errors.Is(err, staging.ErrOverBudget) || errors.Is(err, staging.ErrReserve)) || !time.Now().Before(deadline) {
+		switch {
+		case err == nil || !noRoom(err):
 			return release, err
+		case songs && first:
+			return nil, errLater
+		case songs && !whole: // held until the user has reviewed all of it: waiting frees nothing
+			return nil, fmt.Errorf("%w; import the other songs first, then try this one again", err)
+		case !time.Now().Before(deadline):
+			return nil, err
 		}
 		if !waiting {
 			waiting = true
@@ -851,12 +987,13 @@ func (im *Importer) Discard(ctx context.Context, batchID int64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	// Failed sidecars go with them: there is nothing left to attach them to.
-	if _, err := im.db.ExecContext(ctx, `UPDATE import_items SET state = ?, updated_at = ? WHERE batch_id = ? AND state = 'failed'`,
-		StateDiscarded, db.Now(), batchID); err != nil {
+	// Failed sidecars and pictures go with them.
+	r, err = im.db.ExecContext(ctx, `UPDATE import_items SET state = ?, updated_at = ? WHERE batch_id = ? AND state = 'failed'
+		AND batch_id IN (SELECT id FROM import_batches WHERE state = ?)`, StateDiscarded, db.Now(), batchID, BatchDone)
+	if err != nil {
 		return int(n), err
 	}
-	if n > 0 {
+	if others, _ := r.RowsAffected(); n+others > 0 {
 		im.batchDone(ctx, batchID)
 	}
 	return int(n), nil
@@ -885,17 +1022,7 @@ func (im *Importer) batchDone(ctx context.Context, batchID int64) {
 		im.log.Warn("finished batch", "batch", batchID, "err", err)
 		return
 	}
-	// The work folder goes unless an unsaved file lives there (unpacked from an archive, made by
-	// FFmpeg, or fetched from the inbox) or was made from one that does.
-	work := im.workDir(batchID)
-	var inWork int
-	if err := im.db.QueryRowContext(ctx, `SELECT count(*) FROM import_items i WHERE i.batch_id = ?1 AND `+KeepsSource("i")+`
-		AND (substr(i.local_path, 1, length(?2)) = ?2 OR substr(i.source_path, 1, length(?2)) = ?2)`,
-		batchID, work+string(filepath.Separator)).Scan(&inWork); err != nil {
-		im.log.Warn("finished batch", "batch", batchID, "err", err)
-	} else if inWork == 0 {
-		os.RemoveAll(work)
-	}
+	im.clearWork(ctx, batchID)
 	im.mu.Lock()
 	clear(im.driveDirs) // the next inbox batch lists folders afresh
 	im.mu.Unlock()
@@ -910,6 +1037,20 @@ func (im *Importer) batchDone(ctx context.Context, batchID int64) {
 	}
 	if im.OnBatchDone != nil {
 		im.OnBatchDone(ctx, kind, source, unsaved)
+	}
+}
+
+// clearWork deletes an ended batch's work folder unless an unsaved file lives there (unpacked from an
+// archive, made by FFmpeg, or fetched from the inbox) or was made from one that does.
+func (im *Importer) clearWork(ctx context.Context, batchID int64) {
+	work := im.workDir(batchID)
+	var inWork int
+	if err := im.db.QueryRowContext(ctx, `SELECT count(*) FROM import_items i WHERE i.batch_id = ?1 AND `+KeepsSource("i")+`
+		AND (substr(i.local_path, 1, length(?2)) = ?2 OR substr(i.source_path, 1, length(?2)) = ?2)`,
+		batchID, work+string(filepath.Separator)).Scan(&inWork); err != nil {
+		im.log.Warn("finished batch", "batch", batchID, "err", err)
+	} else if inWork == 0 {
+		os.RemoveAll(work)
 	}
 }
 

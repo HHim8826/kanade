@@ -120,7 +120,7 @@ func (s *Server) storeError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, err)
 	case errors.Is(err, storage.ErrNotSignedIn):
 		writeError(w, http.StatusConflict, err)
-	case errors.Is(err, storage.ErrNoStore):
+	case errors.Is(err, storage.ErrNoStore), errors.Is(err, storage.ErrNotFound):
 		writeError(w, http.StatusNotFound, err)
 	case errors.Is(err, storage.ErrReadOnly), errors.Is(err, library.ErrStoreInUse), errors.Is(err, importer.ErrScanning),
 		errors.Is(err, storesync.ErrRunning), errors.Is(err, mover.ErrDestination), errors.Is(err, backup.ErrPlaceInUse):
@@ -130,7 +130,7 @@ func (s *Server) storeError(w http.ResponseWriter, r *http.Request, err error) {
 	default:
 		var se *storage.Error
 		if errors.As(err, &se) {
-			writeError(w, http.StatusBadGateway, err)
+			upstreamError(w, err, 0)
 			return
 		}
 		s.internal(w, r, err)

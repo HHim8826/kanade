@@ -49,7 +49,11 @@ func (s *Server) setVocals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.vocals.ChangeConfig(r.Context(), func(c *vocals.Config) error { return json.Unmarshal(change, c) }); err != nil {
-		writeError(w, http.StatusBadRequest, err)
+		if bad := (*vocals.BadConfig)(nil); errors.As(err, &bad) {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		s.internal(w, r, err)
 		return
 	}
 	s.vocalsState(w, r)

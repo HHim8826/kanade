@@ -18,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/HHim8826/kanade/server/internal/names"
 )
 
 // A folder on the server, or a NAS mounted there (#99). Files are read and written through os.Root,
@@ -377,13 +379,17 @@ func (l *Local) Walk(ctx context.Context, fn func(Object) error) error {
 		if !d.Type().IsRegular() || skipFile(d.Name()) {
 			return nil
 		}
-		info, err := d.Info()
-		if err != nil {
-			return nil // gone meanwhile
-		}
 		rel, err := filepath.Rel(l.cfg.Root, p)
 		if err != nil {
 			return err
+		}
+		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // gone meanwhile
+		}
+		if err != nil { // there, and not to be read now (a folder without leave to enter, a share gone stale)
+			unreadable = append(unreadable, filepath.ToSlash(rel))
+			return nil
 		}
 		return fn(localObject(filepath.ToSlash(rel), info))
 	})
@@ -450,6 +456,9 @@ func (e *PartialError) Covers(path string) bool {
 // Root is the folder on the server.
 func (l *Local) Root() string { return l.cfg.Root }
 
+// nameRoom is the longest name given to a file or folder here: " (2)" may follow.
+const nameRoom = 240
+
 // Put copies f into the folder: written beside, checked, then given its name, so a file that is
 // there is always whole. A name taken by other content gets " (2)" and so on; one that already
 // holds the same content (an earlier try that stopped before it was recorded) is used as it is.
@@ -463,6 +472,11 @@ func (l *Local) Put(ctx context.Context, f PutFile) (string, error) {
 	if err := checkKey(path.Join(f.Dir, f.Name)); err != nil {
 		return "", err
 	}
+	dirs := strings.Split(f.Dir, "/")
+	for i, d := range dirs {
+		dirs[i] = names.Fit(d, nameRoom)
+	}
+	f.Dir, f.Name = strings.Join(dirs, "/"), names.Fit(f.Name, nameRoom)
 	if free, _ := freeSpace(l.cfg.Root); free >= 0 && free-f.Size < l.reserve(l.cfg.Root) {
 		return "", fmt.Errorf("%w: %s free, %s needed", ErrNoRoom, mib(free), mib(f.Size+l.reserve(l.cfg.Root)))
 	}

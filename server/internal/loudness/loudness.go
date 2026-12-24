@@ -72,7 +72,7 @@ type ScanState struct {
 	Error   string `json:"error,omitempty"`
 	// Reason says why it ended early or left files for another scan: not_connected, auth_expired
 	// (Drive), drive (Drive kept failing, or some files could not be read), room (no staging room
-	// for a copy).
+	// for a copy), changed (files replaced where they are), ffmpeg (it could not run).
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -86,7 +86,10 @@ var firstScan = time.Minute
 
 type scan struct {
 	ScanState
-	cancel context.CancelFunc
+	cancel   context.CancelFunc
+	stopping bool // Stop was called; it ends after the song it is at
+	again    bool // Scan was called since: another starts when it ends
+	failed   bool // with those that could not be before
 }
 
 // Available reports whether there is an FFmpeg to measure with.
@@ -96,6 +99,9 @@ func (s *Service) Available() bool { return s != nil && s.FF != nil }
 // that is on, until ctx ends.
 func (s *Service) Run(ctx context.Context) {
 	s.init()
+	if s.Temp != "" {
+		os.RemoveAll(s.Temp) // copies left by a stop
+	}
 	var scanAt <-chan time.Time
 	if s.Every > 0 && s.Available() {
 		scanAt = time.After(firstScan)
@@ -238,17 +244,16 @@ func (s *Service) File(ctx context.Context, asset int64, path string) {
 	}
 }
 
-// errTransient is a measurement that did not get the whole file (Drive, the network): nothing is
-// recorded, so it is tried again later.
+// errTransient is a measurement that did not get the whole file (Drive, the network) or no FFmpeg to
+// run: nothing is recorded, so it is tried again later.
 type errTransient struct{ err error }
 
 func (e errTransient) Error() string { return e.err.Error() }
 func (e errTransient) Unwrap() error { return e.err }
 
-// measure runs FFmpeg on path, or on in when given, which must give size bytes. A measurement is
-// recorded; FFmpeg failing on a whole file is recorded as the reason it could not be.
-// measure measures the file at path, or read from in: size bytes of content sha (review #307: what
-// other bytes there measure is not kept as the file's).
+// measure runs FFmpeg on path, or on in when given: size bytes of content sha (review #307: what other
+// bytes there measure is not kept as the file's). A measurement is recorded; FFmpeg failing on a
+// whole file is recorded as the reason it could not be.
 func (s *Service) measure(ctx context.Context, asset int64, path string, in io.Reader, size int64, sha string) error {
 	var count *storage.Content
 	if in != nil {
@@ -256,18 +261,19 @@ func (s *Service) measure(ctx context.Context, asset int64, path string, in io.R
 		in = count
 	}
 	lufs, peak, err := s.FF.Loudness(ctx, path, in)
-	if err != nil && count != nil && count.Err == nil && ctx.Err() == nil {
-		io.Copy(io.Discard, count) // the rest: other bytes than the file's are no failure of it
+	if errors.Is(err, ffmpeg.ErrNotRun) && ctx.Err() == nil {
+		return errTransient{err}
+	}
+	if count != nil && count.Err == nil && ctx.Err() == nil {
+		io.Copy(io.Discard, count) // the rest: other bytes than the file's are no failure of it, and no measurement
 	}
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case count != nil && count.Err != nil:
 		return errTransient{fmt.Errorf("reading the file: %w", count.Err)}
-	case count != nil && (count.N > size || count.N == size && !count.Same() || err != nil && count.N != size):
+	case count != nil && (count.N != size || !count.Same()): // read to its end: a connection cut short is an error
 		return storage.ErrChangedContent
-	case count != nil && count.N != size && err == nil: // the source stopped sending
-		return errTransient{fmt.Errorf("got %d of %d bytes", count.N, size)}
 	case err != nil:
 		if rerr := s.Lib.LoudnessFailed(ctx, asset, err.Error()); rerr != nil {
 			return rerr
@@ -287,13 +293,19 @@ func (s *Service) Scan(failed bool) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.scan != nil {
-		return nil // already running
+	if s.scan != nil { // already running, or about to end
+		s.scan.again, s.scan.failed = s.scan.stopping, s.scan.failed || failed
+		return nil
 	}
+	s.start(failed)
+	return nil
+}
+
+// start starts a scan, with mu held.
+func (s *Service) start(failed bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.scan = &scan{ScanState: ScanState{Running: true}, cancel: cancel}
 	go s.runScan(ctx, s.scan, failed)
-	return nil
 }
 
 // Stop ends a scan after the file it is measuring.
@@ -301,6 +313,7 @@ func (s *Service) Stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.scan != nil {
+		s.scan.stopping, s.scan.again, s.scan.failed = true, false, false
 		s.scan.cancel()
 	}
 }
@@ -329,6 +342,9 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 		}
 		st := sc.ScanState
 		s.last, s.scan = st, nil
+		if sc.again {
+			s.start(sc.failed)
+		}
 		s.mu.Unlock()
 		sc.cancel()
 		// One line for the scan, not one for each file (review #155).
@@ -380,6 +396,9 @@ func (s *Service) runScan(ctx context.Context, sc *scan, failed bool) {
 			transient := errors.As(err, &t)
 			if transient {
 				down, reason = places.Failed(u.Ref, err)
+				if errors.Is(err, ffmpeg.ErrNotRun) {
+					reason = "ffmpeg"
+				}
 			} else {
 				places.Read(u.Ref)
 			}
@@ -456,10 +475,10 @@ func (s *Service) fromDrive(ctx context.Context, u library.Unmeasured) error {
 	copied := storage.ReadContent(body, u.SHA256)
 	n, err := io.Copy(f, copied)
 	f.Close()
-	if err != nil || n != u.Size {
-		return errTransient{fmt.Errorf("copying the file: %d of %d bytes: %v", n, u.Size, err)}
+	if err != nil {
+		return errTransient{fmt.Errorf("copying the file: %d of %d bytes: %w", n, u.Size, err)}
 	}
-	if !copied.Same() {
+	if n != u.Size || !copied.Same() {
 		return storage.ErrChangedContent
 	}
 	return s.measure(ctx, u.AssetID, filepath.Clean(f.Name()), nil, -1, "")

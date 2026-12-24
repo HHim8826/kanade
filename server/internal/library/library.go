@@ -557,6 +557,24 @@ func albumEnd(ctx context.Context, q querier, id int64) (int64, error) {
 	return 0, fmt.Errorf("albums merged in a loop, through album %d", id)
 }
 
+// comesBy says whether following merges from an album comes by another one.
+func comesBy(ctx context.Context, q querier, from, id int64) (bool, error) {
+	met := map[int64]bool{}
+	for from != id && !met[from] {
+		met[from] = true
+		var merged sql.NullInt64
+		err := q.QueryRowContext(ctx, `SELECT merged_into FROM albums WHERE id = ?`, from).Scan(&merged)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !merged.Valid {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		from = merged.Int64
+	}
+	return from == id, nil
+}
+
 // ReplaceAlbumArtist changes an album's artist from one an import worked out to another, unless it
 // was changed since (review #81).
 func (s *Store) ReplaceAlbumArtist(ctx context.Context, id int64, from, to string) error {

@@ -2,6 +2,7 @@ package downloader
 
 import (
 	"path"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -20,6 +21,12 @@ func companion(f FileView) bool {
 	ext := strings.ToLower(path.Ext(f.Path))
 	base := strings.TrimSuffix(path.Base(f.Path), path.Ext(f.Path))
 	return f.Length <= companionMax && (sidecarExt[ext] || (imageExt[ext] && coverLike.MatchString(base)))
+}
+
+// music is a file songs are made from.
+func music(f FileView) bool {
+	ext := strings.ToLower(path.Ext(f.Path))
+	return audioExt[ext] || ext == ".zip"
 }
 
 // remaining are the selected files no round has taken yet.
@@ -83,8 +90,9 @@ func discImage(files []FileView, f FileView) bool {
 	return cues > 0 && audio <= cues
 }
 
-// planRound picks the next round's files within avail bytes, whole folders first-fit in path order;
-// a file counts with the work space its import needs (workFor). When not even one folder fits, it
+// planRound picks the next round's files within avail bytes, whole folders first-fit in path order,
+// those with music before the rest: an album's scans go with the album, which must be there first.
+// A file counts with the work space its import needs (workFor). When not even one folder fits, it
 // takes as much of the first one as fits: its companions and its files in order; at least one file.
 // bytes is what the round downloads, work the import's work space; alone reports a round larger
 // than avail.
@@ -98,6 +106,7 @@ func planRound(files []FileView, avail int64) (pick []int, bytes, work int64, al
 		dir         string
 		files       []FileView
 		size, works int64
+		music       bool
 	}
 	var dirs []*folder
 	byDir := map[string]*folder{}
@@ -110,9 +119,25 @@ func planRound(files []FileView, avail int64) (pick []int, bytes, work int64, al
 		byDir[d].files = append(byDir[d].files, f)
 		byDir[d].size += f.Length
 		byDir[d].works += workFor(files, f)
+		byDir[d].music = byDir[d].music || music(f)
 	}
+	slices.SortStableFunc(dirs, func(a, b *folder) int {
+		switch {
+		case a.music == b.music:
+			return 0
+		case a.music:
+			return -1
+		}
+		return 1
+	})
+	waiting := false // music that did not fit
 	for _, d := range dirs {
-		if bytes+work+d.size+d.works <= avail {
+		if waiting && !d.music {
+			break
+		}
+		if bytes+work+d.size+d.works > avail {
+			waiting = waiting || d.music
+		} else {
 			for _, f := range d.files {
 				pick = append(pick, f.Index)
 			}

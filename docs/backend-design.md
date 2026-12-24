@@ -14,6 +14,7 @@
 ```
 DIR/
   db.sqlite           曲庫、任務、設定、憑證（檔案權限 600）
+  kanade.lock         執行中的服務鎖住它：同一個資料目錄只能有一個
   staging/            匯入暫存（上傳中的分塊、整理副本）
   downloads/          aria2 下載與做種資料
   cache/              串流快取（D7）；cache/heads/ 是預先讀好的歌曲開頭（上限 128 MB，以內容的 SHA-256 命名）
@@ -66,6 +67,7 @@ DIR/
 | `clientip` | 請求的來源位址（登入節流用），只在設定的反向代理之後才相信轉送標頭 |
 | `diskguard` | 低磁碟監控：清快取、暫停下載、拒絕新上傳／下載（P2-6） |
 | `logfile` | 日誌檔輪替（P2-6） |
+| `names` | 檔名：依位元組上限截斷（不切壞字）、避開重複 |
 | `proc` | 讓 aria2、FFmpeg 子程序隨主程序結束（P2-6） |
 | `settings` | 網頁設定頁可改的服務設定（資源、下載、Drive 同步），存在 settings 表、立即套用（#74、#75、#77） |
 | `site` | 站名與圖示：存在 settings 表（圖示是 512px PNG），產生分頁、iPhone、PWA 用的各種大小 |

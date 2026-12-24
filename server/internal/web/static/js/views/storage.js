@@ -242,7 +242,7 @@ export function StorageLocations({ first }) {
     return () => clearInterval(t);
   }, [running]);
   const [busy, run] = useRunner();
-  if (error) return html`<${ErrorBox} error=${error} onRetry=${load} />`;
+  if (error && !v) return html`<${ErrorBox} error=${error} onRetry=${load} />`;
   if (!v) return null;
   const managed = v.stores.filter((s) => s.mode === 'managed');
   const setDefault = (id) => run(async () => {
@@ -253,7 +253,7 @@ export function StorageLocations({ first }) {
   const add = () => showDialog((close) => html`<${AddStore} close=${close} dataDir=${v.data_dir} redirect=${v.onedrive_redirect} paste=${v.onedrive_paste} onAdded=${load} />`);
   const drive = v.drive || {};
   const defaultOffline = v.default === 'drive' ? !drive.connected : (managed.find((s) => String(s.id) === v.default) || {}).state !== 'ok';
-  return html`<div class="card pad">
+  return html`${error && html`<${ErrorBox} error=${error} onRetry=${load} />`}<div class="card pad">
       <${Labeled} label="新匯入的音樂存到" tip="上傳、下載與轉檔完成的音樂、封面、CUE 和 LOG 都存到這裡。只影響之後的匯入，已在曲庫的歌留在原處。">
         <select value=${v.default} disabled=${busy} onChange=${(e) => setDefault(e.target.value)}>
           <option value="drive">Google Drive${drive.connected ? '' : '（尚未連線）'}</option>
@@ -484,7 +484,9 @@ function OneDriveConnect({ st, close, onChange }) {
     const t = setInterval(async () => {
       const v = await loadPlaces();
       const now = v && v.stores.find((x) => x.id === st.id);
-      if (now && now.signed_in && JSON.stringify([now.signed_in, odConfig(now).account, now.checked_at]) !== was) {
+      // Checked meanwhile and still refused is not signed in again: one with its folder works once it is.
+      const works = now && (now.state === 'ok' || !odConfig(now).folder);
+      if (now && now.signed_in && works && JSON.stringify([now.signed_in, odConfig(now).account, now.checked_at]) !== was) {
         clearInterval(t);
         done(now);
       }
@@ -552,13 +554,27 @@ function FolderPicker({ st, close, onChange }) {
   const here = current ? shown.here : null;
   const list = current ? shown.list : null;
   const into = (f) => setTrail((t) => [...t, { id: f.id, name: f.name }]);
-  const make = () => textDialog({
-    title: '新增資料夾', label: '名稱', initial: 'Kanade', maxLength: 120, action: '新增',
-    onSubmit: async (name) => {
-      const f = await post(`/storage/${st.id}/folders`, { parent: at.id, name: name.trim() });
-      into(f);
-    },
-  });
+  // The name of a folder to make, asked for here: another dialog would take this one's place, and
+  // the way to the folder with it.
+  const [naming, setNaming] = useState(null);
+  const nameBox = useRef(null);
+  useEffect(() => {
+    if (nameBox.current) {
+      nameBox.current.focus();
+      nameBox.current.select();
+    }
+  }, [naming !== null]);
+  const make = (e) => {
+    e.preventDefault();
+    const name = naming.trim();
+    if (name) {
+      run(async () => {
+        const f = await post(`/storage/${st.id}/folders`, { parent: at.id, name });
+        setNaming(null);
+        into(f);
+      });
+    }
+  };
   const choose = () => run(async () => {
     if (!here) return;
     const now = await api('PATCH', `/storage/${st.id}`, { folder: here.id });
@@ -593,8 +609,13 @@ function FolderPicker({ st, close, onChange }) {
     </ul>`}
     <div class="actions">
       ${trail.length > 1 && html`<button class="btn text" onClick=${() => setTrail((t) => t.slice(0, -1))}><${Icon} name="back" />上一層</button>`}
-      ${st.mode === 'managed' && html`<button class="btn text" disabled=${!list} onClick=${make}><${Icon} name="add" />新增資料夾</button>`}
+      ${st.mode === 'managed' && html`<button class="btn text" disabled=${!list || naming !== null} onClick=${() => setNaming('Kanade')}><${Icon} name="add" />新增資料夾</button>`}
     </div>
+    ${naming !== null && html`<form class="inline-form" onSubmit=${make}>
+      <input aria-label="新資料夾的名稱" placeholder="新資料夾的名稱" value=${naming} maxlength="120" ref=${nameBox} onInput=${(e) => setNaming(e.target.value)} />
+      <button class="btn text" type="button" onClick=${() => setNaming(null)}>取消</button>
+      <button class="btn tonal" type="submit" disabled=${busy || !naming.trim()}>新增</button>
+    </form>`}
     ${path && html`<p class="hint tight break">將使用：OneDrive ${path}</p>`}
   <//>`;
 }

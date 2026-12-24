@@ -42,11 +42,16 @@ func (im *Importer) processSidecar(ctx context.Context, it *item) (outcome, erro
 	}
 	out.sha = hex.EncodeToString(h.Sum(nil))
 
-	var albumID int64
-	folder := albumRoot(path.Dir(it.rel))
-	im.db.QueryRowContext(ctx, `SELECT e.album_id FROM import_items i JOIN album_entries e ON e.id = i.entry_id
-		WHERE i.batch_id = ? AND i.role = ? AND json_extract(i.plan, '$.folder') = ? ORDER BY i.id LIMIT 1`,
-		it.batchID, RoleAudio, folder).Scan(&albumID)
+	albumID, _, err := im.collectionAlbum(ctx, it.batchID)
+	if err == nil && albumID == 0 {
+		albumID, err = im.folderAlbum(ctx, it.batchID, albumRoot(path.Dir(it.rel)))
+	}
+	if err == nil && albumID != 0 {
+		albumID, _, err = im.lib.AlbumNow(ctx, albumID)
+	}
+	if err != nil {
+		return out, err
+	}
 	if albumID == 0 {
 		out.state, out.msg = StateSkipped, "no album was imported from this folder"
 		return out, nil

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -80,6 +81,12 @@ func (s *Server) removeAlbums(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"group": g}
 	if req.DeleteTracks {
 		res := s.deleteTracks(r, tracks, true)
+		// What the albums kept besides their songs goes with them, as when one is deleted (review #247).
+		for _, id := range req.Albums {
+			if err := s.lib.LetAlbumFilesGo(context.WithoutCancel(r.Context()), id); err != nil {
+				s.log.Warn("letting go of an album's files", "album", id, "err", err)
+			}
+		}
 		out["deleted"], out["failed"], out["trashed"], out["trash_failed"] = res.Deleted, res.Failed, res.Trashed, res.TrashFailed
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -93,8 +100,10 @@ type deleted struct {
 }
 
 // deleteTracks deletes songs for good, each on its own; onlyLoose leaves songs still on an album.
+// It goes on when the one who asked is gone: the albums are off already, and what is left would be
+// loose songs nobody asked for.
 func (s *Server) deleteTracks(r *http.Request, ids []int64, onlyLoose bool) deleted {
-	ctx := r.Context()
+	ctx := context.WithoutCancel(r.Context())
 	out := deleted{Deleted: []int64{}, Failed: map[string]string{}}
 	var files []string
 	seen := map[int64]bool{}
@@ -105,7 +114,11 @@ func (s *Server) deleteTracks(r *http.Request, ids []int64, onlyLoose bool) dele
 		seen[id] = true
 		if onlyLoose {
 			t, err := s.lib.Track(ctx, id)
-			if err != nil || t == nil || len(t.Entries) > 0 {
+			if err != nil {
+				out.Failed[strconv.FormatInt(id, 10)] = err.Error()
+				continue
+			}
+			if t == nil || len(t.Entries) > 0 {
 				continue // gone, or still on another album
 			}
 		}

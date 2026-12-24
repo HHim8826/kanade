@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -452,3 +455,73 @@ func TestR2EndpointWithItsBucketMigrated(t *testing.T) {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A bucket replaces what a name holds: an upload cut off earlier does not go on under a name another
+// file was kept under since, and two files wanting one name at once are kept under two.
+func TestS3KeepsOthersFiles(t *testing.T) {
+	ctx := context.Background()
+	defer func(w, p int64, b func(int) time.Duration) { s3Whole, s3Part, s3Backoff = w, p, b }(s3Whole, s3Part, s3Backoff)
+	s3Whole, s3Part, s3Backoff = 1000, 300, func(int) time.Duration { return time.Millisecond }
+	fake := storagetest.NewS3(t)
+	s, data := newSet(t)
+	if _, err := addBucket(t, s, fake, "kanade", Managed, fake.SecretKey); err != nil {
+		t.Fatal(err)
+	}
+	dest, err := s.Destination(ctx, "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(name, content string) PutFile {
+		p, sha := file(t, data, name, content)
+		return PutFile{Path: p, Dir: "library/X", Name: "01.flac", Size: int64(len(content)), SHA256: sha, Sessions: &testSessions{}}
+	}
+	a, b := strings.Repeat("A", 2500), strings.Repeat("B", 2600)
+	var failing atomic.Bool
+	failing.Store(true)
+	fake.Fail = func(r *http.Request) int {
+		if failing.Load() && r.URL.Query().Get("partNumber") == "3" {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	}
+	fa := put("a.flac", a)
+	if _, err := dest.Put(ctx, fa); !errors.Is(err, ErrOffline) {
+		t.Fatalf("A cut off: %v", err)
+	}
+	failing.Store(false)
+	refB, err := dest.Put(ctx, put("b.flac", b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refA, err := dest.Put(ctx, fa)
+	if err != nil || refA == refB || read(t, s, refB, 0, -1) != b || read(t, s, refA, 0, -1) != a {
+		t.Fatalf("A at %s (%v), B at %s", refA, err, refB)
+	}
+	if n := fake.Uploads(); n != 0 {
+		t.Errorf("%d uploads left unfinished", n)
+	}
+
+	// At once, small and large.
+	contents := []string{"one", "two, longer", strings.Repeat("C", 1500), strings.Repeat("D", 1600), "one"}
+	refs := make([]string, len(contents))
+	var wg sync.WaitGroup
+	for i, c := range contents {
+		f := put(fmt.Sprintf("at-once-%d", i), c)
+		f.Name = "02.flac"
+		wg.Go(func() {
+			var err error
+			if refs[i], err = dest.Put(ctx, f); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	for i, c := range contents {
+		if got := read(t, s, refs[i], 0, -1); got != c {
+			t.Errorf("%s holds %d bytes, not the %d of file %d", refs[i], len(got), len(c), i)
+		}
+	}
+	if refs[0] != refs[4] {
+		t.Errorf("one file kept twice: %s and %s", refs[0], refs[4])
+	}
+}

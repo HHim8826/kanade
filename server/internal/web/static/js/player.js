@@ -514,7 +514,10 @@ addEventListener('pagehide', () => report(false, true));
 // played yet would be lost: the toast can bring that queue back, where it was (review 2.10).
 // playQueue plays items from index; with autoplay false it only puts them in the queue, paused.
 export function playQueue(items, index = 0, autoplay = true) {
-  if (!items.length || routed('playQueue', { items, index })) return;
+  if (items.length && !routed('playQueue', { items, index })) playHere(items, index, autoplay);
+}
+
+function playHere(items, index, autoplay) {
   const s = player.get();
   const was = s.queue.some((q, i) => i > s.index && q.added)
     && { queue: s.queue, index: s.index, original: s.original, radio: s.radio, at: Math.round(now() * 1000) };
@@ -571,7 +574,8 @@ export async function randomAlbum() {
   }
   if (asked.stale()) return null;
   const held = asked.held();
-  playQueue(a.entries.map((e) => fromEntry(e, a)), 0, !held);
+  // Here, whatever is controlled from here: asked by another device, it is this one's to play.
+  if (a.entries.length) playHere(a.entries.map((e) => fromEntry(e, a)), 0, !held);
   return { id: a.id, title: a.title, held };
 }
 
@@ -713,6 +717,7 @@ function endRadio() {
   const s = player.get();
   const queue = s.queue.filter((q, i) => i <= s.index || !q.auto);
   player.set({ queue, radio: null, radioError: null });
+  if (onward !== null) stopAtEnd(); // a song had ended, waiting for one of them: nothing comes now
 }
 
 // shuffleRest is the rest of a list after first, in random order: without instrumentals and
@@ -1401,7 +1406,7 @@ export function playBookmark(b, anyway = false) {
   const cur = remote ? null : current(); // controlling a device: it plays the bookmark
   if (cur && cur.assetId === item.assetId) {
     seek(b.position_ms / 1000);
-    if (audio.paused) play().catch(() => {});
+    if (stopped()) play().catch(() => {});
     return;
   }
   playQueue([{ ...item, resumeMs: b.position_ms }], 0);

@@ -79,6 +79,24 @@ func (t *Tool) command(ctx context.Context, bin string, args ...string) *exec.Cm
 	return cmd
 }
 
+// ErrNotRun is FFmpeg that could not be started, or was stopped by the system (for want of memory):
+// it says nothing of the file.
+var ErrNotRun = errors.New("FFmpeg could not run")
+
+// failure is why a run of FFmpeg ended with err, with the last line it said.
+func failure(cmd *exec.Cmd, err error, stderr string) error {
+	notRun := cmd.Process == nil
+	if st := cmd.ProcessState; st != nil {
+		ws, ok := st.Sys().(syscall.WaitStatus)
+		notRun = ok && ws.Signaled() && (ws.Signal() == syscall.SIGKILL || ws.Signal() == syscall.SIGTERM) ||
+			filepath.Base(cmd.Path) == "nice" && (st.ExitCode() == 126 || st.ExitCode() == 127) // nice(1) found nothing it can run
+	}
+	if notRun {
+		return fmt.Errorf("%w: %v: %s", ErrNotRun, err, lastLine(stderr))
+	}
+	return fmt.Errorf("%v: %s", err, lastLine(stderr))
+}
+
 func (t *Tool) run(ctx context.Context, args ...string) error { return t.runIn(ctx, nil, args...) }
 
 // Picture makes a JPEG of the picture at src (a scan as a TIFF, a BMP, or one too large to decode in
@@ -99,7 +117,7 @@ func (t *Tool) runIn(ctx context.Context, in io.Reader, args ...string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("ffmpeg: %v: %s", err, lastLine(stderr.String()))
+		return fmt.Errorf("ffmpeg: %w", failure(cmd, err, stderr.String()))
 	}
 	return nil
 }
@@ -375,7 +393,7 @@ func (t *Tool) Loudness(ctx context.Context, path string, in io.Reader) (lufs, p
 		if ctx.Err() != nil {
 			return 0, 0, ctx.Err()
 		}
-		return 0, 0, fmt.Errorf("measuring loudness: %v: %s", err, lastLine(stderr.String()))
+		return 0, 0, fmt.Errorf("measuring loudness: %w", failure(cmd, err, stderr.String()))
 	}
 	return parseLoudness(stderr.String())
 }
@@ -398,7 +416,7 @@ func (t *Tool) PCM(ctx context.Context, path string, in io.Reader, out io.Writer
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("decoding: %v: %s", err, lastLine(stderr.String()))
+		return fmt.Errorf("decoding: %w", failure(cmd, err, stderr.String()))
 	}
 	return nil
 }

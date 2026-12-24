@@ -18,6 +18,7 @@ import (
 	_ "image/jpeg" // icons may be uploaded as JPEG, PNG or WebP
 	"image/png"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -118,7 +119,7 @@ func (s *Store) Icon() string {
 
 // IconFile is one of Files of the uploaded icon, made the first time it is asked for.
 func (s *Store) IconFile(name string) ([]byte, bool) {
-	if s == nil {
+	if s == nil || !slices.Contains(Files, name) { // no picture is read for a name there is none of
 		return nil, false
 	}
 	s.mu.Lock()

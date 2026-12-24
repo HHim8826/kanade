@@ -402,11 +402,14 @@ type Attention struct {
 	Missing       int `json:"missing"`        // files deleted or trashed in Drive (P2-6)
 }
 
+// Attention counts what waits for the user; of the songs, those the list it opens (Tracks) shows: one
+// whose file is missing is among those.
 func (s *Store) Attention(ctx context.Context) (Attention, error) {
 	var a Attention
+	const there = ` AND EXISTS (SELECT 1 FROM track_assets ta JOIN assets x ON x.id = ta.asset_id WHERE ta.track_id = t.id AND x.state = 'verified')`
 	err := s.db.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM tracks t WHERE NOT EXISTS (SELECT 1 FROM album_entries e WHERE e.track_id = t.id)),
-		(SELECT count(*) FROM tracks WHERE artist = ''),
+		(SELECT count(*) FROM tracks t`+trackFilters[NoAlbum]+there+`),
+		(SELECT count(*) FROM tracks t`+trackFilters[NoArtist]+there+`),
 		(SELECT count(*) FROM import_items WHERE state = 'failed'),
 		(SELECT count(*) FROM assets WHERE state = ?)`, AssetMissing).Scan(&a.WithoutAlbum, &a.UnknownArtist, &a.FailedImports, &a.Missing)
 	return a, err

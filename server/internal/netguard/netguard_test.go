@@ -121,3 +121,14 @@ func TestClient(t *testing.T) {
 		t.Fatalf("the proxy was asked %v", asked)
 	}
 }
+
+// A proxy on this machine is let be as a proxy, not as what a link leads to.
+func TestProxyItselfNotFetched(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	t.Setenv("HTTP_PROXY", srv.URL)
+	if resp, err := Client(5 * time.Second).Get(srv.URL + "/admin"); err == nil {
+		resp.Body.Close()
+		t.Errorf("reached: %s", resp.Status)
+	}
+}

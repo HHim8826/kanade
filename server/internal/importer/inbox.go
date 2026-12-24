@@ -18,6 +18,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/gdrive"
 	"github.com/HHim8826/kanade/server/internal/library"
 	"github.com/HHim8826/kanade/server/internal/media"
+	"github.com/HHim8826/kanade/server/internal/names"
 )
 
 // The Drive inbox (decision D6). Files dropped into Kanade/inbox, for example copied there from
@@ -266,7 +267,7 @@ func (im *Importer) tidyInbox(ctx context.Context, batchID int64) error {
 
 // inboxFinal are the item states after which an inbox file needs nothing more.
 var inboxFinal = map[string]bool{StatePublished: true, StateDuplicate: true, StateSkipped: true,
-	StateExcluded: true, StateExpanded: true, StateSplit: true}
+	StateExcluded: true, StateExpanded: true, StateSplit: true, StateDiscarded: true}
 
 // inboxFinished says whether every importable file below an inbox folder has been handled.
 func (im *Importer) inboxFinished(ctx context.Context, df driveFiles, folder string, depth int) (bool, error) {
@@ -330,7 +331,7 @@ func (im *Importer) fetchDrive(ctx context.Context, batchID, itemID int64, drive
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	dst := filepath.Join(dir, path.Base(rel))
+	dst := filepath.Join(dir, names.Distinct(path.Base(rel)))
 	resp, err := df.OpenRange(ctx, driveID, 0, -1)
 	if err != nil {
 		return "", err

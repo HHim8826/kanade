@@ -109,7 +109,10 @@ func (s *Service) setNote(ctx context.Context, r *row, note string) {
 // #28).
 func (s *Service) startRound(ctx context.Context, r *row) error {
 	if r.roundBytes > 0 && r.gid != "" {
-		if err := s.aria.RPC.Call(ctx, "unpause", nil, r.gid); err != nil {
+		if err := s.aria.RPC.Call(ctx, "unpause", nil, r.gid); IsNotFound(err) {
+			s.restartRound(ctx, r) // stopped before it saved its session: as when polled (pollTransfer)
+			return nil
+		} else if err != nil {
 			return err
 		}
 		s.setState(ctx, r.ID, StateDownloading, "")

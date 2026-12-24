@@ -57,7 +57,11 @@ export function describe(r, names = {}) {
 // SmartEditor makes a smart playlist, or changes one (playlist), with a preview of what it picks.
 export function SmartEditor({ playlist, close }) {
   const [name, setName] = useState(playlist ? playlist.name : '');
-  const [r, setR] = useState(() => playlist ? JSON.parse(JSON.stringify(playlist.rules)) : { match: 'all', conditions: [blank('category')], sort: 'random' });
+  const [r, setR] = useState(() => {
+    if (!playlist) return { match: 'all', conditions: [blank('category')], sort: 'random' };
+    const rules = JSON.parse(JSON.stringify(playlist.rules));
+    return { ...rules, conditions: rules.conditions || [] }; // null: made through the API with none
+  });
   const [busy, run] = useRunner();
   const cats = useLoad(() => get('/categories'), []);
   const rules = { ...r, conditions: r.conditions.map(({ field, op, ids, value, n }) => ({ field, op, ids: ids || [], value, n: Number(n) || 0 })) };

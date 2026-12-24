@@ -275,6 +275,7 @@ func (s *Server) deleteAlbum(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]int64{"group": g}
 	if r.URL.Query().Get("tracks") == "1" {
+		ctx := context.WithoutCancel(ctx) // the album is off: its songs go too, whoever asked is gone or not
 		var files []string
 		deleted := 0
 		for _, tid := range tracks {
