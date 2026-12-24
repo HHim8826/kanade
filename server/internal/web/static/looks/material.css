@@ -217,7 +217,7 @@ h1, h2, h3, .title, .btn, .nav, .np-title { font-variation-settings: "ROND" 100;
 .seg > :active { border-radius: 12px; }
 
 /* ---- appearance (settings) ---- */
-.choice:active { border-radius: 10px; }
+
 .swatch.violet { background: conic-gradient(#5a4be0 50%, #ffd8ef 0 75%, #e2deff 0); }
 .swatch.teal { background: conic-gradient(#3fdcbd 50%, #cdeaff 0 75%, #c3f6e6 0); }
 .swatch.rose { background: conic-gradient(#c21f5b 50%, #fad9ff 0 75%, #ffdbe4 0); }
@@ -249,3 +249,51 @@ h1, h2, h3, .title, .btn, .nav, .np-title { font-variation-settings: "ROND" 100;
 .settings-list li:nth-child(3n + 2) .shape { color: var(--tertiary-container); }
 .settings-list li:nth-child(3n) .avatar { color: var(--on-secondary-container); }
 .settings-list li:nth-child(3n) .shape { color: var(--secondary-container); }
+
+/* ---- motion further in (js/arrive.js has what comes and goes) ---- */
+/* What is chosen springs open from its middle, as the navigation's pill does. */
+.tabs :is(a, button), .seg > *, .choice { position: relative; isolation: isolate; }
+.tabs :is(a, button).active, .seg > .on, .choice[aria-checked="true"] { background: none; }
+.tabs .active::before, .seg > .on::before, .choice[aria-checked="true"]::before { content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit;
+  background: var(--chosen); animation: pill var(--fast); }
+.choice[aria-checked="true"]::before { inset: -1px; }
+@keyframes pill { from { opacity: .3; transform: scale(.4, .8); } }
+/* A chosen button is squarer than the others, and one pressed is squarer still. */
+.choice[aria-checked="true"] { border-radius: 14px; }
+.choice:active, .choice[aria-checked="true"]:active { border-radius: 8px; }
+.look-choice { transition: border-radius var(--fast), background-color var(--fade), transform var(--fast); }
+.look-choice[aria-checked="true"] { border-radius: 28px; }
+.look-choice[aria-checked="true"] .look-pic { border-radius: 18px; }
+.look-pic { transition: border-radius var(--fast); }
+.look-choice:active { transform: scale(.96); }
+/* A row pressed rounds off from the block it is in. */
+:is(.tracks, .list) > li:has(> .row:active, .track-main:active), .settings label.toggle-row:active { border-radius: var(--radius-m) !important; }
+.settings-list .row:active .shape { transform: rotate(90deg) scale(.9); }
+.settings-list .avatar .icon { transition: transform var(--fast); }
+.settings-list .row:hover .avatar .icon { transform: scale(1.14); }
+.chips > *, .chip-check { transition: border-radius var(--fast), background-color var(--fade), transform var(--fast); }
+.chips > :active { transform: scale(.95); }
+/* A favourite, a mode or a menu's button just pressed answers. */
+.icon-btn[aria-pressed="true"]:focus .icon { animation: answer 420ms cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes answer { from { transform: scale(.5) rotate(-24deg); } }
+/* Another song: its cover comes in where the last one was. */
+.player-bar .cover.thumb, .np-cover { animation: swap var(--move); }
+@keyframes swap { from { opacity: 0; transform: scale(.82); border-radius: 40%; } }
+/* A menu's rows, one after another. */
+.menu > li { animation: item var(--move) backwards; }
+.menu > li:nth-child(2) { animation-delay: 18ms; } .menu > li:nth-child(3) { animation-delay: 36ms; } .menu > li:nth-child(4) { animation-delay: 54ms; }
+.menu > li:nth-child(5) { animation-delay: 72ms; } .menu > li:nth-child(6) { animation-delay: 90ms; } .menu > li:nth-child(n + 7) { animation-delay: 108ms; }
+@keyframes item { from { opacity: 0; transform: translateY(-10px); } }
+/* What unfolds. */
+details[open] > :not(summary), .task-files, .edit-details { animation: unfold var(--move); }
+@keyframes unfold { from { opacity: 0; transform: translateY(-12px); } }
+.select-bar { animation: arrive var(--move); }
+/* Charts grow out of their base. */
+.col .bar { transform-origin: bottom; animation: grow var(--slow) backwards; }
+.col:nth-child(3n + 2) .bar { animation-delay: 40ms; } .col:nth-child(3n) .bar { animation-delay: 80ms; }
+.rank-bar span { transform-origin: left; animation: stretch var(--slow) backwards; }
+@keyframes grow { from { transform: scaleY(0); } }
+@keyframes stretch { from { transform: scaleX(0); } }
+.heat .heat-cell { transition: transform var(--fast), border-radius var(--fast); }
+.heat .heat-cell:is(:hover, .picked) { transform: scale(1.25); border-radius: 40%; }
+.flying { position: relative; z-index: 3; }

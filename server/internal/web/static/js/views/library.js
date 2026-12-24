@@ -8,6 +8,7 @@ import { useStore } from '../store.js';
 import { usePageTitle } from '../site.js';
 import { control } from '../remote.js';
 import { useLook } from '../theme.js';
+import { Dots } from '../dots.js';
 import { Cover, Empty, ErrorBox, Icon, IconButton, PlayButton, SeekLine, Shape, Spinner, fmtBytes, fmtTime, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
 import { AlbumActions, Categorize, SongActions, editSections } from './batch.js';
 import { CategoriesTab } from './categories.js';
@@ -44,6 +45,7 @@ function NowCard() {
   const on = s.playing || s.buffering;
   return html`<div class=${'card resume-card' + (on ? ' playing' : '')}>
     <${HeroShapes} />
+    <${Dots} on=${s.playing && !s.nowPlayingOpen} />
     <button class="resume-open" onClick=${() => player.set({ nowPlayingOpen: true })} aria-label="開啟正在播放">
       <${Cover} id=${item.coverId} size=${300} className="resume-cover" />
       <span class="resume-text">
@@ -78,6 +80,7 @@ function LastPlayedCard({ item }) {
   const action = !item.finished ? (item.kind === 'spoken' ? '繼續收聽' : '繼續播放') : item.album_id ? '播放下一首' : '重新播放';
   return html`<div class="card resume-card">
     <${HeroShapes} />
+    <${Dots} />
     <${Cover} id=${item.cover_id} size=${300} className="resume-cover" />
     <div class="resume-text">
       <div class="overline">${item.finished ? '上次聽完' : action}</div>

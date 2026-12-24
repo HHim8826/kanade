@@ -1168,6 +1168,149 @@ async function styles(page) {
   ok(c.look === 'classic' && c.on === 'classic' && c.themes && !c.light, `and back to the classic one (${said(c)})`);
 }
 
+// What moves (D16). Neural Expressive: the dots of the home page's card and the light behind the page
+// flow while a song plays, stop with it, and stand still where less motion is asked for. Material: a
+// page's parts come in while its title stays, now playing goes as it came, the keys working at once.
+// In every look a page of settings is blocks with a gap, no lines between them.
+async function motion(page, token) {
+  const album = (await api('GET', '/albums?limit=50', undefined, token)).find((a) => a.title === 'Quiet Rooms');
+  const press = (label) => page.evaluate((l) => document.querySelector(`.player-bar .controls [aria-label="${l}"]`).click(), label);
+  const flow = async () => {
+    const seen = () => page.evaluate(() => {
+      const c = document.querySelector('.resume-card canvas.dots');
+      return { dots: c.toDataURL(), drawn: [...c.getContext('2d').getImageData(0, 0, c.width, c.height).data].some((v) => v), light: [...document.querySelectorAll('.shell-light i')].map((i) => new DOMMatrix(getComputedStyle(i).transform).e) };
+    });
+    const a = await seen();
+    await sleep(1000);
+    const b = await seen();
+    return { drawn: a.drawn, dots: a.dots !== b.dots, light: Math.max(...a.light.map((x, i) => Math.abs(x - b.light[i]))) };
+  };
+  await look(page, 'violet', 'dark', 'neural');
+  await at(page, 'album/' + album.id);
+  await page.evaluate(() => [...document.querySelectorAll('.album-head .btn')].find((b) => b.textContent.includes('播放')).click());
+  await page.waitForSelector('.player-bar.playing');
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.waitForSelector('.resume-card canvas.dots');
+  await sleep(800);
+  const on = await flow();
+  ok(on.drawn && on.dots && on.light > 4, `the dots and the light flow while a song plays (light ${on.light.toFixed(1)}px in a second)`);
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  await sleep(300);
+  const calm = await flow();
+  ok(calm.drawn && !calm.dots && !calm.light, 'they stand still where less motion is asked for');
+  await page.emulateMediaFeatures([]);
+  await sleep(300);
+  await press('暫停');
+  await sleep(500);
+  const off = await flow();
+  ok(off.drawn && !off.dots && !off.light, 'and with the song paused');
+
+  await look(page, 'violet', 'dark', 'material');
+  await at(page, 'library/albums');
+  const came = await page.evaluate(async (id) => {
+    const tops = new Set();
+    let moving = 0;
+    document.querySelector(`main a[href$="album/${id}"]`).click();
+    const t0 = performance.now();
+    while (performance.now() - t0 < 1500) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const parts = document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.animationName && !a.transitionProperty);
+      moving = Math.max(moving, parts.length);
+    }
+    document.querySelector('.nav a[href$="settings"]').click();
+    const t1 = performance.now();
+    while (performance.now() - t1 < 900) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const h = document.querySelector('main h1.page-title');
+      if (h) tops.add(Math.round(h.getBoundingClientRect().top));
+    }
+    return { moving, tops: [...tops], left: document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.animationName && !a.transitionProperty && a.playState === 'running').length };
+  }, album.id);
+  ok(came.moving >= 3 && came.tops.length === 1 && came.left === 0, `a page's parts come in one after another, its title in place (${came.moving} at once, title at ${came.tops})`);
+  await page.click('.player-bar .now');
+  await page.waitForSelector('.now-playing');
+  await sleep(700);
+  await page.keyboard.press('Escape');
+  const going = await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(!!document.querySelector('.leaving .now-playing'))))));
+  await sleep(500);
+  ok(going && await page.evaluate(() => !document.querySelector('.leaving, .now-playing')), 'now playing goes as it came, and is gone');
+
+  const lines = [];
+  for (const style of ['classic', 'material', 'neural']) {
+    await look(page, 'violet', 'dark', style);
+    for (const s of ['playback', 'look', 'linked', 'storage', 'service']) {
+      await at(page, 'settings?s=' + s);
+      lines.push(...await page.evaluate((what) => [...document.querySelectorAll('.settings .card.pad:not(.store-row) > *, .settings .effects > *, .settings .sub-toggles > *, .settings .discord-link > *')]
+        .filter((e) => { const c = getComputedStyle(e); return e.getClientRects().length && ['Top', 'Bottom'].some((x) => parseFloat(c[`border${x}Width`]) > 0 && c[`border${x}Style`] !== 'none') && !e.matches('button, input, select'); })
+        .map((e) => `${what}: ${e.className}`), `${style} ${s}`));
+    }
+  }
+  ok(lines.length === 0, 'settings are blocks, without lines between them' + lines.slice(0, 6).map((x) => '\n       ' + x).join(''));
+  await look(page, 'violet', 'light');
+  await at(page, '');
+}
+
+// With PICTURES set to a folder, what the looks are like: the home page as it flows, the settings, and
+// a page of Material's halfway in. CI keeps them with the run, to look at.
+async function pictures(page, token) {
+  const dir = process.env.PICTURES;
+  if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  const take = (name) => page.screenshot({ path: path.join(dir, name + '.png') });
+  const album = (await api('GET', '/albums?limit=50', undefined, token)).find((a) => a.title === 'Quiet Rooms');
+  const play = async () => {
+    await at(page, 'album/' + album.id);
+    await page.evaluate(() => [...document.querySelectorAll('.album-head .btn')].find((b) => b.textContent.includes('播放')).click());
+    await page.waitForSelector('.player-bar.playing');
+    await page.evaluate(() => { location.hash = '#/'; });
+    await sleep(1200);
+  };
+  for (const mode of ['dark', 'light']) {
+    await look(page, 'violet', mode, 'neural');
+    await play();
+    for (const n of [1, 2, 3]) {
+      await take(`neural-home-${mode}-${n}`);
+      await sleep(1500);
+    }
+  }
+  for (const style of ['classic', 'material', 'neural']) {
+    await look(page, 'violet', 'dark', style);
+    for (const s of ['', '?s=look', '?s=playback', '?s=linked', '?s=service', '?s=storage']) {
+      await at(page, 'settings' + s);
+      await take(`${style}-settings${s.replace('?s=', '-')}`);
+    }
+  }
+  await page.setViewport({ width: 390, height: 844 });
+  for (const style of ['material', 'neural']) {
+    await look(page, 'violet', 'light', style);
+    await at(page, 'settings?s=playback');
+    await take(`${style}-settings-phone`);
+  }
+  await page.setViewport({ width: 1280, height: 900 });
+  await look(page, 'violet', 'dark', 'material');
+  for (const [name, from, to] of [['album', 'library/albums', 'album/' + album.id], ['settings', 'settings', 'settings?s=playback'], ['stats', 'me/playlists', 'me/stats']]) {
+    await at(page, from);
+    await page.evaluate(async (h) => {
+      const link = document.querySelector(`main a[href="#/${h}"]`);
+      if (link) link.click();
+      else location.hash = '#/' + h;
+      const moving = () => document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.transitionProperty);
+      const t0 = performance.now();
+      while (moving().length < 4 && performance.now() - t0 < 2000) await new Promise((r) => requestAnimationFrame(r));
+      for (const a of moving()) {
+        a.pause();
+        a.currentTime = 170;
+      }
+    }, to);
+    await take(`material-${name}-coming`);
+    await page.evaluate(() => document.getAnimations().forEach((a) => a.play()));
+    await sleep(900);
+    await take(`material-${name}`);
+  }
+  await look(page, 'violet', 'light');
+  await at(page, '');
+}
+
 // The colours read from a cover (js/tint.js): none from black, white or gray; from any other, however
 // strong or mixed, numbers in range, with the play button's going the way the cover goes.
 async function covers(page) {
@@ -1477,6 +1620,8 @@ const parts = {
     await vocals(page, token);
     await tips(page);
     await styles(page);
+    await motion(page, token);
+    await pictures(page, token);
     await covers(page);
     await songInfo(page, token);
     await lateAnswers(page, token);

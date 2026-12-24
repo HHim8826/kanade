@@ -95,6 +95,16 @@ jobs:
       - name: Pages (the runner's Chrome)
         working-directory: server/scripts/webtest
         run: node run.mjs ${{ matrix.part }}
+        env:
+          PICTURES: ${{ matrix.part == 'basics' && '/tmp/pictures' || '' }}
+      - name: What it looks like
+        if: always() && matrix.part == 'basics'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures
+          path: /tmp/pictures
+          if-no-files-found: ignore
+          retention-days: 7
 
   scripts:
     name: Scripts and workflows

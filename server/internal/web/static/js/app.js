@@ -5,6 +5,7 @@ import { loadFavorites } from './actions.js';
 import { player, resetPlayer, restoreSession } from './player.js';
 import { checkPresence, stopPresence } from './presence.js';
 import { control, startRemote, stopRemote } from './remote.js';
+import './arrive.js';
 import './scrollbars.js';
 import './shortcuts.js';
 import { loadPlaces } from './places.js';

@@ -549,15 +549,26 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .toggle-row:not(label) { cursor: auto; } /* a row with a button, not a switch */
 /* Switches that refine the one above them (shuffling only sung songs: which others too). */
 .sub-toggles { margin: -8px 0 8px 4px; padding-left: 16px; border-left: 2px solid var(--outline-variant); }
-/* Settings, titles only (D15): a faint line between one setting and the next, so that they do not
-   run together (Leo, 2026-12-12). A setting is a switch's row, a field, a grid of fields, or a
-   .setting: a label with its choices. */
-.settings { --row-line: color-mix(in srgb, var(--on-surface) 10%, transparent); }
-.settings :is(.card.pad:not(.store-row), .effects, .sub-toggles) > .toggle-row { padding: 12px 0; }
-.settings :is(.card.pad:not(.store-row), .effects, .sub-toggles) > * + :is(.toggle-row, .setting, .field, .form-grid) {
-  border-top: 1px solid var(--row-line); padding-top: 12px; }
-.settings .setting > .choices { margin-bottom: 12px; }
-.settings .effects > .divider { display: none; } /* the equalizer's row has the line */
+/* Settings, titles only (D15). A page's settings are blocks with a gap between them, as the list of
+   pages is (Leo, 2026-12-24: no faint lines). A setting is a switch's row, a field, a grid of
+   fields, or a .setting (a label with its choices); what follows one that is none of these (its
+   buttons, a note) is in its block. */
+.settings { --tile: var(--item, var(--surface-container-low)); --tile-in: var(--radius-xs, 4px); }
+.settings :is(.card.pad:not(.store-row):has(> :is(.toggle-row, .setting, .field, .form-grid, .settings-form, .app-setup, .discord-link)), .effects, .discord-link),
+.settings .card.pad:has(> .effects) { display: flex; flex-direction: column; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.settings :is(.card.pad:not(.store-row):has(> :is(.toggle-row, .setting, .field, .form-grid, .settings-form, .app-setup, .discord-link)), .effects, .discord-link) > :not(.effects, .discord-link, .error-box, .spinner) { margin: 0; padding: 0 20px 14px; background: var(--tile); transition: background-color .2s, border-radius var(--move, .2s); }
+.settings :is(.card.pad:not(.store-row):has(> :is(.toggle-row, .setting, .field, .form-grid, .settings-form, .app-setup, .discord-link)), .effects, .discord-link) > :is(:first-child, .toggle-row, .setting, .field, .form-grid, .settings-form, .app-setup) { padding-top: 14px; }
+.settings :is(.card.pad:not(.store-row):has(> :is(.toggle-row, .setting, .field, .form-grid, .settings-form, .app-setup, .discord-link)), .effects, .discord-link) > :is(.toggle-row, .setting, .field, .form-grid, .settings-form, .app-setup, .discord-link):not(:first-child) { margin-top: 2px; border-top: 0; border-top-left-radius: var(--tile-in); border-top-right-radius: var(--tile-in); }
+.settings :is(.card.pad:not(.store-row):has(> :is(.toggle-row, .setting, .field, .form-grid, .settings-form, .app-setup, .discord-link)), .effects, .discord-link) > :has(+ :is(.toggle-row, .setting, .field, .form-grid, .settings-form, .app-setup, .discord-link)) { border-bottom-left-radius: var(--tile-in); border-bottom-right-radius: var(--tile-in); }
+.settings :is(.card.pad:not(.store-row):has(> :is(.toggle-row, .setting, .field, .form-grid, .settings-form, .app-setup, .discord-link)), .effects, .discord-link) > :first-child { border-top-left-radius: var(--radius-m); border-top-right-radius: var(--radius-m); }
+.settings :is(.card.pad:not(.store-row):has(> :is(.toggle-row, .setting, .field, .form-grid, .settings-form, .app-setup, .discord-link)), .effects, .discord-link) > :last-child { border-bottom-left-radius: var(--radius-m); border-bottom-right-radius: var(--radius-m); }
+@media (hover: hover) { .settings label.toggle-row:hover { --tile: var(--item-on, var(--surface-container)); } }
+.settings .setting > .choices { margin-bottom: 2px; }
+.settings .form-grid > .field { margin-bottom: 8px; }
+.settings .sub-toggles { border: 0; }
+.settings .sub-toggles > .toggle-row { padding: 8px 0 8px 20px; background: none; }
+.settings .effects > .divider { display: none; }
+.settings .card.pad:not(.store-row) > .discord-link:not(:first-child) > :first-child { border-top-left-radius: var(--tile-in) !important; border-top-right-radius: var(--tile-in) !important; }
 /* Storage locations (#99): a card each. */
 .store-head { display: flex; align-items: center; gap: 12px; width: 100%; }
 .store-row:not(.open) { padding-top: 12px; padding-bottom: 12px; }
@@ -754,6 +765,10 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .bm-time { flex: none; min-width: 52px; font-variant-numeric: tabular-nums; color: var(--primary); font-weight: 600; }
 .np-bookmarks { padding: 8px 0; }
 
+/* A layer on its way out (js/arrive.js): seen a moment more, nothing to use. */
+.leaving, .leaving * { pointer-events: none !important; }
+.leaving :is(.now-playing, .dialog, .menu) { animation: none; }
+
 /* Smart playlists (review #96) */
 .rule-match { display: flex; align-items: center; gap: 12px; margin: 12px 0 8px; }
 .rules { list-style: none; padding: 0; margin: 4px 0; }
@@ -814,7 +829,6 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .work-uses .note { flex: 1 1 180px; min-width: 0; }
 @media (max-width: 600px) { .candidate-detail { padding-left: 8px; } .work-search .btn { padding: 0 12px; } }
 /* Discord's status (review #135) */
-.discord-settings .discord-link { border-top: 1px solid var(--outline-variant); margin-top: 12px; padding-top: 8px; }
 .discord-settings select { font: inherit; color: var(--on-surface); background: var(--surface); border: 1px solid var(--outline);
   border-radius: var(--radius-s); padding: 6px 8px; max-width: 100%; }
 .app-setup { margin: 12px 0 4px; }

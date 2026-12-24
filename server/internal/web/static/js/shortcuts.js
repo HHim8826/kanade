@@ -62,11 +62,14 @@ function ownKey(el, key) {
   return false;
 }
 
+// A dialog, a menu or a cover is open (one on its way out, js/arrive.js, is not).
+const layerOpen = () => !!document.querySelector(':is(.scrim, .menu-scrim, .cover-view):not(.leaving *)');
+
 addEventListener('keydown', (e) => {
   // / and Ctrl+K (⌘K) go to the search, from anywhere; Ctrl+K also while typing (review 2.8).
   const ctrlK = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
   if (ctrlK || (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey)) {
-    if (e.defaultPrevented || e.isComposing || document.querySelector('.scrim, .menu-scrim, .cover-view')) return;
+    if (e.defaultPrevented || e.isComposing || layerOpen()) return;
     if (!ctrlK && ownKey(document.activeElement, e.key)) return;
     e.preventDefault();
     if (player.get().nowPlayingOpen) player.set({ nowPlayingOpen: false });
@@ -74,7 +77,7 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-  if (document.querySelector('.scrim, .menu-scrim, .cover-view')) return;
+  if (layerOpen()) return;
   if (ownKey(document.activeElement, e.key)) return;
   // Controlling another device (review #138), the keys control it.
   const s = player.get(), playing = !!current() || !!control.get().target, here = inPlayer(document.activeElement, s);
