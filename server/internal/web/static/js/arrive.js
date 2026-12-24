@@ -33,9 +33,9 @@ const done = new WeakSet();
 
 function* parts(el) {
   for (const c of el.children) {
-    if (c.matches(STILL) || c.querySelector('.flying')) continue;
+    if (c.matches(STILL)) continue;
     if (c.matches(INTO) || c.matches(ROWS)) yield* parts(c);
-    else yield c;
+    else if (!c.querySelector('.flying')) yield c; // what holds the cover on its way would take it along
   }
 }
 
