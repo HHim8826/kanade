@@ -792,10 +792,11 @@ async function yearPicture(page, token) {
   const made = () => page.waitForSelector('.year-card img', { timeout: 10000 }).then(() => page.evaluate(async () => {
     const i = document.querySelector('.year-card img'), a = document.querySelector('.dialog a[download]');
     await i.decode();
-    const bytes = new Uint8Array(await (await fetch(i.src)).arrayBuffer());
-    let s = '';
-    for (const b of bytes) s += String.fromCharCode(b);
-    return { size: `${i.naturalWidth}x${i.naturalHeight}`, alt: i.alt, name: a.download, same: a.href === i.src, png: btoa(s) };
+    const c = document.createElement('canvas'); // the page may not fetch a blob
+    c.width = i.naturalWidth;
+    c.height = i.naturalHeight;
+    c.getContext('2d').drawImage(i, 0, 0);
+    return { size: `${i.naturalWidth}x${i.naturalHeight}`, alt: i.alt, name: a.download, same: a.href === i.src, png: c.toDataURL('image/png').split(',')[1] };
   }));
   for (const style of ['classic', 'material', 'neural']) {
     await look(page, 'violet', 'dark', style);
