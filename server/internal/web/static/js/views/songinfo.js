@@ -9,8 +9,7 @@ import { useNames } from './works.js';
 
 // A song's info card: everything known of it and done with it, in one place — how it counts for
 // shuffling (its voice), what it is and where it is filed, its files and how they came, what of it
-// is kept to play at once, and its plays. Opened from a song's menu, or turned over on the player's
-// cover.
+// is kept to play at once, and its plays. Opened from a song's menu, or the player's.
 
 export function songInfo(item) {
   showDialog((close) => html`<${Dialog} title=${`歌曲資訊：${item.title}`} onClose=${close} wide
@@ -32,7 +31,7 @@ const LYRICS = { embedded: '音檔內嵌', lrc: '一起匯入的 LRC 檔', manua
 const STATES = { verified: '', missing: '在原位置找不到', uploading: '上傳中' };
 
 // SongInfo loads and shows song trackId's info; onAway is called before a link leaves for another page.
-export function SongInfo({ trackId, onAway }) {
+function SongInfo({ trackId, onAway }) {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState(null);
   const [n, setN] = useState(0);

@@ -129,6 +129,7 @@ func waitFor(t *testing.T, what string, timeout time.Duration, cond func() bool)
 }
 
 func TestTorrentToLibrary(t *testing.T) {
+	t.Parallel()
 	bin := aria2Path(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -261,6 +262,7 @@ func TestSuggestRules(t *testing.T) {
 // Found in the real end-to-end run: a task waiting for file selection must survive an aria2
 // restart with its GID, so that selecting files afterwards still works.
 func TestSelectionSurvivesAria2Restart(t *testing.T) {
+	t.Parallel()
 	bin := aria2Path(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -315,6 +317,7 @@ func TestSelectionSurvivesAria2Restart(t *testing.T) {
 }
 
 func TestAutoSelectTakesSuggestedFiles(t *testing.T) {
+	t.Parallel()
 	bin := aria2Path(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -409,6 +412,7 @@ func TestDiskPauseWriteFailure(t *testing.T) {
 // A selection larger than the staging budget downloads in rounds: each is fetched, imported and
 // cleared before the next; a file larger than the whole budget gets a round of its own (review #28).
 func TestLargeSelectionDownloadsInRounds(t *testing.T) {
+	t.Parallel()
 	bin := aria2Path(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

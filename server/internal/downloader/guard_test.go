@@ -16,9 +16,12 @@ import (
 	"github.com/HHim8826/kanade/server/internal/netguard"
 )
 
-// The tests' web servers are on this machine, which links from outside may not reach.
+// The tests' web servers are on this machine, which links from outside may not reach. The downloads
+// are looked at more often than the program does, and those that start an aria2 run side by side:
+// they mostly wait for it.
 func TestMain(m *testing.M) {
 	web = http.DefaultClient
+	pollEvery, importRetry = 200*time.Millisecond, 300*time.Millisecond
 	os.Exit(m.Run())
 }
 
@@ -44,6 +47,7 @@ func TestLinksStayOffThisMachine(t *testing.T) {
 // checked cannot send it on to this machine by a redirect (review T1). A file it may reach still
 // downloads.
 func TestDirectRedirectKeptOff(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	hit := false
 	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

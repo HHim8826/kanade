@@ -295,7 +295,7 @@ function Period({ q, today, rev }) {
         <input type="date" value=${custom.to} max=${today} aria-label="結束日期" onChange=${(e) => setCustom({ ...custom, to: e.target.value })} /></span>`}
     </div>
     ${bad ? html`<p class="hint warn-text">期間要從開始到結束，最長 400 天。</p>` : html`
-      ${ready ? html`<${PeriodSummary} data=${sum} /><${Trends} data=${trends} />` : html`<${Spinner} />`}
+      ${ready ? html`<${PeriodSummary} data=${sum} /><${Trends} data=${trends} />` : html`<div class="stats-wait"><${Spinner} /></div>`}
       <${Rankings} rq=${rq} rev=${rev} hold=${!ready} />`}
   </section>`;
 }

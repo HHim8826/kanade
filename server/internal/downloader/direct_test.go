@@ -115,11 +115,16 @@ func zipOf(t *testing.T, files map[string][]byte) []byte {
 // files cleared once the library has them; nothing is seeded. The name is the server's, and a link
 // already downloading is not added twice.
 func TestDirectDownloadToLibrary(t *testing.T) {
+	t.Parallel()
 	ctx, e := newDirectEnv(t)
 	album := zipOf(t, map[string][]byte{"Album/01 tone.flac": testdata(t, "tone.flac"), "Album/02 tone.mp3": testdata(t, "tone-cbr.mp3")})
 	song := testdata(t, "tone.ogg")
 	mux := http.NewServeMux()
+	asked := make(chan struct{}) // the same link asked for again: aria2 has the file only then
 	mux.HandleFunc("/files/album.zip", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.UserAgent(), "aria2") {
+			<-asked
+		}
 		http.ServeContent(w, r, "album.zip", time.Time{}, bytes.NewReader(album))
 	})
 	mux.HandleFunc("/get", func(w http.ResponseWriter, r *http.Request) { // a name only the server gives
@@ -138,7 +143,9 @@ func TestDirectDownloadToLibrary(t *testing.T) {
 		len(v.Files) != 1 || !v.Files[0].Selected || (v.State != StateQueued && v.State != StateDownloading) {
 		t.Fatalf("added: %+v", v)
 	}
-	if _, err := e.svc.Add(ctx, web.URL+"/files/album.zip", nil, false); err == nil || !strings.Contains(err.Error(), "already download") {
+	_, err = e.svc.Add(ctx, web.URL+"/files/album.zip", nil, false)
+	close(asked)
+	if err == nil || !strings.Contains(err.Error(), "already download") {
 		t.Fatalf("the same link again: %v", err)
 	}
 	v := e.imported(t, ctx, id)
@@ -166,6 +173,7 @@ func TestDirectDownloadToLibrary(t *testing.T) {
 // What a web link gives decides what is added: a .torrent stays a torrent download; a web page, a
 // file Kanade does not import, or one of unknown size is refused with why, and nothing is recorded.
 func TestDirectLinksRefused(t *testing.T) {
+	t.Parallel()
 	ctx, e := newDirectEnv(t)
 	content := filepath.Join(t.TempDir(), "web")
 	os.MkdirAll(filepath.Join(content, "Album"), 0o755)
@@ -235,6 +243,7 @@ func (s slowReader) Read(p []byte) (int, error) { // about 160 KB/s
 // A direct download whose aria2 task is lost (a restart before aria2 saved its session) is added
 // again from its link and continues from what it had; one that failed is retried the same way.
 func TestDirectDownloadComesBack(t *testing.T) {
+	t.Parallel()
 	ctx, e := newDirectEnv(t)
 	filler := make([]byte, 2<<20)
 	rand.Read(filler)

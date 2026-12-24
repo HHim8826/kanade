@@ -32,6 +32,7 @@ func noisePNG(t *testing.T, n int) string {
 
 // An album's scans that land in a round of their own, after the album's, go into its gallery.
 func TestScansInARoundOfTheirOwn(t *testing.T) {
+	t.Parallel()
 	r := newRigWith(t, 105_000, map[string]string{"A/A Scans/back.png": noisePNG(t, 183)}, true)
 	id := r.add(t, nil)
 	waitFor(t, "every round", 90*time.Second, func() bool {
@@ -72,8 +73,7 @@ func TestPlanRoundMusicFirst(t *testing.T) {
 
 // A file fetched again while the import that lost it is busy with another is imported once it is not.
 func TestFetchedAgainWhileBusy(t *testing.T) {
-	defer func(d time.Duration) { importRetry = d }(importRetry)
-	importRetry = 300 * time.Millisecond
+	t.Parallel()
 	r := newRigWith(t, 10<<20, nil, false)
 	id := r.add(t, nil)
 	var first int64

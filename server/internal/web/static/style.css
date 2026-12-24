@@ -413,12 +413,6 @@ code { font-family: ui-monospace, monospace; font-size: .92em; }
 .np-title-row { display: flex; align-items: flex-start; gap: 8px; }
 .np-main { display: flex; flex-direction: column; align-items: center; gap: 24px; max-width: 960px; margin: 0 auto; }
 .np-cover { width: min(420px, 82vw); aspect-ratio: 1; border-radius: var(--radius-l); box-shadow: 0 8px 32px rgb(0 0 0 / .25); }
-/* the cover turns over to the song's info card (its ⓘ), the same size */
-.np-face { position: relative; flex: none; }
-.np-flip { position: absolute; right: 10px; bottom: 10px; background: rgb(0 0 0 / .5); color: #fff; }
-.np-flip:hover { background: rgb(0 0 0 / .65); }
-.np-info-card { display: block; overflow: auto; overscroll-behavior: contain; box-sizing: border-box; padding: 16px 16px 56px;
-  background: var(--surface-container-high); text-align: left; }
 .song-info section + section { margin-top: 14px; }
 .song-info h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; color: var(--primary); }
 .song-info .facts { grid-template-columns: 7em minmax(0, 1fr); margin: 4px 0; font-size: 13px; } /* the labels in one column across the sections */
@@ -963,6 +957,7 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .stats { --cell: 12px; }
 .filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 16px; }
 .filter-row h3 { margin: 0; }
+.stats-wait { min-height: 520px; } /* about what comes: what is below stays out of view (nothing heard yet, it was not) */
 .stats-section { margin: 32px 0; }
 .stats-section .section-head { display: flex; align-items: center; gap: 4px; }
 .stats-section .year { font-weight: 600; min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; }

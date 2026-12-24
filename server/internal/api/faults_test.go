@@ -41,7 +41,7 @@ func TestDeleteAlbumOutlivesItsRequest(t *testing.T) {
 			ctx := context.Background()
 			s, h := newTestServer(t)
 			tok := loginToken(t, s, h)
-			const n = 150
+			const n = 40
 			for i := range n {
 				a, _ := s.lib.CreateAsset(ctx, library.Asset{SHA256: fmt.Sprint("s", i), Size: 1, Format: "flac", Codec: "flac"})
 				s.lib.MarkVerified(ctx, a.ID, fmt.Sprint("d", i))

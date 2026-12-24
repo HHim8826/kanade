@@ -19,9 +19,12 @@ import (
 	"github.com/HHim8826/kanade/server/internal/staging"
 )
 
+// pollEvery is how often the downloads are looked at; tests look more often.
+var pollEvery = 2 * time.Second
+
 // Run advances downloads every two seconds, or sooner when an API call pokes it.
 func (s *Service) Run(ctx context.Context) {
-	t := time.NewTicker(2 * time.Second)
+	t := time.NewTicker(pollEvery)
 	defer t.Stop()
 	secured := false
 	for {

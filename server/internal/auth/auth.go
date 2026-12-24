@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -45,8 +46,17 @@ const (
 	SessionLifetime = 90 * 24 * time.Hour
 )
 
+// hashCost is how much work a password's hash is to make and to check. In a test binary it is the
+// least there is: under the race detector the real one takes seconds, in nearly every test of the API.
+func hashCost() int {
+	if testing.Testing() {
+		return bcrypt.MinCost
+	}
+	return bcrypt.DefaultCost
+}
+
 var dummyHash = sync.OnceValue(func() []byte {
-	h, _ := bcrypt.GenerateFromPassword([]byte("timing-equalizer"), bcrypt.DefaultCost)
+	h, _ := bcrypt.GenerateFromPassword([]byte("timing-equalizer"), hashCost())
 	return h
 })
 
@@ -134,7 +144,7 @@ func (s *Service) CreateUser(ctx context.Context, username, password string, onl
 	if len(password) < minPasswordLen {
 		return ErrShortPassword
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), hashCost())
 	if err != nil {
 		return err
 	}
@@ -177,7 +187,7 @@ func (s *Service) setPassword(ctx context.Context, id int64, was, password strin
 	if len(password) < minPasswordLen {
 		return ErrShortPassword
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), hashCost())
 	if err != nil {
 		return err
 	}

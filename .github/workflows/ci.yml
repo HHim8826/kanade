@@ -1,11 +1,14 @@
 # Checks every push to main and every pull request; a release runs it (workflow_call) on a commit
 # it has not passed on yet.
-#   go:      gofmt, go vet, and the tests with the race detector, with aria2 and FFmpeg installed
-#            so the download and conversion tests run instead of skipping
+#   go:      the tests with the race detector, with aria2 and FFmpeg installed so the download and
+#            conversion tests run instead of skipping
 #   web:     the web client (no build step): modules parse, imports exist and are used
 #   browser: the web client in Chrome on a demo library made with FFmpeg: no script errors, no
-#            axe-core violations in a light and a dark look, the keyboard, the credits pages
-#   scripts: the install and release scripts (shellcheck) and the workflows (actionlint)
+#            axe-core violations in a light and a dark look, the keyboard, the credits pages; its
+#            parts (run.mjs) are jobs side by side, as most of their time is waiting for pages
+#   scripts: gofmt, go vet, the install and release scripts (shellcheck) and the workflows (actionlint)
+# The Go cache is kept under a hash of a file: go.sum for the race detector's packages (go), go.mod
+# for the plain ones (browser, scripts), so that neither is saved in place of the other.
 # Actions are pinned to commits, their versions beside them; Dependabot proposes newer ones (review #263).
 
 name: CI
@@ -42,19 +45,6 @@ jobs:
       - name: aria2 and FFmpeg for the tests
         run: sudo apt-get update -qq && sudo apt-get install -y -qq aria2 ffmpeg
 
-      - name: gofmt
-        working-directory: server
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "::error::not gofmt-ed: $unformatted"
-            exit 1
-          fi
-
-      - name: go vet
-        working-directory: server
-        run: go vet ./...
-
       - name: Tests (race detector)
         working-directory: server
         env:
@@ -74,8 +64,12 @@ jobs:
       - run: node server/scripts/check-web.mjs
 
   browser:
-    name: Web client in a browser
+    name: Web client in a browser (${{ matrix.part }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [basics, flows, pages, still-wide, still-narrow, axe]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,7 +77,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
+          cache-dependency-path: server/go.mod
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -92,9 +86,15 @@ jobs:
       - name: puppeteer-core and axe-core
         working-directory: server/scripts/webtest
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Pages, accessibility and keyboard (the runner's Chrome)
+      - name: Every part of the test is a job here
+        if: matrix.part == 'basics'
         working-directory: server/scripts/webtest
-        run: node run.mjs
+        run: |
+          diff <(node run.mjs parts | sort) \
+            <(grep -oP '^ +part: \[\K[^]]+' "$GITHUB_WORKSPACE/.github/workflows/ci.yml" | tr -d ' ' | tr ',' '\n' | sort)
+      - name: Pages (the runner's Chrome)
+        working-directory: server/scripts/webtest
+        run: node run.mjs ${{ matrix.part }}
 
   scripts:
     name: Scripts and workflows
@@ -110,7 +110,22 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: server/go.mod
-          cache: false
+          cache-dependency-path: server/go.mod
+
+      - name: gofmt
+        working-directory: server
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::not gofmt-ed: $unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        working-directory: server
+        env:
+          CGO_ENABLED: 0 # as the browser jobs build: one cache does for both
+        run: go vet ./...
 
       - name: actionlint
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12

@@ -90,7 +90,7 @@ func newRigWith(t *testing.T, budget int64, extra map[string]string, runImporter
 	go func() { aria.Run(ctx); close(ariaDone) }()
 	t.Cleanup(func() { cancel(); <-ariaDone; web.Close(); links.Close(); r.d.Close() })
 	go r.svc.Run(ctx)
-	waitFor(t, "aria2", 10*time.Second, aria.Ready)
+	waitFor(t, "aria2", 60*time.Second, aria.Ready)
 	return r
 }
 
@@ -132,6 +132,7 @@ func (r *rig) tracks(t *testing.T) int {
 // A download from before task.torrent has only the copy aria2 saved under the SHA-1 of the whole
 // file; later rounds find it by its info hash (review #49).
 func TestLegacyTaskFindsAria2Torrent(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, 105_000)
 	id := r.add(t, func(id int64) {
 		dir := filepath.Join(r.tmp, "downloads", fmt.Sprint(id))
@@ -157,6 +158,7 @@ func TestLegacyTaskFindsAria2Torrent(t *testing.T) {
 // round's songs stay, and a retry fetches the torrent from its link and finishes, without importing
 // the first round again (review #49, #50).
 func TestFailedRoundKeepsDataAndRetries(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, 105_000)
 	r.serve.Store(false)
 	id := r.add(t, func(id int64) {
@@ -170,7 +172,7 @@ func TestFailedRoundKeepsDataAndRetries(t *testing.T) {
 		v, _ = r.svc.Get(r.ctx, id)
 		return v.State == StateFailed
 	})
-	time.Sleep(3 * time.Second) // a few more polls: nothing may be cleaned up
+	time.Sleep(5 * pollEvery) // a few more polls: nothing may be cleaned up
 	v, _ = r.svc.Get(r.ctx, id)
 	dir := filepath.Join(r.tmp, "downloads", fmt.Sprint(id))
 	first := r.tracks(t) // folder A, and C when it fits beside it
@@ -213,8 +215,7 @@ func TestFailedRoundKeepsDataAndRetries(t *testing.T) {
 // When the import cannot be set up, nothing moves on and nothing is removed; the hand-over is
 // tried again and the download finishes (review #43): a middle round, then the last.
 func TestImportAdmissionFailureKeepsDownload(t *testing.T) {
-	defer func(d time.Duration) { importRetry = d }(importRetry)
-	importRetry = 200 * time.Millisecond
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		budget int64
@@ -227,7 +228,7 @@ func TestImportAdmissionFailureKeepsDownload(t *testing.T) {
 				v, _ := r.svc.Get(r.ctx, id)
 				return v.Error != ""
 			})
-			time.Sleep(3 * time.Second)
+			time.Sleep(5 * pollEvery)
 			v, _ := r.svc.Get(r.ctx, id)
 			if v.State != StateDownloading || v.FilesRemoved || v.ImportBatchID != 0 {
 				t.Fatalf("moved on without an import: %s removed %v batch %d", v.State, v.FilesRemoved, v.ImportBatchID)
@@ -250,6 +251,7 @@ func TestImportAdmissionFailureKeepsDownload(t *testing.T) {
 // round, a later round may have written part of them back (its pieces reach into them): they are
 // fetched again all the same, checked against the torrent.
 func TestLostFilesFetchedAgain(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		budget int64
@@ -314,9 +316,7 @@ func TestLostFilesFetchedAgain(t *testing.T) {
 // queue: a hand-over that fails is done again later, and a service started afresh (a restart) does
 // it too; the user does not have to retry again (review #66).
 func TestFetchedAgainSurvivesFailedHandOver(t *testing.T) {
-	old := importRetry
-	importRetry = 300 * time.Millisecond
-	t.Cleanup(func() { importRetry = old })
+	t.Parallel()
 	r := newRigWith(t, 10<<20, map[string]string{"A/rip.log": "Exact Audio Copy V1.0 beta 3 from 29. August 2011\n"}, false)
 	id := r.add(t, nil)
 	var first int64
@@ -386,6 +386,7 @@ func TestFetchedAgainSurvivesFailedHandOver(t *testing.T) {
 // fetch at once when allowed; Kanade keeps seeding by the settings, seeding again when aria2 lost
 // the task (as after a restart), and ends it when the settings say not to seed.
 func TestDownloadSettings(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, 10<<20)
 	ctx := r.ctx
 	slow := settings.Downloads{DownKiB: 48, Concurrent: 2, MaxPeers: 7, Seed: true}
@@ -429,9 +430,12 @@ func TestDownloadSettings(t *testing.T) {
 
 	// aria2 loses the task (it keeps no finished task across a restart): seeding goes on.
 	row, _ := r.svc.load(ctx, one)
+	r.svc.mu.Lock() // not seen on its way out
 	r.svc.aria.RPC.Call(ctx, "forceRemove", nil, row.gid)
-	time.Sleep(500 * time.Millisecond)
-	r.svc.aria.RPC.Call(ctx, "removeDownloadResult", nil, row.gid)
+	waitFor(t, "the task gone", 20*time.Second, func() bool {
+		return r.svc.aria.RPC.Call(ctx, "removeDownloadResult", nil, row.gid) == nil
+	})
+	r.svc.mu.Unlock()
 	waitFor(t, "seeding again", 30*time.Second, func() bool {
 		now, _ := r.svc.load(ctx, one)
 		return now.gid != "" && now.gid != row.gid && now.State == StateSeeding
@@ -440,7 +444,6 @@ func TestDownloadSettings(t *testing.T) {
 	off := fast
 	off.Seed = false
 	r.svc.SetPolicy(ctx, off)
-	go r.imp.Run(ctx)
 	for _, id := range []int64{one, two} {
 		waitFor(t, "seeding ended and files removed", 60*time.Second, func() bool {
 			v, _ := r.svc.Get(ctx, id)
@@ -505,6 +508,7 @@ func TestConfigCarriesSettings(t *testing.T) {
 // one download at a time still let the next download run, also after aria2 starts again and the
 // seeds are added back (review #84).
 func TestSeedersCannotBlockNextDownload(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, 10<<20)
 	ctx := r.ctx
 	r.svc.SetPolicy(ctx, settings.Downloads{Concurrent: 1, MaxPeers: 30, Seed: true}) // seed without end

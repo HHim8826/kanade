@@ -3,8 +3,10 @@
 // violations in a light and a dark look, the keyboard, the credits pages working end to end, and a
 // page left open offering a new release.
 //
-//   cd server/scripts/webtest && npm ci && node run.mjs
+//   cd server/scripts/webtest && npm ci && node run.mjs [part]
 //
+// The checks are in parts (parts, at the end), each with a server, a library and a browser of its
+// own: without a part named, all of them run, side by side; CI runs each as a job.
 // Needs Go, FFmpeg (FFMPEG, or on the PATH) and Chrome or Chromium (CHROME, or found). Exits 1 on a
 // failed check; KEEP=1 leaves the server's files behind, in WORKDIR (else the temporary directory).
 import { spawn, spawnSync } from 'node:child_process';
@@ -19,10 +21,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const serverDir = path.resolve(here, '../..');
 const axeSrc = fs.readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tmp = fs.mkdtempSync(path.join(process.env.WORKDIR || os.tmpdir(), 'kanade-webtest-'));
+const tmp = process.argv[2] && process.argv[2] !== 'parts' ? fs.mkdtempSync(path.join(process.env.WORKDIR || os.tmpdir(), 'kanade-webtest-')) : ''; // a part's
 const data = path.join(tmp, 'data');
 const ffmpeg = process.env.FFMPEG || 'ffmpeg';
-const port = 18000 + Math.floor(Math.random() * 1000);
+const port = 18000 + (process.pid % 1000); // parts started together have each their own
 const base = `http://127.0.0.1:${port}`;
 const password = 'webtest-password-0';
 
@@ -160,6 +162,19 @@ async function at(page, route) {
   await page.reload();
   await page.waitForSelector('main .page > *', { timeout: 10000 });
   await sleep(1200);
+}
+
+// divide says how the two credited names of the library divide, as credits does by its pages.
+async function divide(token) {
+  const { proposals } = await api('GET', '/artists/splits', undefined, token);
+  if (proposals.length) await api('POST', '/artists/splits', { items: proposals.map((p) => ({ name: p.name, parts: p.parts })) }, token);
+}
+
+// alike gives a song's artist the name it has in another script: one artist under two names.
+async function alike(token) {
+  const stair = (await api('GET', '/tracks?limit=10', undefined, token)).find((t) => t.title === 'Stairwell');
+  await api('PATCH', '/tracks/' + stair.id, { artist: 'イトウナオ' }, token);
+  return stair;
 }
 
 const texts = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.trim()));
@@ -335,8 +350,7 @@ async function vocals(page, token) {
   await api('POST', '/tracks/vocals', { tracks: [paper.id, stairwell.id], vocals: '' }, token);
 }
 
-// A song's info card (v0.3.10): from a song's menu, as a dialog; on the player, its cover turned
-// over, the same size, and back.
+// A song's info card (v0.3.10), from a song's menu and from the player's.
 async function songInfo(page, token) {
   const album = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
   await at(page, 'album/' + album.id);
@@ -354,25 +368,28 @@ async function songInfo(page, token) {
   await page.evaluate(() => [...document.querySelectorAll('.album-info .actions button')].find((b) => b.textContent.includes('播放')).click());
   await sleep(1200);
   await page.evaluate(() => document.querySelector('.player-bar .now')?.click());
-  await page.waitForSelector('.now-playing .np-flip', { timeout: 5000 });
-  // paused: the demo songs last 4 s, and the next one turns the card back to its cover
+  await page.waitForSelector('.now-playing .np-cover', { timeout: 5000 });
+  // paused: the demo songs last 4 s
   await page.evaluate(() => document.querySelector('.now-playing [aria-label="暫停"]')?.click());
   await sleep(300);
-  const size = (sel) => page.evaluate((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }, sel);
-  const cover = await size('.now-playing .np-cover');
-  await page.click('.now-playing .np-flip');
-  await page.waitForSelector('.now-playing .np-info-card .song-info dl', { timeout: 5000 });
-  const card = await size('.now-playing .np-info-card');
-  const text = await page.evaluate(() => document.querySelector('.np-info-card').textContent);
-  ok(card[0] === cover[0] && card[1] === cover[1] && text.includes('SHA-256'), `the cover turns over to the info, the same size: ${cover} ${card}`);
-  await page.evaluate(axeSrc);
-  const res = await page.evaluate(async () => (await axe.run(document.querySelector('.now-playing'), { runOnly: { type: 'tag',
-    values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })).violations.map((v) => `${v.id} (${v.nodes[0].target.join(' ')}: ${v.nodes[0].any.map((a) => a.message).join(' ')})`));
-  ok(res.length === 0, 'axe-core on the info card: ' + res.join('; '));
-  const still = await page.$('.now-playing .np-info-card');
-  await page.click('.now-playing .np-flip');
+  const over = await page.evaluate(() => { // the buttons laid over the cover
+    const c = document.querySelector('.now-playing .np-cover').getBoundingClientRect();
+    return [...document.querySelectorAll('.now-playing button')].filter((b) => {
+      const r = b.getBoundingClientRect();
+      return r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top;
+    }).map((b) => b.getAttribute('aria-label'));
+  });
+  ok(over.every((l) => l === '檢視封面'), `nothing is laid over the player's cover but its own button: ${over}`);
+  await page.evaluate(() => document.querySelector('.now-playing .np-top [aria-label="更多"]').click());
   await sleep(300);
-  ok(still && !(await page.$('.now-playing .np-info-card')) && !!(await page.$('.now-playing .np-cover')), 'it stays turned over, and turns back to the cover');
+  await page.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent.includes('歌曲資訊')).click());
+  await page.waitForSelector('[role=dialog] .song-info dl', { timeout: 5000 });
+  await page.evaluate(axeSrc);
+  const res = await page.evaluate(async () => (await axe.run(document.querySelector('.dialog'), { runOnly: { type: 'tag',
+    values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })).violations.map((v) => `${v.id} (${v.nodes[0].target.join(' ')}: ${v.nodes[0].any.map((a) => a.message).join(' ')})`));
+  ok(res.length === 0, 'the player\'s menu shows the info, axe-core on it: ' + res.join('; '));
+  await page.keyboard.press('Escape');
+  await sleep(300);
 }
 
 // holding keeps the requests take says to until let go: their answers come late, as on a slow
@@ -885,8 +902,7 @@ async function second(page, token) {
   ok([shuffleOnly, both, pressed, await mode()].join() === 'shuffle-off,shuffle,true,order', 'shuffle and repeat: ' + [shuffleOnly, both, pressed, await mode()].join());
 
   // One artist under two names: proposed, merged, the song's tag as it was, found by either name.
-  const stair = tracks.find((t) => t.title === 'Stairwell');
-  await api('PATCH', '/tracks/' + stair.id, { artist: 'イトウナオ' }, token);
+  const stair = await alike(token);
   const same = await api('GET', '/artists/same', undefined, token);
   ok(same.pairs.length === 1 && same.pairs[0].reason === 'reading' && [same.pairs[0].a.name, same.pairs[0].b.name].sort().join() === 'Nao Ito,イトウナオ',
     'names read alike are proposed: ' + JSON.stringify(same.pairs));
@@ -986,14 +1002,24 @@ async function steady(page, token) {
     ok(off.length === 0, `every title at ${at0.x},${at0.y} (${width}px)` + (off.length ? ': ' + off.join('; ') : ''));
   }
 
-  // Every page, the first time and again: nothing it shows moves when the rest comes in (the layout
-  // shifts the browser counts), and no spinner for a wait it would only flicker in (review 3.2).
+  await page.setViewport({ width: 1280, height: 900 });
+}
+
+// Every page, the first time and again: nothing it shows moves when the rest comes in (the layout
+// shifts the browser counts), and no spinner for a wait it would only flicker in (review 3.2).
+async function still(page, token, width) {
+  await divide(token);
+  await alike(token);
+  const cdp = await page.target().createCDPSession();
+  const slow = (latency) => cdp.send('Network.emulateNetworkConditions', { offline: false, latency, downloadThroughput: -1, uploadThroughput: -1 });
+  await cdp.send('Network.enable');
+  const mika = (await api('GET', '/search?q=Mika', undefined, token)).artists[0];
   const tracks = await api('GET', '/tracks?limit=50', undefined, token);
   const albums = await api('GET', '/albums?limit=50', undefined, token);
   const pl = await api('POST', '/playlists', { name: 'Steady', items: tracks.map((t) => ({ track_id: t.id })) }, token);
   const cat = await api('POST', '/categories', { name: 'Steady' }, token);
   await api('POST', '/albums/categorize', { albums: albums.map((a) => a.id), add: [cat.id] }, token);
-  const still = (route) => page.evaluate(async (h) => {
+  const watch = (route) => page.evaluate(async (h) => {
     const moved = [];
     const take = (list) => {
       for (const e of list) {
@@ -1017,22 +1043,20 @@ async function steady(page, token) {
   const sweep = ['', 'library/albums', 'library/artists', 'library/tracks', 'search?q=Tide', 'album/' + albums[0].id, 'artist/' + mika.id,
     'playlist/' + pl.id, 'category/' + cat.id, 'me/history', 'me/stats', 'organize', 'splits', 'same', 'missing', 'edits', 'tasks', 'feeds',
     'settings?s=linked', 'settings?s=playback'];
-  for (const width of [1280, 400]) {
-    await page.setViewport({ width, height: 900 });
-    await at(page, 'settings'); // nothing kept: the first time
-    await slow(300);
-    const bad = [];
-    for (const r of sweep) {
-      for (const time of ['first', 'again']) {
-        const v = await still(r);
-        if (v.moved.length || v.spun) bad.push(`${r || 'home'} ${time}:${v.spun ? ' a spinner flickers' : ''} ${v.moved.join('; ')}`);
-        await page.evaluate(() => { location.hash = '#/settings'; });
-        await sleep(400);
-      }
+  await page.setViewport({ width, height: 900 });
+  await at(page, 'settings'); // nothing kept: the first time
+  await slow(300);
+  const bad = [];
+  for (const r of sweep) {
+    for (const time of ['first', 'again']) {
+      const v = await watch(r);
+      if (v.moved.length || v.spun) bad.push(`${r || 'home'} ${time}:${v.spun ? ' a spinner flickers' : ''} ${v.moved.join('; ')}`);
+      await page.evaluate(() => { location.hash = '#/settings'; });
+      await sleep(400);
     }
-    await slow(0);
-    ok(bad.length === 0, `${sweep.length} pages hold still, the first time and again (${width}px)` + bad.map((x) => '\n       ' + x).join(''));
   }
+  await slow(0);
+  ok(bad.length === 0, `${sweep.length} pages hold still, the first time and again (${width}px)` + bad.map((x) => '\n       ' + x).join(''));
   await page.setViewport({ width: 1280, height: 900 });
 }
 
@@ -1264,11 +1288,12 @@ async function keyboard(page) {
   ok(ph.length > 0 && ph.every((x) => x === 'true'), 'cover placeholders are hidden from screen readers');
 }
 
-const routes = ['', 'library/albums', 'library/artists', 'library/tracks', '@album', '@artist', 'splits', 'same', 'search?q=Tide', 'search',
+const routes = ['@np', '', 'library/albums', 'library/artists', 'library/tracks', '@album', '@artist', 'splits', 'same', 'search?q=Tide', 'search',
   'me/playlists', 'me/stats', 'me/history', 'settings', 'settings?s=playback', 'settings?s=storage', 'settings?s=look', 'feeds', 'works', 'edits',
-  'organize', 'tasks', '@np'];
+  'organize', 'tasks']; // the player first: the history and the statistics have its song
 
 async function accessibility(page, token) {
+  await divide(token);
   const firstAlbum = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
   const voice = (await api('GET', '/artists?limit=50', undefined, token)).find((a) => a.name === 'Aoi Hoshino');
   const found = {};
@@ -1297,24 +1322,67 @@ async function accessibility(page, token) {
   ok(ids.length === 0, `axe-core on ${routes.length} pages in 2 looks` + ids.map((k) => `\n       ${k}: ${found[k].slice(0, 4).join('; ')}`).join(''));
 }
 
+// ---- the parts ----
+// Each is as long as the others, or so (a minute and a half on CI). ci.yml names them too.
+
+const parts = {
+  basics: async ({ page }, token) => {
+    await credits(page, token);
+    await shuffle(page, token);
+    await vocals(page, token);
+    await tips(page);
+    await songInfo(page, token);
+    await lateAnswers(page, token);
+    await leftOpen(page);
+  },
+  flows: async ({ page, browser }, token) => {
+    await divide(token);
+    await staleAndRemote(page, token, browser);
+    await flows(page, token);
+    await keyboard(page);
+  },
+  pages: async ({ page }, token) => {
+    await divide(token);
+    await second(page, token);
+    await leftAndLate(page, token);
+  },
+  'still-wide': ({ page }, token) => still(page, token, 1280),
+  'still-narrow': ({ page }, token) => still(page, token, 400),
+  axe: ({ page }, token) => accessibility(page, token),
+};
+
+// runAll runs every part in a process of its own, and shows what each said once it is done.
+async function runAll() {
+  const failed = [];
+  await Promise.all(Object.keys(parts).map((name) => new Promise((resolve) => {
+    const began = Date.now();
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), name], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let said = '';
+    for (const out of [child.stdout, child.stderr]) out.on('data', (b) => { said += b; });
+    child.on('close', (code) => {
+      console.log(`---- ${name} (${Math.round((Date.now() - began) / 1000)} s)\n${said}`);
+      if (code) failed.push(name);
+      resolve();
+    });
+  })));
+  console.log(failed.length ? 'failed: ' + failed.join(', ') : 'every part ok');
+  process.exit(failed.length ? 1 : 0);
+}
+
+const part = process.argv[2];
+if (part === 'parts') { // their names, for ci.yml to have them all
+  console.log(Object.keys(parts).join('\n'));
+  process.exit(0);
+}
+if (!part) await runAll();
+if (!parts[part]) throw new Error(`no part "${part}": ${Object.keys(parts).join(', ')}`);
+
 let browser;
 try {
   const token = await start();
   const o = await open();
   browser = o.browser;
-  await credits(o.page, token);
-  await shuffle(o.page, token);
-  await vocals(o.page, token);
-  await tips(o.page);
-  await songInfo(o.page, token);
-  await lateAnswers(o.page, token);
-  await staleAndRemote(o.page, token, o.browser);
-  await leftOpen(o.page);
-  await flows(o.page, token);
-  await second(o.page, token);
-  await leftAndLate(o.page, token);
-  await keyboard(o.page);
-  await accessibility(o.page, token);
+  await parts[part](o, token);
   const seen = [...new Set(errors)];
   ok(seen.length === 0, 'no script errors' + seen.slice(0, 10).map((e) => '\n       ' + e).join(''));
 } catch (e) {
