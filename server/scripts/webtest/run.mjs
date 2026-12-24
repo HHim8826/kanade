@@ -1173,6 +1173,7 @@ async function styles(page) {
 // page's parts come in while its title stays, now playing goes as it came, the keys working at once.
 // In every look a page of settings is blocks with a gap, no lines between them.
 async function motion(page, token) {
+  await page.setViewport({ width: 1280, height: 900 }); // what is out of sight does not move
   const album = (await api('GET', '/albums?limit=50', undefined, token)).find((a) => a.title === 'Quiet Rooms');
   const press = (label) => page.evaluate((l) => document.querySelector(`.player-bar .controls [aria-label="${l}"]`).click(), label);
   const flow = async () => {
@@ -1303,7 +1304,7 @@ async function pictures(page, token) {
       const link = document.querySelector(`main a[href="#/${h}"]`);
       if (link) link.click();
       else location.hash = '#/' + h;
-      const moving = () => document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.transitionProperty);
+      const moving = () => document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.animationName && !a.transitionProperty);
       const t0 = performance.now();
       while (moving().length < 3 && performance.now() - t0 < 2000) await new Promise((r) => requestAnimationFrame(r));
       for (const a of moving()) {
