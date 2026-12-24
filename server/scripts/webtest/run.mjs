@@ -1211,12 +1211,16 @@ async function motion(page, token) {
   const covered = (await api('GET', '/albums?limit=50', undefined, token)).find((a) => a.title === 'Harbor Lights');
   const came = await page.evaluate(async (id) => {
     const tops = new Set();
-    let moving = 0, flew = false;
+    let moving = 0, flew = false, what = '', frames = 0, slowest = 0, last = performance.now();
     document.querySelector(`main a[href$="album/${id}"]`).click();
     const t0 = performance.now();
     while (performance.now() - t0 < 1500) {
       await new Promise((r) => requestAnimationFrame(r));
       const parts = document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.animationName && !a.transitionProperty);
+      frames++;
+      slowest = Math.max(slowest, performance.now() - last);
+      last = performance.now();
+      if (parts.length > moving) what = parts.map((a) => `${a.effect.target.className || a.effect.target.tagName} ${Math.round(a.effect.target.getBoundingClientRect().top)}`).join(', ');
       moving = Math.max(moving, parts.length);
       flew ||= !!document.querySelector('.album-head img.flying');
     }
@@ -1227,9 +1231,9 @@ async function motion(page, token) {
       const h = document.querySelector('main h1.page-title');
       if (h) tops.add(Math.round(h.getBoundingClientRect().top));
     }
-    return { moving, flew, tops: [...tops], left: document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.animationName && !a.transitionProperty && a.playState === 'running').length };
+    return { moving, flew, what: `${what}; ${document.querySelectorAll('main .tracks > li').length} rows left, ${frames} frames, the slowest ${Math.round(slowest)} ms`, tops: [...tops], left: document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.animationName && !a.transitionProperty && a.playState === 'running').length };
   }, covered.id);
-  ok(came.flew && came.moving >= 5 && came.tops.length === 1 && came.left === 0, `a page's parts come in one after another, the cover from where it was, the title in place (${came.moving} at once, ${came.flew ? 'the cover flew' : 'no cover flew'}, title at ${came.tops})`);
+  ok(came.flew && came.moving >= 5 && came.tops.length === 1 && came.left === 0, `a page's parts come in one after another, the cover from where it was, the title in place (${came.moving} at once, ${came.flew ? 'the cover flew' : 'no cover flew'}, title at ${came.tops}): ${came.what}`);
   await page.click('.player-bar .now');
   await page.waitForSelector('.now-playing');
   await sleep(700);
