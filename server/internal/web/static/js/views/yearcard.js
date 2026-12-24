@@ -64,12 +64,23 @@ async function make(year, q, today) {
     g.fillStyle = light;
     g.fillRect(0, 0, W, H);
   }
-  g.save();
-  g.translate(W * 0.2, 0);
-  g.scale(1.9, 1.9); // the same cloth, larger
-  g.fillStyle = 'rgb(255 255 255 / .5)';
-  drawDots(g, (W * 0.8) / 1.9, 380 / 1.9, 3.4);
-  g.restore();
+  // The same cloth of dots, larger, at a moment a wave is in this corner; it thins out downwards.
+  const veil = document.createElement('canvas'), v = veil.getContext('2d');
+  veil.width = W * 0.8;
+  veil.height = 420;
+  v.scale(1.9, 1.9);
+  v.fillStyle = '#fff';
+  drawDots(v, veil.width / 1.9, veil.height / 1.9, 8.8);
+  v.setTransform(1, 0, 0, 1, 0, 0);
+  const thin = v.createLinearGradient(0, veil.height * 0.4, 0, veil.height);
+  thin.addColorStop(0, '#000');
+  thin.addColorStop(1, 'transparent');
+  v.globalCompositeOperation = 'destination-in';
+  v.fillStyle = thin;
+  v.fillRect(0, 0, veil.width, veil.height);
+  g.globalAlpha = 0.7;
+  g.drawImage(veil, W - veil.width, 0);
+  g.globalAlpha = 1;
 
   const text = (words, x, y, width = W, align = 'left') => {
     g.textAlign = align;
@@ -150,9 +161,10 @@ async function make(year, q, today) {
     type(30, i ? 400 : 600);
     text(a.name, right, y, room - w - 24);
   });
-  head('最常聽的歌', right, 982);
+  const under = 728 + artists.length * 46 + 24; // the songs follow, however many artists there are
+  head('最常聽的歌', right, under);
   songs.forEach((s, i) => {
-    const y = 1004 + i * 58;
+    const y = under + 22 + i * 58;
     art(pics[i], right, y, 46, 10);
     g.fillStyle = ink;
     type(28, i ? 400 : 600);
