@@ -28,13 +28,15 @@ function animate(el, frames, name, more) {
 const STILL = '.page-title, .title-path, .page-head, .library-head, .library-tools, .search-field, .tabs, nav, .spinner, .stats-wait, .select-bar, .flying';
 const INTO = 'section, .settings-group, .stats, .search-results, .search-group, .rankings, .trends, .album-head, .page > div';
 const ROWS = '.tracks, .list, .grid, .shelf, .rank-list, .stat-tiles, .task-list, .effects, .settings .card.pad:not(.store-row):has(> .toggle-row, > .setting, > .field, > .form-grid)';
+// A box around rows, not a card of its own, is gone into too (a disc of an album).
+const holdsRows = (c) => !c.matches('.card') && [...c.children].some((k) => k.matches(ROWS));
 const MOST = 14; // parts moved one after another; the rest come with the last
 const done = new WeakSet();
 
 function* parts(el) {
   for (const c of el.children) {
     if (c.matches(STILL)) continue;
-    if (c.matches(INTO) || c.matches(ROWS)) yield* parts(c);
+    if (c.matches(INTO) || c.matches(ROWS) || holdsRows(c)) yield* parts(c);
     else if (!c.querySelector('.flying')) yield c; // what holds the cover on its way would take it along
   }
 }
