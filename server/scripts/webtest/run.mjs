@@ -1408,8 +1408,9 @@ async function styles(page) {
 }
 
 // What moves (D16). Neural Expressive: the dots of the home page's card and the light behind the page
-// flow while a song plays, stop with it, and stand still where less motion is asked for. Material: a
-// page's parts come in while its title stays, now playing goes as it came, the keys working at once.
+// flow while a song plays, stop with it, and stand still where less motion is asked for; the pill of
+// what is chosen glides from where it was. In both new looks a page's parts come in while its title
+// stays, and now playing goes as it came, the keys working at once.
 // In every look a page of settings is blocks with a gap, no lines between them.
 async function motion(page, token) {
   await page.setViewport({ width: 1280, height: 900 }); // what is out of sight does not move
@@ -1452,41 +1453,65 @@ async function motion(page, token) {
   const off = await flow();
   ok(off.drawn && !off.dots && !off.light, 'and with the song paused');
 
-  await look(page, 'violet', 'dark', 'material');
-  await at(page, 'library/albums');
   const covered = (await api('GET', '/albums?limit=50', undefined, token)).find((a) => a.title === 'Harbor Lights');
-  const came = await page.evaluate(async (id) => {
-    const tops = new Set();
-    let moving = 0, flew = false, what = '', frames = 0, slowest = 0, last = performance.now();
-    document.querySelector(`main a[href$="album/${id}"]`).click();
-    const t0 = performance.now();
-    while (performance.now() - t0 < 1500) {
-      await new Promise((r) => requestAnimationFrame(r));
-      const parts = document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.animationName && !a.transitionProperty);
-      frames++;
-      slowest = Math.max(slowest, performance.now() - last);
-      last = performance.now();
-      if (parts.length > moving) what = parts.map((a) => `${a.effect.target.className || a.effect.target.tagName} ${Math.round(a.effect.target.getBoundingClientRect().top)}`).join(', ');
-      moving = Math.max(moving, parts.length);
-      flew ||= !!document.querySelector('.album-head img.flying');
-    }
-    document.querySelector('.nav a[href$="settings"]').click();
-    const t1 = performance.now();
-    while (performance.now() - t1 < 900) {
-      await new Promise((r) => requestAnimationFrame(r));
-      const h = document.querySelector('main h1.page-title');
-      if (h) tops.add(Math.round(h.getBoundingClientRect().top));
-    }
-    return { moving, flew, what: `${what}; ${document.querySelectorAll('main .tracks > li').length} rows left, ${frames} frames, the slowest ${Math.round(slowest)} ms`, tops: [...tops], left: document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.animationName && !a.transitionProperty && a.playState === 'running').length };
-  }, covered.id);
-  ok(came.flew && came.moving >= 5 && came.tops.length === 1 && came.left === 0, `a page's parts come in one after another, the cover from where it was, the title in place (${came.moving} at once, ${came.flew ? 'the cover flew' : 'no cover flew'}, title at ${came.tops}): ${came.what}`);
-  await page.click('.player-bar .now');
-  await page.waitForSelector('.now-playing');
-  await sleep(700);
-  await page.keyboard.press('Escape');
-  const going = await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(!!document.querySelector('.leaving .now-playing'))))));
-  await sleep(500);
-  ok(going && await page.evaluate(() => !document.querySelector('.leaving, .now-playing')), 'now playing goes as it came, and is gone');
+  for (const style of ['material', 'neural']) {
+    await look(page, 'violet', 'dark', style);
+    await at(page, 'library/albums');
+    const came = await page.evaluate(async (id) => {
+      const tops = new Set();
+      let moving = 0, flew = false, what = '', frames = 0, slowest = 0, last = performance.now();
+      document.querySelector(`main a[href$="album/${id}"]`).click();
+      const t0 = performance.now();
+      while (performance.now() - t0 < 1500) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const parts = document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.animationName && !a.transitionProperty);
+        frames++;
+        slowest = Math.max(slowest, performance.now() - last);
+        last = performance.now();
+        if (parts.length > moving) what = parts.map((a) => `${a.effect.target.className || a.effect.target.tagName} ${Math.round(a.effect.target.getBoundingClientRect().top)}`).join(', ');
+        moving = Math.max(moving, parts.length);
+        flew ||= !!document.querySelector('.album-head img.flying');
+      }
+      document.querySelector('.nav a[href$="settings"]').click();
+      const t1 = performance.now();
+      while (performance.now() - t1 < 1500) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const h = document.querySelector('main h1.page-title');
+        if (h) tops.add(Math.round(h.getBoundingClientRect().top));
+      }
+      return { moving, flew, what: `${what}; ${document.querySelectorAll('main .tracks > li').length} rows left, ${frames} frames, the slowest ${Math.round(slowest)} ms`, tops: [...tops], left: document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.animationName && !a.transitionProperty && a.playState === 'running').length };
+    }, covered.id);
+    ok(came.flew && came.moving >= 5 && came.tops.length === 1 && came.left === 0, `${style}: a page's parts come in one after another, the cover from where it was, the title in place (${came.moving} at once, ${came.flew ? 'the cover flew' : 'no cover flew'}, title at ${came.tops}): ${came.what}`);
+    await page.click('.player-bar .now');
+    await page.waitForSelector('.now-playing');
+    await sleep(700);
+    await page.keyboard.press('Escape');
+    const going = await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(!!document.querySelector('.leaving .now-playing'))))));
+    await sleep(500);
+    ok(going && await page.evaluate(() => !document.querySelector('.leaving, .now-playing')), `${style}: now playing goes as it came, and is gone`);
+  }
+  await at(page, 'library/albums');
+  const pill = await page.evaluate(async () => {
+    const seen = { tabs: [], nav: [] };
+    const watch = async (group, tap) => {
+      tap.click();
+      const t0 = performance.now();
+      while (performance.now() - t0 < 900) {
+        await new Promise((r) => requestAnimationFrame(r));
+        for (const a of document.getAnimations()) {
+          const { target, pseudoElement } = a.effect;
+          if (pseudoElement !== '::before' || a.animationName || a.transitionProperty || !target.closest(`.${group} .active`)) continue;
+          const m = new DOMMatrix(getComputedStyle(target, '::before').transform);
+          seen[group].push(Math.round(group === 'nav' ? m.f : m.e));
+        }
+      }
+    };
+    await watch('tabs', [...document.querySelectorAll('.tabs a')].find((a) => a.textContent === '歌曲'));
+    await watch('nav', document.querySelector('.nav a[href$="#/"], .nav a')); // home, above the library
+    return { ...seen, words: document.querySelector('.nav .active').textContent };
+  });
+  const glid = (l) => l.length > 4 && Math.abs(l[0]) > 60 && Math.abs(l.at(-1)) < 4 && l.every((x, i) => !i || Math.abs(x) <= Math.abs(l[i - 1]));
+  ok(glid(pill.tabs) && pill.tabs[0] < 0 && glid(pill.nav) && pill.nav[0] > 0, `the pill of what is chosen glides from where it was: ${JSON.stringify(pill)}`);
 
   const lines = [];
   for (const style of ['classic', 'material', 'neural']) {
@@ -1504,7 +1529,7 @@ async function motion(page, token) {
 }
 
 // With PICTURES set to a folder, what the looks are like: the home page as it flows, the settings, and
-// a page of Material's halfway in. CI keeps them with the run, to look at.
+// pages of the two new ones halfway in. CI keeps them with the run, to look at.
 async function pictures(page, token) {
   if (!process.env.PICTURES) return;
   const take = (name) => picture(page, name);
@@ -1538,15 +1563,19 @@ async function pictures(page, token) {
     await take(`${style}-settings-phone`);
   }
   await page.setViewport({ width: 1280, height: 900 });
-  await look(page, 'violet', 'dark', 'material');
-  await at(page, '');
-  await page.evaluate(() => { document.querySelector('.player-bar .controls [aria-label="播放"]')?.click(); });
-  await page.click('.player-bar .now');
-  await sleep(700);
-  await take('material-playing');
-  await page.keyboard.press('Escape');
-  await sleep(500);
-  for (const [name, from, to] of [['album', 'library/albums', 'album/' + album.id], ['settings', 'settings', 'settings?s=playback'], ['stats', 'me/playlists', 'me/stats']]) {
+  for (const style of ['material', 'neural']) {
+    await look(page, 'violet', 'dark', style);
+    await at(page, '');
+    await page.evaluate(() => { document.querySelector('.player-bar .controls [aria-label="播放"]')?.click(); });
+    await page.click('.player-bar .now');
+    await sleep(1600);
+    await take(`${style}-playing`);
+    await page.keyboard.press('Escape');
+    await sleep(500);
+  }
+  const coming = ['material', 'neural'].flatMap((style) => [['album', 'library/albums', 'album/' + album.id], ['settings', 'settings', 'settings?s=playback'], ['stats', 'me/playlists', 'me/stats']].map((x) => [style, ...x]));
+  for (const [style, name, from, to] of coming) {
+    await look(page, 'violet', 'dark', style);
     await at(page, from);
     await page.evaluate(async (h) => {
       const link = document.querySelector(`main a[href="#/${h}"]`);
@@ -1560,10 +1589,10 @@ async function pictures(page, token) {
         a.currentTime = 110;
       }
     }, to);
-    await take(`material-${name}-coming`);
-    await page.evaluate(() => document.getAnimations().forEach((a) => a.play()));
-    await sleep(900);
-    await take(`material-${name}`);
+    await take(`${style}-${name}-coming`);
+    await page.evaluate(() => document.getAnimations().filter((a) => a.effect.target.closest('main .page') && !a.animationName).forEach((a) => a.play()));
+    await sleep(1200);
+    await take(`${style}-${name}`);
   }
   await look(page, 'violet', 'light');
   await at(page, '');

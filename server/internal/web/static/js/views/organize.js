@@ -122,7 +122,7 @@ export const gone = (e) => {
 // review #305): songs were imported into it again, or added; nothing was done.
 export const CHANGED = Symbol('changed');
 export const stale = (e) => (e instanceof ApiError && e.status === 409 ? CHANGED : gone(e));
-export const changedNote = '在別處有了變動（加入或換了歌曲），這次沒有移除任何東西；請看過現在的內容再決定';
+export const changedNote = '在別處有了變動（加入或換了歌曲、圖片），這次沒有移除任何東西；請看過現在的內容再決定';
 
 // run wraps a dialog action: busy flag, error toast.
 export function useRunner() {

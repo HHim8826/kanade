@@ -773,7 +773,7 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 
 /* A layer on its way out (js/arrive.js): seen a moment more, nothing to use. */
 .leaving, .leaving * { pointer-events: none !important; }
-.leaving :is(.now-playing, .dialog, .menu) { animation: none; }
+.leaving :is(.scrim, .now-playing, .dialog, .menu, .menu > li, .np-cover, .ambient), .leaving .np-art::before { animation: none; }
 
 /* Smart playlists (review #96) */
 .rule-match { display: flex; align-items: center; gap: 12px; margin: 12px 0 8px; }

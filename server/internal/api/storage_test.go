@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -361,13 +363,14 @@ func TestDeleteDoesNotWaitForASlowTrash(t *testing.T) {
 		t.Fatalf("add: %d %s", rec.Code, rec.Body)
 	}
 	st := decode[storeInfo](t, rec.Body)
-	song := func(sha, key string) int64 {
-		fake.Put(key, []byte(sha))
-		a, _ := s.lib.CreateAsset(ctx, library.Asset{SHA256: sha, Size: int64(len(sha)), Format: "flac", Codec: "flac"})
+	song := func(body, key string) int64 {
+		fake.Put(key, []byte(body))
+		sum := sha256.Sum256([]byte(body))
+		a, _ := s.lib.CreateAsset(ctx, library.Asset{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body)), Format: "flac", Codec: "flac"})
 		if err := s.lib.MarkVerified(ctx, a.ID, storage.Ref("s3", st.ID, key)); err != nil {
 			t.Fatal(err)
 		}
-		res, err := s.lib.Publish(ctx, a.ID, library.EntryInput{Title: "Song " + sha})
+		res, err := s.lib.Publish(ctx, a.ID, library.EntryInput{Title: "Song " + body})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -32,6 +32,8 @@
   --p1: #9fd0ff; --p2: #aaa8fb; --p3: #f8aecb; --on-play: #1f1f1f; /* the play button */
   --v1: light-dark(#ece6ff, rgb(92 84 190 / .45)); --v3: light-dark(#d8e7ff, rgb(50 104 190 / .5)); --dots: light-dark(rgb(104 116 246 / .74), rgb(222 230 255 / .66));
   --data: light-dark(#6a5cf0, #b0a8ff); /* charts */
+  /* Motion: it comes to rest like light does, without a bounce. */
+  --fast: 280ms cubic-bezier(.2, .7, .2, 1); --move: 520ms cubic-bezier(.16, 1, .3, 1); --slow: 760ms cubic-bezier(.16, 1, .3, 1);
 }
 /* With a cover: the light is its main hue (--h, js/tint.js) and two beside it, as strong whatever the
    cover's; the play button, what has played and charts are its most colourful one (--a). */
@@ -91,7 +93,7 @@
 /* ---- glass ---- */
 /* What floats over the page blurs it. */
 .menu, .dialog, .tip, .select-bar, .pick-list { backdrop-filter: blur(22px) saturate(1.4); }
-.nav a.active .nav-icon::before, .nav a.active-narrow .nav-icon::before, .tabs .active, .seg > .on, .choice[aria-checked="true"] { box-shadow: 0 1px 6px var(--lift); }
+.nav a.active .nav-icon::before, .nav a.active-narrow .nav-icon::before, .tabs .active::before, .seg > .on::before, .choice[aria-checked="true"]::before { box-shadow: 0 1px 6px var(--lift); }
 /* On a phone the navigation stands on a calm ground, and the player on it is a card of its own. */
 .player-bar::before { background: none; }
 @media (max-width: 839px) {
@@ -187,3 +189,32 @@
 /* The second list goes on where the first stopped. */
 .settings-list ~ .settings-list li:nth-child(1) .avatar { background: light-dark(#ffecd9, #54402b); }
 .settings-list ~ .settings-list li:nth-child(2) .avatar { background: light-dark(#dcf0fb, #22455a); }
+
+/* ---- motion further in (js/arrive.js has what comes and goes) ---- */
+/* What is chosen is one white pill: it glides from where it was to where it is, under the words. */
+.nav-icon::before { z-index: -1; transform: none; transition: opacity var(--fade); }
+.tabs, .seg, .choices { isolation: isolate; }
+.tabs > *, .seg > *, .choice { position: relative; }
+.tabs :is(a, button).active, .seg > .on, .choice[aria-checked="true"] { background: none; }
+.tabs .active::before, .seg > .on::before, .choice[aria-checked="true"]::before { content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--chosen); }
+.choice[aria-checked="true"]::before { inset: -1px; }
+/* Layers rise into place, menus open downwards. */
+@keyframes arrive { from { opacity: 0; transform: translateY(20px) scale(.985); } }
+@keyframes pop { from { opacity: 0; transform: translateY(-10px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(32px); } }
+@keyframes item { from { opacity: 0; transform: translateY(-6px); } }
+.menu { animation-duration: 360ms; }
+.scrim { animation: veil var(--fast); }
+@keyframes veil { from { background-color: transparent; } }
+/* Now playing: its light comes up behind it. */
+.now-playing > .ambient, .np-art::before { animation: bloom 1.4s ease-out backwards; }
+@keyframes bloom { from { opacity: 0; } }
+/* Another song: its cover comes into focus. */
+.player-bar .cover.thumb, .np-cover { animation: focus var(--slow); }
+@keyframes focus { from { opacity: 0; transform: scale(1.05); filter: blur(12px); } }
+/* The year is drawn from its first day to its last. */
+.heat { animation: draw 900ms cubic-bezier(.3, .1, .2, 1); }
+@keyframes draw { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+/* A favourite or a mode just pressed answers. */
+.icon-btn[aria-pressed="true"]:focus .icon { animation: answer var(--move); }
+@keyframes answer { from { opacity: .3; transform: scale(.7); } }

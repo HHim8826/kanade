@@ -421,3 +421,22 @@ div.track { padding: 0 4px 0 8px; gap: 0; cursor: default; }
   .library-tools:has(.place-filter) input[type="search"] { flex: 1 0 100%; }
 }
 .library-tools .select-field select { max-width: 200px; height: 48px; padding: 0 14px; border: 0; border-radius: 24px; background: var(--item-on); font-weight: 600; }
+
+/* ---- motion further in (js/arrive.js has what comes and goes; each look has its own on top) ---- */
+/* A menu's rows, one after another. */
+.menu > li { animation: item var(--move) backwards; }
+.menu > li:nth-child(2) { animation-delay: 18ms; } .menu > li:nth-child(3) { animation-delay: 36ms; } .menu > li:nth-child(4) { animation-delay: 54ms; }
+.menu > li:nth-child(5) { animation-delay: 72ms; } .menu > li:nth-child(6) { animation-delay: 90ms; } .menu > li:nth-child(n + 7) { animation-delay: 108ms; }
+@keyframes item { from { opacity: 0; transform: translateY(-10px); } }
+/* What unfolds. */
+details[open] > :not(summary), .task-files, .edit-details { animation: unfold var(--move); }
+@keyframes unfold { from { opacity: 0; transform: translateY(-12px); } }
+.select-bar { animation: arrive var(--move); }
+/* Charts grow out of their base. */
+.col .bar { transform-origin: bottom; animation: grow var(--slow) backwards; }
+.col:nth-child(3n + 2) .bar { animation-delay: 40ms; } .col:nth-child(3n) .bar { animation-delay: 80ms; }
+.rank-bar span { transform-origin: left; animation: stretch var(--slow) backwards; }
+@keyframes grow { from { transform: scaleY(0); } }
+@keyframes stretch { from { transform: scaleX(0); } }
+.flying { position: relative; z-index: 3; }
+.flew { animation: none !important; }
