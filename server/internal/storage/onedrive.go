@@ -349,7 +349,9 @@ type odItem struct {
 	Size int64  `json:"size"`
 	CTag string `json:"cTag"`
 	ETag string `json:"eTag"`
-	File *struct {
+	// Modified is when the item last changed, by OneDrive's clock (not the time a client gave the file).
+	Modified time.Time `json:"lastModifiedDateTime"`
+	File     *struct {
 		Hashes struct {
 			QuickXor string `json:"quickXorHash"`
 		} `json:"hashes"`
@@ -393,7 +395,7 @@ func (o *OneDrive) item(id string) string {
 	return "/drives/" + url.PathEscape(o.cfg.DriveID) + "/items/" + url.PathEscape(id)
 }
 
-const odFields = "id,name,size,cTag,eTag,file,folder,deleted,parentReference"
+const odFields = "id,name,size,cTag,eTag,lastModifiedDateTime,file,folder,deleted,parentReference"
 
 func (o *OneDrive) ready() error {
 	if o.cfg.DriveID == "" || o.cfg.Folder == "" {
@@ -1120,13 +1122,36 @@ func (o *OneDrive) upload(ctx context.Context, method, link string, body func() 
 	}
 }
 
-// Trash moves key to OneDrive's recycle bin.
-func (o *OneDrive) Trash(ctx context.Context, key string) error {
+// Trash moves key to OneDrive's recycle bin. Other content uploaded to its path keeps the item's ID
+// (review #322): one of another size, or changed since the library kept it and not reading as what it
+// kept, stays.
+func (o *OneDrive) Trash(ctx context.Context, key string, kept Kept) error {
 	if o.mode != Managed {
 		return ErrReadOnly
 	}
 	if err := o.ready(); err != nil {
 		return err
+	}
+	if kept.Size > 0 || kept.SHA256 != "" {
+		var it odItem
+		if err := o.call(ctx, http.MethodGet, o.item(key)+"?$select="+odFields, nil, &it); err != nil {
+			return err
+		}
+		if it.Deleted != nil || it.File == nil {
+			return ErrNotFound
+		}
+		if kept.Size > 0 && it.Size != kept.Size {
+			return ErrReplaced
+		}
+		const clocks = 2 * time.Minute // how far apart this clock and OneDrive's may be
+		since := kept.At == 0 || it.Modified.IsZero() || it.Modified.After(time.UnixMilli(kept.At).Add(clocks))
+		if kept.SHA256 != "" && since {
+			if same, err := readsAs(ctx, o, key, kept); err != nil {
+				return err
+			} else if !same {
+				return ErrReplaced
+			}
+		}
 	}
 	return o.call(ctx, http.MethodDelete, o.item(key), nil, nil)
 }

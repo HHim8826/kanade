@@ -473,33 +473,36 @@ func (s *Store) EditAlbums(ctx context.Context, ids []int64, f AlbumFields) (int
 
 // RemoveAlbums takes every entry off the albums, as one edit; the songs stay as standalone songs.
 func (s *Store) RemoveAlbums(ctx context.Context, ids []int64) (int64, error) {
-	g, _, err := s.RemoveAlbumsAsShown(ctx, ids, nil)
+	g, _, _, err := s.RemoveAlbumsAsShown(ctx, ids, nil)
 	return g, err
 }
 
-// RemoveAlbumsAsShown is RemoveAlbums, an album only if its entries are still those members names
-// (AlbumSummary.Members; none for whatever they are): else nothing is removed and it says
-// ErrChanged (review #305). It says the songs the entries were of.
-func (s *Store) RemoveAlbumsAsShown(ctx context.Context, ids []int64, members map[int64]string) (int64, []int64, error) {
+// RemoveAlbumsAsShown is RemoveAlbums if each album is still as want says (none for whatever it is):
+// else nothing is removed and it says ErrChanged (reviews #305, #318). It says the songs the entries
+// were of, and what each album keeps besides them.
+func (s *Store) RemoveAlbumsAsShown(ctx context.Context, ids []int64, want map[int64]AsShown) (int64, []int64, []AlbumExtras, error) {
 	if len(ids) == 0 {
-		return 0, nil, invalid("choose albums")
+		return 0, nil, nil, invalid("choose albums")
 	}
 	var tracks []int64
+	var extras []AlbumExtras
 	g, err := s.edit(ctx, SourceUser, fmt.Sprintf("移除 %d 張專輯", len(ids)), func(e *editor) error {
 		for _, id := range ids {
 			if _, err := brief(ctx, e.tx, id); err != nil {
 				return err
 			}
 		}
-		tracks = tracks[:0]
+		tracks, extras = tracks[:0], extras[:0]
 		for _, id := range ids {
-			if err := e.removeAlbum(id, members[id], &tracks); err != nil {
+			f, err := e.removeAlbum(id, want[id], &tracks)
+			if err != nil {
 				return err
 			}
+			extras = append(extras, f)
 		}
 		return nil
 	})
-	return g, tracks, err
+	return g, tracks, extras, err
 }
 
 // TrackFields are the details several songs get at once; nil leaves a field as it is.

@@ -212,10 +212,10 @@ const ops = {
   },
   enqueue: ({ items }) => local(() => P.enqueue(clean(items))),
   playNext: ({ items }) => local(() => P.playNext(clean(items))),
-  playQueue: async ({ items, index }) => {
+  playQueue: async ({ items, index, autoplay }) => { // autoplay false: only queued, paused (review #320)
     const list = clean(items);
-    local(() => P.playQueue(list, Math.min(Math.max(Math.floor(Number(index)) || 0, 0), list.length - 1)));
-    await playing();
+    local(() => P.playQueue(list, Math.min(Math.max(Math.floor(Number(index)) || 0, 0), list.length - 1), autoplay !== false));
+    if (autoplay !== false) await playing();
   },
   // The whole library or a smart playlist played on and on: picked here, as it goes (review #204).
   shuffle: async ({ kind }) => {
@@ -275,8 +275,11 @@ export function controlDevice(d) {
   if (!d || !d.player || d.player === tab) return;
   local(P.pause);
   dropVolume();
+  const same = control.get().target === d.player;
   control.set({ target: d.player, name: d.device_name || '另一台裝置', busy: 0 });
-  P.setRemote(route);
+  // One of its own each time: what was asked to play on the device controlled before is not this one's
+  // (review #320).
+  if (!same) P.setRemote({ ask: route, playing: () => target()?.state === 'playing' });
   P.player.set({ nowPlayingOpen: false });
 }
 
@@ -350,7 +353,8 @@ function route(op, args = {}) {
       if (!volumeTimer) volumeTimer = setTimeout(() => { volumeTimer = 0; quietly(command('volume', { v: volumeTo })); }, 200);
       break;
     case 'playQueue':
-      quietly(command('playQueue', around(args.items, args.index)));
+      quietly(command('playQueue', { ...around(args.items, args.index), autoplay: args.autoplay !== false },
+        args.autoplay === false ? `「${name}」已排入 ${args.items.length} 首，按播放開始` : ''));
       break;
     case 'album':
       quietly(command('album', {}).then((a) => a && toast(a.held ? `「${name}」已排入「${a.title}」，按播放開始` : `「${name}」正在播放：${a.title}`,

@@ -140,13 +140,14 @@ func TestPicturesAfterDeleteAndReimport(t *testing.T) {
 	if _, err := s.HideImage(ctx, out.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.RemoveAlbum(ctx, album, ""); err != nil {
+	_, _, extras, err := s.RemoveAlbum(ctx, album, AsShown{})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.DeleteTrack(ctx, r.TrackID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.LetAlbumFilesGo(ctx, album); err != nil {
+	if err := s.LetAlbumFilesGo(ctx, extras); err != nil {
 		t.Fatal(err)
 	}
 	if again := albumOf(t, s, publish(t, s, "g1", in).EntryID); again != album {

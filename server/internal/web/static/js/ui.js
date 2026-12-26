@@ -2,7 +2,7 @@ import { Fragment, h } from '../vendor/preact.module.js';
 import { useEffect, useErrorBoundary, useId, useLayoutEffect, useRef, useState } from '../vendor/hooks.module.js';
 import htm from '../vendor/htm.module.js';
 import { coverURL } from './api.js';
-import { href } from './router.js';
+import { href, takeBack } from './router.js';
 import { createStore, useStore } from './store.js';
 import { useLook } from './theme.js';
 
@@ -661,7 +661,7 @@ export function useLayer(ref, close, focus, hold) {
       // dialog replacing another).
       if (!layers.length && !layer.popped) {
         setTimeout(() => {
-          if (!layers.length && history.state && history.state.kanadeLayer) history.back();
+          if (!layers.length && history.state && history.state.kanadeLayer) takeBack();
         }, 0);
       }
     };

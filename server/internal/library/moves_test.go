@@ -3,8 +3,11 @@ package library
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
+
+	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
 // Relocate: the library reads a file elsewhere, the old copy owed to the trash after a while; a copy
@@ -89,5 +92,29 @@ func TestSourceVersion(t *testing.T) {
 		if err != nil || v != c.version || changed != c.changed {
 			t.Errorf("%s: %q, changed %v, %v", c.ref, v, changed, err)
 		}
+	}
+}
+
+// A deletion writes with the debt what each file was while the library kept it; a file found to be
+// another is owed no more, and is not tried again (review #322).
+func TestTrashOfAnotherFile(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	r := publish(t, s, "aa", EntryInput{Title: "One", Album: "A", AlbumArtist: "X", TrackNo: 1})
+	s.db.Exec(`UPDATE assets SET size = 42, verified_at = 7`)
+	files, err := s.DeleteTrack(ctx, r.TrackID)
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	var k storage.Kept
+	s.db.QueryRow(`SELECT size, sha256, kept_at FROM file_trash WHERE file_id = ? AND done_at = 0`, files[0]).Scan(&k.Size, &k.SHA256, &k.At)
+	if k != (storage.Kept{Size: 42, SHA256: "aa", At: 7}) {
+		t.Fatalf("owed as %+v", k)
+	}
+	if out, err := s.TrashFile(ctx, files[0], func(context.Context, string) error { return fmt.Errorf("A: %w", storage.ErrReplaced) }); err != nil || out != TrashReplaced {
+		t.Fatalf("another file there: %d %v", out, err)
+	}
+	if out, err := s.TrashFile(ctx, files[0], func(context.Context, string) error { t.Fatal("tried again"); return nil }); err != nil || out != TrashSkipped {
+		t.Fatalf("again: %d %v", out, err)
 	}
 }

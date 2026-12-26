@@ -41,9 +41,9 @@ export function facts(year, days, today) {
 }
 
 async function make(year, q, today) {
-  const top = (group, limit) => get(`/stats/top?${q}&from=${year}-01-01&to=${year}-12-31&group=${group}&by=time&limit=${limit}`);
-  const [{ days }, albums, artists, tracks] = await Promise.all([get(`/stats/days?year=${year}&${q}`), top('albums', 1), top('artists', 5), top('tracks', 6)]);
-  const f = facts(year, days, today), album = albums[0], songs = tracks.filter((t) => !t.removed).slice(0, 5);
+  const top = (group, limit, more = '') => get(`/stats/top?${q}&from=${year}-01-01&to=${year}-12-31&group=${group}&by=time&limit=${limit}${more}`);
+  const [{ days }, albums, artists, songs] = await Promise.all([get(`/stats/days?year=${year}&${q}`), top('albums', 1), top('artists', 5), top('tracks', 5, '&kept=1')]);
+  const f = facts(year, days, today), album = albums[0];
   const [cover, ...pics] = await Promise.all([album && album.cover_id, ...songs.map((s) => s.cover_id)].map(picture));
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -120,7 +120,8 @@ async function make(year, q, today) {
   type(30);
   text([`${f.days} 天有聽`, f.streak > 1 && `最長連續 ${f.streak} 天`, f.until].filter(Boolean).join('　·　'), EDGE, 342, W - 2 * EDGE);
 
-  // The months: a column each, the longest named.
+  // The months: a column each, the longest bright, and how long it was (said once for several as
+  // long: side by side, they would run into each other, review #324).
   const most = Math.max(...f.months, 1), base = 566, tall = 130, step = (W - 2 * EDGE) / 12;
   f.months.forEach((ms, i) => {
     const h = ms ? Math.max(6, (ms / most) * tall) : 3, x = EDGE + i * step + 6, best = ms === most;
@@ -131,7 +132,7 @@ async function make(year, q, today) {
     g.fillStyle = best ? ink : soft;
     type(24, best ? 600 : 400);
     text(i + 1, x + (step - 12) / 2, base + 34, step, 'center');
-    if (best) text(inWords(ms), Math.min(Math.max(x + (step - 12) / 2, EDGE + 60), W - EDGE - 60), base - h - 14, 200, 'center');
+    if (i === f.months.indexOf(most)) text((f.months.lastIndexOf(most) > i ? '各 ' : '') + inWords(ms), Math.min(Math.max(x + (step - 12) / 2, EDGE + 60), W - EDGE - 60), base - h - 14, 200, 'center');
   });
 
   const head = (words, x, y) => {
@@ -151,7 +152,7 @@ async function make(year, q, today) {
     text(album.artist || '未知歌手', EDGE, 1120, left);
     text(inWords(album.ms), EDGE, 1156, left);
   }
-  head('最常聽的歌手', right, 682);
+  if (artists.length) head('最常聽的歌手', right, 682);
   artists.forEach((a, i) => {
     const y = 728 + i * 46;
     g.fillStyle = soft;
@@ -161,8 +162,8 @@ async function make(year, q, today) {
     type(30, i ? 400 : 600);
     text(a.name, right, y, room - w - 24);
   });
-  const under = 728 + artists.length * 46 + 24; // the songs follow, however many artists there are
-  head('最常聽的歌', right, under);
+  const under = artists.length ? 728 + artists.length * 46 + 24 : 682; // the songs follow, however many artists there are
+  if (songs.length) head('最常聽的歌', right, under);
   songs.forEach((s, i) => {
     const y = under + 22 + i * 58;
     art(pics[i], right, y, 46, 10);

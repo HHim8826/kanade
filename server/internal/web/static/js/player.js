@@ -100,12 +100,21 @@ export const clock = createStore({ time: 0 });
 // remote hook (remote.js) sends it, and says so by returning true. What another device asks of
 // this one is carried out here past the hook. This device's settings (the settings page's play
 // mode) stay its own.
-let remote = null;
-export const setRemote = (f) => {
-  remote = f;
-  if (f) dropAhead(); // nothing plays here meanwhile
+// It is { ask(op, args), playing() }, one for each time a device is taken under control: playing says
+// whether that device plays, as it last told.
+let remote = null, sent = 0; // sent counts the queues asked to play there
+export const setRemote = (r) => {
+  remote = r;
+  if (r) dropAhead(); // nothing plays here meanwhile
 };
-const routed = (op, args) => remote !== null && remote(op, args);
+function routed(op, args) {
+  if (!remote) return false;
+  const stops = op === 'pause' || (op === 'toggle' && remote.playing());
+  if (!remote.ask(op, args)) return false;
+  if (['playQueue', 'shuffle', 'smart', 'album'].includes(op)) sent++;
+  if (stops) pauses++; // a pause asked for there holds what was asked to play before it (review #320)
+  return true;
+}
 export const now = () => clock.get().time;
 
 function savePrefs() {
@@ -514,7 +523,7 @@ addEventListener('pagehide', () => report(false, true));
 // played yet would be lost: the toast can bring that queue back, where it was (review 2.10).
 // playQueue plays items from index; with autoplay false it only puts them in the queue, paused.
 export function playQueue(items, index = 0, autoplay = true) {
-  if (items.length && !routed('playQueue', { items, index })) playHere(items, index, autoplay);
+  if (items.length && !routed('playQueue', { items, index, autoplay })) playHere(items, index, autoplay);
 }
 
 function playHere(items, index, autoplay) {
@@ -551,10 +560,13 @@ function replaceQueue(items, index, autoplay = true) {
 // smart playlist), asked once they come (review #297): stale, another queue began meanwhile, the
 // player was stopped and cleared, or another device began or ceased to be controlled from here
 // (review #312: they were for where they were asked to play; they are dropped); held, the listener
-// paused meanwhile (they are queued, not played).
+// paused meanwhile, here or on the device controlled (they are queued, not played: review #320);
+// elsewhere, another device is controlled now, or none: what was to be added to that one's queue is
+// not for this one's.
 export function intent() {
-  const my = gen, paused = pauses, via = remote;
-  return { stale: () => my !== gen || via !== remote, held: () => pauses !== paused };
+  const my = gen, there = sent, paused = pauses, via = remote, played = !!via && via.playing();
+  return { stale: () => my !== gen || there !== sent || via !== remote, elsewhere: () => via !== remote,
+    held: () => pauses !== paused || (played && via === remote && !via.playing()) };
 }
 
 // randomAlbum plays an album picked at random; with another device controlled, that device is asked

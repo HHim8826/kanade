@@ -428,20 +428,37 @@ func (s *Store) SetLyrics(ctx context.Context, trackID int64, source, text strin
 		return false, nil
 	}
 	synced := IsSynced(text)
-	r, err := s.db.ExecContext(ctx, `INSERT INTO lyrics (track_id, source, synced, text, updated_at)
+	kept, err := s.putLyrics(ctx, trackID, text, `INSERT INTO lyrics (track_id, source, synced, text, updated_at)
 		SELECT id, ?, ?, ?, ? FROM tracks WHERE id = ?
 		ON CONFLICT (track_id) DO UPDATE SET source = excluded.source, synced = excluded.synced, text = excluded.text,
 			updated_at = excluded.updated_at
 		WHERE ? = 'manual' OR (lyrics.source != 'manual' AND (excluded.synced = 1 OR lyrics.synced = 0))`,
 		source, synced, text, db.Now(), trackID, source)
+	if err == nil && !kept && source == LyricsManual {
+		return false, ErrNotFound
+	}
+	return kept, err
+}
+
+// putLyrics runs insert, which keeps text as a track's lyrics or leaves those it has, and says
+// whether it was kept: then it is searched from now on.
+func (s *Store) putLyrics(ctx context.Context, trackID int64, text, insert string, args ...any) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
-	n, _ := r.RowsAffected()
-	if n == 0 && source == LyricsManual {
-		return false, ErrNotFound
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, insert, args...)
+	if err != nil {
+		return false, err
 	}
-	return n > 0, nil
+	if n, _ := r.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	if err := indexLyrics(ctx, tx, trackID, text); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // SetFoundLyrics stores lyrics looked up online. Chosen by the user they replace whatever is
@@ -455,14 +472,9 @@ func (s *Store) SetFoundLyrics(ctx context.Context, trackID int64, text string, 
 	if chosen {
 		conflict = `DO UPDATE SET source = excluded.source, synced = excluded.synced, text = excluded.text, updated_at = excluded.updated_at`
 	}
-	r, err := s.db.ExecContext(ctx, `INSERT INTO lyrics (track_id, source, synced, text, updated_at)
+	return s.putLyrics(ctx, trackID, text, `INSERT INTO lyrics (track_id, source, synced, text, updated_at)
 		SELECT id, ?, ?, ?, ? FROM tracks WHERE id = ? ON CONFLICT (track_id) `+conflict,
 		LyricsLRCLIB, IsSynced(text), text, db.Now(), trackID)
-	if err != nil {
-		return false, err
-	}
-	n, _ := r.RowsAffected()
-	return n > 0, nil
 }
 
 // ---- history ----

@@ -57,6 +57,45 @@ function groupFor(key) {
     return 'web-' + uuid();
   }
 }
+
+// sample tells files apart that have a name, a size and a time in common: a number made of some of
+// their bytes (the first, the middle, the last).
+async function sample(file) {
+  const some = 65536, at = [0, Math.max(0, Math.floor((file.size - some) / 2)), Math.max(0, file.size - some)];
+  let h = 0x811c9dc5;
+  for (const from of at) {
+    for (const b of new Uint8Array(await file.slice(from, from + some).arrayBuffer())) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  }
+  return h;
+}
+
+// apart gives files chosen together that have one name (from folders apart, picked from a search,
+// say) a name each: "Same.wav", "Same (2).wav". The server takes two of one name and size for one
+// file (review #315). Which is which does not depend on the order they come in, so that the same
+// files chosen again go on where they stopped. It is { list }, or { clash }: names it cannot tell
+// apart, a CUE sheet or lyrics among the files, whose song it goes with only the folders say.
+export async function apart(list) {
+  const named = new Map();
+  for (const e of list) named.set(e.path, [...(named.get(e.path) || []), e]);
+  const same = [...named.values()].filter((l) => l.length > 1);
+  if (!same.length) return { list };
+  const stem = (p) => p.replace(/\.[^./]+$/, '');
+  const stems = new Set(same.map((l) => stem(l[0].path)));
+  if (list.some((e) => SIDECAR.test(e.path) && (/\.cue$/i.test(e.path) || stems.has(stem(e.path))))) return { clash: same.map((l) => l[0].path) };
+  const paths = new Map();
+  for (const l of same) {
+    const order = await Promise.all(l.map(async (e) => ({ e, by: [e.file.size, e.file.lastModified, await sample(e.file)] })));
+    order.sort((a, b) => a.by[0] - b.by[0] || a.by[1] - b.by[1] || a.by[2] - b.by[2]);
+    let n = 1;
+    for (const { e } of order.slice(1)) {
+      let path;
+      do path = `${stem(e.path)} (${++n})${e.path.slice(stem(e.path).length)}`; while (named.has(path));
+      paths.set(e, path);
+    }
+  }
+  return { list: list.map((e) => (paths.has(e) ? { ...e, path: paths.get(e) } : e)) };
+}
+
 function forgetGroup(key) {
   try {
     const map = JSON.parse(localStorage.getItem(GROUPS) || '{}');
@@ -139,16 +178,19 @@ export function Upload() {
     return () => { shown--; };
   }, []);
 
-  const pick = (e) => {
+  const pick = async (e) => {
     const files = [...e.target.files];
+    e.target.value = '';
     const folder = files.some((f) => f.webkitRelativePath);
     // From a folder, keep cover and scan images too: the server picks album art from them.
     const list = files
       .filter((f) => AUDIO.test(f.name) || SIDECAR.test(f.name) || ARCHIVE.test(f.name) || (folder && IMAGE.test(f.name)))
       .map((f) => ({ file: f, path: f.webkitRelativePath || f.name }));
     const full = list.filter((x) => x.file.size > 0);
-    job.set({ entries: full, empty: list.length - full.length, error: null, refused: [] });
-    e.target.value = '';
+    const { list: entries = [], clash, error = null } = await apart(full).catch((error) => ({ error }));
+    if (job.get().progress) return; // begun meanwhile
+    job.set({ entries, empty: list.length - full.length, refused: [], error: clash
+      ? new Error(`選到了同名的檔案（${clash.slice(0, 3).join('、')}${clash.length > 3 ? '…' : ''}），分不出 CUE 或歌詞是哪一首的。請用「選擇資料夾」，或分開上傳。`) : error });
   };
 
   const audioCount = entries.filter((e) => AUDIO.test(e.path)).length;

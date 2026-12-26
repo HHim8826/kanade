@@ -186,6 +186,10 @@ func TestListeningStatistics(t *testing.T) {
 	if top, _ := s.ListeningTop(ctx, from, to, "", "tracks", "time", 10); !top[0].Removed || top[0].Track != nil {
 		t.Fatalf("a deleted song in the ranking: %+v", top[0])
 	}
+	// Those still there alone, however many deleted ones were heard more (review #316).
+	if top, err := s.SongsTop(ctx, from, to, "", "time", 1); err != nil || len(top) != 1 || top[0].Track == nil || top[0].Name != "Song A" {
+		t.Fatalf("the songs still there: %+v %v", top, err)
+	}
 	day, _ := s.ListeningDay(ctx, taipei, "2026-10-01", "")
 	if day.MS != 17*60_000 || len(day.Songs) != 2 || len(day.Albums) != 1 {
 		t.Fatalf("day detail %+v", day)

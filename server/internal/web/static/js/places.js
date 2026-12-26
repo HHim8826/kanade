@@ -29,6 +29,11 @@ export function trashNote() {
 // trashName is the trash a file that could not be moved there was meant for.
 export const trashName = () => (driveOnly() ? 'Drive 垃圾桶' : '垃圾桶');
 
+// trashLeft says, after a deletion, which files are not in the trash: those that could not be moved
+// there, and those another file has taken the place of, which stay (review #322).
+export const trashLeft = (res) => (res.trash_failed ? `；有音檔沒能移到${trashName()}` : '')
+  + (res.replaced ? `；${res.replaced} 個位置上已經是別的檔案，沒有動它` : '');
+
 // missingNote says what became of a song's file that is gone, by where it was (place: from the
 // server; none for Drive's older answers).
 export function missingNote(place) {

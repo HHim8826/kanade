@@ -663,12 +663,16 @@ const workRows = (list) => html`<ul class="list">${list.map((w) => html`<li key=
 // Songs found by a line of their lyrics: the line with the words marked, and played from there.
 // foldChar is a character as the server searches it (Normalize): width, case, katakana and
 // hiragana aside, spaces and symbols dropped.
+// A character is all that is seen as one: a half-width kana with its voiced mark, a letter with the
+// accent after it, become one character together (review #321).
+const seen = globalThis.Intl && Intl.Segmenter ? new Intl.Segmenter('und', { granularity: 'grapheme' }) : null;
+const charsOf = (s) => (seen ? Array.from(seen.segment(s), (x) => x.segment) : s.match(/[^\p{M}\uff9e\uff9f][\p{M}\uff9e\uff9f]*|[^]/gu) || []);
 const foldChar = (c) => c.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
   .replace(/[ァ-ヶヽヾ]/g, (k) => String.fromCharCode(k.charCodeAt(0) - 0x60));
 function marked(line, q) {
-  const words = [...q].map(foldChar).join(''), from = [];
+  const words = charsOf(q).map(foldChar).join(''), from = [];
   let text = '', at = 0;
-  for (const c of line) {
+  for (const c of charsOf(line)) {
     const f = foldChar(c);
     for (let i = 0; i < f.length; i++) from.push([at, at + c.length]);
     text += f;
@@ -681,7 +685,8 @@ function marked(line, q) {
 }
 function playFromLine(hit) {
   const item = fromTrack(hit.track);
-  playQueue([hit.at_ms >= 0 ? { ...item, resumeMs: Math.max(hit.at_ms - 300, 0) } : item], 0);
+  // Without times, from the start, as it says: not where it was left (review #317).
+  playQueue([{ ...item, resumeMs: Math.max(hit.at_ms - 300, 0) }], 0);
   if (!control.get().target) openTab('lyrics');
 }
 const lyricRows = (q) => (list) => html`<ul class="list">${list.map((h) => html`<li key=${h.track.id}>

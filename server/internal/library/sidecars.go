@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/HHim8826/kanade/server/internal/db"
+	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
 // Sidecar is a file kept with an album in Drive, such as a CUE sheet or a rip log (decision D2 §5).
@@ -351,6 +352,33 @@ func keepableTx(ctx context.Context, tx *sql.Tx, ref string, since int64) error 
 	return err
 }
 
+// owedAgain has a debt written anew take the place of the one there was.
+const owedAgain = ` ON CONFLICT (file_id) DO UPDATE SET created_at = excluded.created_at, next_at = excluded.next_at, done_at = 0,
+	tries = 0, last_error = '', size = excluded.size, sha256 = excluded.sha256, kept_at = excluded.kept_at`
+
+// oweTx owes the file at ref to its trash in tx, from at (ms; 0: now), with what it was while the
+// library kept it (keptTx): what is there when it is moved is another file if it is not that (review #322).
+func oweTx(ctx context.Context, tx *sql.Tx, ref string, kept storage.Kept, at int64) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO file_trash (file_id, created_at, next_at, size, sha256, kept_at) VALUES (?, ?, ?, ?, ?, ?)`+owedAgain,
+		ref, db.Now(), at, kept.Size, kept.SHA256, kept.At)
+	return err
+}
+
+// keptTx is what the library keeps at ref: read before what uses it goes.
+func keptTx(ctx context.Context, tx *sql.Tx, ref string) (storage.Kept, error) {
+	var k storage.Kept
+	err := tx.QueryRowContext(ctx, `SELECT size, sha256, coalesce(at, 0) FROM (
+		SELECT size, sha256, verified_at AS at FROM assets WHERE file_ref = ?1
+		UNION ALL SELECT size, sha256, created_at FROM album_images WHERE file_ref = ?1
+		UNION ALL SELECT size, sha256, created_at FROM sidecars WHERE file_ref = ?1
+		UNION ALL SELECT 0, sha256, created_at FROM covers WHERE file_ref = ?1
+	) ORDER BY size DESC LIMIT 1`, ref).Scan(&k.Size, &k.SHA256, &k.At)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return k, err
+}
+
 // trashMemory is how long a file moved to the trash is remembered: long enough for a re-import
 // that found it just before, short enough that a file the user restored from the trash later can
 // be taken up again.
@@ -381,6 +409,7 @@ const (
 	TrashSkipped   = iota // nothing owed (done already, or taken up again)
 	Trashed               // in the Drive trash now, or gone from Drive
 	TrashReused           // the library uses the file again: the debt is dropped
+	TrashReplaced         // another file is in its place now, and stays: the debt is dropped (review #322)
 	TrashFailedTry        // Drive refused; tried again later
 )
 
@@ -409,6 +438,10 @@ func (s *Store) TrashFile(ctx context.Context, fileID string, trash func(context
 	delete(moving, fileID)
 	close(over)
 	ctx = context.WithoutCancel(ctx) // what became of the move is recorded
+	if errors.Is(err, storage.ErrReplaced) {
+		_, err = s.db.ExecContext(ctx, `DELETE FROM file_trash WHERE file_id = ?`, fileID)
+		return TrashReplaced, err
+	}
 	if err != nil {
 		s.TrashFailed(ctx, fileID, err)
 		return TrashFailedTry, err

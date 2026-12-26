@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Graph is Microsoft's sign-in and a OneDrive in memory: what Kanade asks of them. Its token
@@ -56,6 +57,7 @@ type Item struct {
 	Data             []byte
 	CTag             string
 	Deleted          bool
+	Modified         time.Time // when its content last changed; zero: not said
 }
 
 type upload struct {
@@ -106,7 +108,7 @@ func (g *Graph) Add(path string, data []byte) string {
 			g.items[found.ID] = found
 		}
 		if last && data != nil {
-			found.Data, found.Folder = data, false
+			found.Data, found.Folder, found.Modified = data, false, time.Now()
 			found.CTag = fmt.Sprintf("ctag-%s-%d", found.ID, g.next)
 			g.next++
 		}
@@ -305,6 +307,9 @@ func (g *Graph) view(it *Item) map[string]any {
 		return v
 	}
 	v["size"] = len(it.Data)
+	if !it.Modified.IsZero() {
+		v["lastModifiedDateTime"] = it.Modified.UTC().Format(time.RFC3339)
+	}
 	v["cTag"] = it.CTag
 	file := map[string]any{"mimeType": "application/octet-stream", "hashes": map[string]string{}}
 	if g.QuickXor != nil {
@@ -558,7 +563,7 @@ func (g *Graph) upload(w http.ResponseWriter, r *http.Request, sid string) {
 		graphError(w, http.StatusConflict, "nameAlreadyExists")
 		return
 	}
-	it := &Item{ID: g.id(), Name: u.name, Parent: u.parent, Data: u.data}
+	it := &Item{ID: g.id(), Name: u.name, Parent: u.parent, Data: u.data, Modified: time.Now()}
 	it.CTag = "ctag-" + it.ID
 	g.items[it.ID] = it
 	jsonOut(w, http.StatusCreated, g.view(it))

@@ -72,6 +72,8 @@ func (p *TrashPacer) Trash(ctx context.Context, lib *Store, refs []string, trash
 		case Trashed:
 			done++
 			p.clear(store)
+		case TrashReplaced:
+			p.clear(store)
 		case TrashFailedTry:
 			if store == 0 { // Drive: each file waits its own turn, as it did
 				continue

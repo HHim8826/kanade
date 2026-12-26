@@ -259,6 +259,8 @@ func (s *Set) SetFolder(ctx context.Context, id int64, item string) (*Store, err
 	if err != nil {
 		return nil, named(st, err)
 	}
+	s.adding.Lock() // as when one is added: another given its folder now is seen (review #313)
+	defer s.adding.Unlock()
 	stores, err := s.Stores(ctx)
 	if err != nil {
 		return nil, err

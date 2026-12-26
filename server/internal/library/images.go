@@ -3,14 +3,18 @@ package library
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
 
 	"github.com/HHim8826/kanade/server/internal/db"
+	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
 // AlbumImage is a picture in an album's gallery (#134): a scan of its cover, back, booklet, disc or
@@ -394,7 +398,7 @@ func (s *Store) HideImage(ctx context.Context, id int64) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	var refs []string
+	var refs []string // once their pictures are hidden, what the files were is still there to read
 	if album != 0 {
 		rows, err := tx.QueryContext(ctx, mergedFrom+` SELECT DISTINCT file_ref FROM album_images
 			WHERE album_id IN (SELECT id FROM family) AND sha256 = ?2 AND size = ?3 AND hidden = 0`, album, m.SHA256, m.Size)
@@ -421,29 +425,98 @@ func (s *Store) HideImage(ctx context.Context, id int64) (int64, error) {
 		}
 	}
 	for _, ref := range refs {
-		if err := trashUnusedTx(ctx, tx, ref); err != nil {
+		kept, err := keptTx(ctx, tx, ref)
+		if err != nil {
+			return 0, err
+		}
+		if err := trashUnusedTx(ctx, tx, ref, kept); err != nil {
 			return 0, err
 		}
 	}
 	return album, tx.Commit()
 }
 
+// AlbumExtras is what an album keeps besides its songs, with the albums merged into it: its gallery's
+// pictures, its CUE sheets and rip logs, its cover. Deleting the album with its songs lets go of them.
+type AlbumExtras struct {
+	Pictures int `json:"pictures"` // files, one missing or kept twice too
+	Sidecars int `json:"sidecars"`
+	Covers   int `json:"covers"`
+	// Token names them as they are now ("" for none): deleting the album as it was shown takes no
+	// file added since (review #318).
+	Token string `json:"token"`
+
+	pictures, sidecars, albums, covers []int64
+}
+
+// AlbumExtras is what each of the albums keeps besides its songs, for the page that asks whether to
+// delete them.
+func (s *Store) AlbumExtras(ctx context.Context, ids []int64) (map[int64]AlbumExtras, error) {
+	out := map[int64]AlbumExtras{}
+	for _, id := range ids {
+		f, err := albumExtras(ctx, s.db, id)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = f
+	}
+	return out, nil
+}
+
+// albumExtras reads what an album keeps besides its songs.
+func albumExtras(ctx context.Context, q querier, albumID int64) (AlbumExtras, error) {
+	var f AlbumExtras
+	rows, err := q.QueryContext(ctx, mergedFrom+` SELECT 1, id FROM album_images WHERE album_id IN (SELECT id FROM family) AND hidden = 0
+		UNION ALL SELECT 2, id FROM sidecars WHERE album_id IN (SELECT id FROM family)
+		UNION ALL SELECT 3, id FROM albums WHERE id IN (SELECT id FROM family) AND cover_id IS NOT NULL
+		UNION ALL SELECT DISTINCT 4, cover_id FROM albums WHERE id IN (SELECT id FROM family) AND cover_id IS NOT NULL
+		ORDER BY 1, 2`, albumID)
+	if err != nil {
+		return f, err
+	}
+	defer rows.Close()
+	h, any := sha256.New(), false
+	for rows.Next() {
+		var kind, id int64
+		if err := rows.Scan(&kind, &id); err != nil {
+			return f, err
+		}
+		to := []*[]int64{&f.pictures, &f.sidecars, &f.albums, &f.covers}[kind-1]
+		*to = append(*to, id)
+		if kind != 3 {
+			fmt.Fprintf(h, "%d:%d,", kind, id)
+			any = true
+		}
+	}
+	f.Pictures, f.Sidecars, f.Covers = len(f.pictures), len(f.sidecars), len(f.covers)
+	if any {
+		f.Token = hex.EncodeToString(h.Sum(nil))[:16]
+	}
+	return f, rows.Err()
+}
+
 // LetAlbumFilesGo lets go of what an album deleted with its songs kept besides them, with the albums
-// merged into it (review #247): its gallery's pictures and sidecars are dropped, and its cover too
-// where no other album has it; imported again, it has them again. Pictures the user took out of the
-// gallery before stay known as such (hidden), so importing them again does not bring them back. A managed store's file nothing else uses goes to its
-// trash; a source's stays where it is.
-func (s *Store) LetAlbumFilesGo(ctx context.Context, albumID int64) error {
+// merged into it (review #247): x, as the deletion read it (RemoveAlbum: nothing added since
+// goes, review #318). Its gallery's pictures and sidecars are dropped, and its cover too where no
+// other album has it; imported again, it has them again. Pictures the user took out of the
+// gallery before stay known as such (hidden), so importing them again does not bring them back. A
+// managed store's file nothing else uses goes to its trash; a source's stays where it is.
+func (s *Store) LetAlbumFilesGo(ctx context.Context, x AlbumExtras) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	const fam = `(SELECT id FROM family)`
+	list := func(ids []int64) string {
+		b, _ := json.Marshal(append([]int64{}, ids...))
+		return string(b)
+	}
+	args := []any{list(x.pictures), list(x.sidecars), list(x.covers), list(x.albums), db.Now()}
+	const in = ` IN (SELECT value FROM json_each(`
 	var refs []string
-	rows, err := tx.QueryContext(ctx, mergedFrom+` SELECT file_ref FROM album_images WHERE album_id IN `+fam+` AND hidden = 0
-		UNION SELECT file_ref FROM sidecars WHERE album_id IN `+fam+`
-		UNION SELECT c.file_ref FROM covers c JOIN albums a ON a.cover_id = c.id WHERE a.id IN `+fam+` AND coalesce(c.file_ref, '') != ''`, albumID)
+	rows, err := tx.QueryContext(ctx, `SELECT file_ref FROM album_images WHERE id`+in+`?1)) AND hidden = 0
+		UNION SELECT file_ref FROM sidecars WHERE id`+in+`?2))
+		UNION SELECT file_ref FROM covers WHERE id`+in+`?3)) AND coalesce(file_ref, '') != ''`, args[:3]...)
 	if err != nil {
 		return err
 	}
@@ -456,35 +529,34 @@ func (s *Store) LetAlbumFilesGo(ctx context.Context, albumID int64) error {
 		refs = append(refs, ref)
 	}
 	rows.Close()
-	covers, err := idsTx(ctx, tx, mergedFrom+` SELECT DISTINCT cover_id FROM albums WHERE id IN `+fam+` AND cover_id IS NOT NULL`, albumID)
-	if err != nil {
-		return err
-	}
-	for _, q := range []string{
-		mergedFrom + ` DELETE FROM album_images WHERE hidden = 0 AND album_id IN ` + fam,
-		mergedFrom + ` DELETE FROM sidecars WHERE album_id IN ` + fam,
-		mergedFrom + ` UPDATE albums SET cover_id = NULL, updated_at = ?2 WHERE id IN ` + fam + ` AND cover_id IS NOT NULL`,
-	} {
-		if _, err := tx.ExecContext(ctx, q, albumID, db.Now()); err != nil {
+	kept := map[string]storage.Kept{}
+	for _, ref := range refs {
+		if kept[ref], err = keptTx(ctx, tx, ref); err != nil {
 			return err
 		}
 	}
-	for _, id := range covers {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM covers WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM albums WHERE cover_id = ?1)`, id); err != nil {
+	for _, q := range []string{
+		`DELETE FROM album_images WHERE id` + in + `?1)) AND hidden = 0`,
+		`DELETE FROM sidecars WHERE id` + in + `?2))`,
+		`UPDATE albums SET cover_id = NULL, updated_at = ?5 WHERE id` + in + `?4)) AND cover_id` + in + `?3))`,
+		`DELETE FROM covers WHERE id` + in + `?3)) AND NOT EXISTS (SELECT 1 FROM albums WHERE cover_id = covers.id)`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
 			return err
 		}
 	}
 	for _, ref := range refs {
-		if err := trashUnusedTx(ctx, tx, ref); err != nil {
+		if err := trashUnusedTx(ctx, tx, ref, kept[ref]); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-// trashUnusedTx owes a managed store's file to its trash, in tx, when nothing in the library uses
-// it any more: a song, a cover, a sidecar, a picture in a gallery. A source's file is never touched.
-func trashUnusedTx(ctx context.Context, tx *sql.Tx, ref string) error {
+// trashUnusedTx owes a managed store's file (kept: what it was) to its trash, in tx, when nothing in
+// the library uses it any more: a song, a cover, a sidecar, a picture in a gallery. A source's file
+// is never touched.
+func trashUnusedTx(ctx context.Context, tx *sql.Tx, ref string, kept storage.Kept) error {
 	if store, ok := refStore(ref); ok {
 		var mode string
 		switch err := tx.QueryRowContext(ctx, `SELECT mode FROM stores WHERE id = ?`, store).Scan(&mode); {
@@ -499,10 +571,7 @@ func trashUnusedTx(ctx context.Context, tx *sql.Tx, ref string) error {
 	if used, err := refUsedTx(ctx, tx, ref); err != nil || used {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO file_trash (file_id, created_at) VALUES (?, ?)
-		ON CONFLICT (file_id) DO UPDATE SET created_at = excluded.created_at, done_at = 0, tries = 0, next_at = 0, last_error = ''`,
-		ref, db.Now())
-	return err
+	return oweTx(ctx, tx, ref, kept, 0)
 }
 
 // refUsedTx says whether the library uses the file at ref: a song, a cover, a sidecar, a picture in

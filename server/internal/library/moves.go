@@ -142,14 +142,18 @@ func (s *Store) Relocate(ctx context.Context, from, to string, since int64, tras
 	if err := keepableTx(ctx, tx, to, since); err != nil {
 		return false, err
 	}
+	kept, err := keptTx(ctx, tx, from) // the copy at to has the same bytes
+	if err != nil {
+		return false, err
+	}
 	var moved int64
 	for _, q := range []string{
-		`UPDATE assets SET file_ref = ?1 WHERE file_ref = ?2 AND state = '` + AssetVerified + `'`,
+		`UPDATE assets SET file_ref = ?1, verified_at = ?3 WHERE file_ref = ?2 AND state = '` + AssetVerified + `'`,
 		`UPDATE covers SET file_ref = ?1 WHERE file_ref = ?2`,
 		`UPDATE sidecars SET file_ref = ?1 WHERE file_ref = ?2`,
 		`UPDATE album_images SET file_ref = ?1 WHERE file_ref = ?2`,
 	} {
-		r, err := tx.ExecContext(ctx, q, to, from)
+		r, err := tx.ExecContext(ctx, q, to, from, db.Now())
 		if err != nil {
 			return false, err
 		}
@@ -163,9 +167,10 @@ func (s *Store) Relocate(ctx context.Context, from, to string, since int64, tras
 		}
 		owe, at = to, 0
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO file_trash (file_id, created_at, next_at) VALUES (?, ?, ?)
-		ON CONFLICT (file_id) DO UPDATE SET created_at = excluded.created_at, next_at = excluded.next_at, done_at = 0, tries = 0, last_error = ''`,
-		owe, db.Now(), at); err != nil {
+	if owe == to {
+		kept.At = db.Now()
+	}
+	if err := oweTx(ctx, tx, owe, kept, at); err != nil {
 		return false, err
 	}
 	return moved > 0, tx.Commit()

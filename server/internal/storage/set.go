@@ -67,6 +67,8 @@ type Set struct {
 	// Reserve is the free space a write must leave on the disk the data directory is on (the disk
 	// guard's reserve); nil: none.
 	Reserve func() int64
+	adding  sync.Mutex // held while a store is added: two at once would not see each other (review #313)
+
 	// Forget is told of a source's file the library let go of: scans leave it alone until it changes.
 	Forget func(ctx context.Context, store int64, key string) error
 	HTTP   *http.Client // for buckets and OneDrive; nil: http.DefaultClient
@@ -523,11 +525,31 @@ func (d storeDest) Files(ctx context.Context, dir string) ([]Listed, error) {
 
 // Trash moves a file the library let go of to its place's trash: Drive's, or a managed store's. A
 // source's file is never touched: it is only left out of the source's scans from then on (Forget).
-// A file already gone, or in a store that was removed, is done.
+// A file already gone, or in a store that was removed, is done; another file in its place is not
+// touched, and is ErrReplaced (review #322: told by what is written with the debt).
 func (s *Set) Trash(ctx context.Context, ref string) error {
+	var kept Kept
+	if err := s.DB.QueryRowContext(ctx, `SELECT size, sha256, kept_at FROM file_trash WHERE file_id = ?`, ref).
+		Scan(&kept.Size, &kept.SHA256, &kept.At); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	if IsDrive(ref) {
 		if s.Drive == nil {
 			return ErrNoStore
+		}
+		if d, ok := s.Drive.(interface {
+			GetFile(ctx context.Context, id, fields string) (gdrive.File, error)
+		}); ok && kept.SHA256 != "" { // a file's content can be replaced in Drive, its ID the same
+			f, err := d.GetFile(ctx, ref, "size,sha256Checksum")
+			if gdrive.IsNotFound(err) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if f.SHA256Checksum != "" && !strings.EqualFold(f.SHA256Checksum, kept.SHA256) {
+				return ErrReplaced
+			}
 		}
 		if err := s.Drive.Trash(ctx, ref); err != nil && !gdrive.IsNotFound(err) {
 			return err
@@ -551,7 +573,7 @@ func (s *Set) Trash(ctx context.Context, ref string) error {
 	if !ok {
 		return nil
 	}
-	if err := w.Trash(ctx, key); err != nil && !errors.Is(err, ErrNotFound) {
+	if err := w.Trash(ctx, key, kept); err != nil && !errors.Is(err, ErrNotFound) {
 		return named(st, err)
 	}
 	return nil
@@ -577,8 +599,10 @@ func (e *ErrInvalid) Error() string { return e.Msg }
 
 func invalid(format string, a ...any) error { return &ErrInvalid{fmt.Sprintf(format, a...)} }
 
-// Add checks a new store and records it.
+// Add checks a new store and records it, one at a time.
 func (s *Set) Add(ctx context.Context, n NewStore) (*Store, error) {
+	s.adding.Lock()
+	defer s.adding.Unlock()
 	n.Name = strings.TrimSpace(n.Name)
 	if n.Name == "" || len([]rune(n.Name)) > 60 {
 		return nil, invalid("a name of 1 to 60 characters is needed")

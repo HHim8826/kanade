@@ -119,6 +119,32 @@ export function useRoute() {
 }
 
 export const href = (path) => '#/' + path.replace(/^\//, '');
+
+// takeBack goes back one entry of the history, the page staying (a dialog closed takes its own: ui.js).
+// The browser does it a moment later; a page asked for in that moment would be the entry gone back
+// from (review #325), so it waits until it is done.
+let taking = 0, waiting = null;
+export function takeBack() {
+  if (taking) return; // that one is on its way
+  const done = () => {
+    clearTimeout(taking);
+    taking = 0;
+    removeEventListener('popstate', done);
+    const to = waiting;
+    waiting = null;
+    if (to) location.hash = to;
+  };
+  taking = setTimeout(done, 1000); // should it never say so
+  addEventListener('popstate', done);
+  history.back();
+}
 export const go = (path) => {
-  location.hash = href(path);
+  if (taking) waiting = href(path);
+  else location.hash = href(path);
 };
+addEventListener('click', (e) => { // a link pressed in that moment, the same
+  const a = taking && e.button === 0 && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) && e.target.closest?.('a[href^="#/"]');
+  if (!a || a.target) return;
+  e.preventDefault();
+  waiting = a.getAttribute('href');
+}, true);

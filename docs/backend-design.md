@@ -100,6 +100,7 @@ DIR/
 | `favorite_tracks`、`favorite_albums` | 收藏 |
 | `playlists`、`playlist_items` | 歌單；條目有獨立 ID、歌曲、可選專輯與音檔版本、位置，允許重複。智慧歌單的 `rules`（JSON）不為空，內容由規則即時挑選（#96） |
 | `lyrics` | 每首歌曲一份歌詞：來源（內嵌／LRC／手動）、是否有時間軸 |
+| `lyric_index` | 搜尋用的歌詞（每句正規化後一行，#319）：和歌詞一起寫；歌詞另外被改過、或正規化方式換了版本的，啟動後在背景重做 |
 | `aliases` | 歌手、專輯、歌曲的其他名稱，建入搜尋索引 |
 | `edit_groups`、`edits` | 修改紀錄：每個操作一組，逐欄記舊值與新值，供撤回 |
 | `sidecars` | 與專輯一起保存的 CUE、LOG：檔案位置、SHA-256、所屬專輯 |
@@ -107,7 +108,7 @@ DIR/
 | `rss_sources`、`rss_items` | RSS 來源（網址、間隔、規則、自動下載、認證、輪詢狀態）與條目（GUID、下載連結、info hash、大小、做種數、對應的下載） |
 | `passkeys`、`oauth_states` | passkey（公開金鑰、名稱、最後使用）；OAuth 授權進行中的 state |
 | `uploads` | 客戶端上傳：群組、路徑、大小、已收到的位元組、SHA-256、狀態 |
-| `file_trash` | 移到垃圾桶（Drive、OneDrive 的回收筒，或資料夾與 bucket 的 `.kanade-trash`）的檔案，供撤回時找回；還沒移成功的在背景重試 |
+| `file_trash` | 移到垃圾桶（Drive、OneDrive 的回收筒，或資料夾與 bucket 的 `.kanade-trash`）的檔案，供撤回時找回；還沒移成功的在背景重試。記下它原本的大小、SHA-256 與最後確認的時間：移動時原位置已是別的檔案就不動它（#322） |
 | `stores` | 儲存位置（#99）：種類（`local`、`s3`、`onedrive`）、名稱、用途（`managed` 存放位置、`source` 只讀來源）、設定（JSON，不含祕密）、`secret`（金鑰、用戶端密碼與 refresh token）、上次檢查的狀態、錯誤與用量、來源是否自動匯入、上次掃描、來源匯入的專輯放進的分類（`category`，分類刪除時清空）。ID 是 AUTOINCREMENT，絕不重複使用 |
 | `source_files` | 只讀來源上次掃描看到的檔案：鍵、路徑、大小、版本（修改時間、ETag 或 cTag）、讀過的 SHA-256、狀態（排入、已匯入、略過、失敗、曲庫不要了）、不見的時間 |
 | `source_covers` | 只讀來源裡被當成封面的圖片（#221）：鍵、路徑、大小、版本、SHA-256；掃描時和歌曲一樣追蹤搬動、換內容與刪除 |
@@ -196,7 +197,8 @@ DIR/
 | `PATCH /albums/{id}` | 編輯專輯與其收錄（`title`、`album_artist`、`date`、`catalog`、`edition`、`kind`、`aliases`、`entries`） |
 | `PUT /albums/{id}/cover` | 以 JPEG／PNG 本體更換封面 |
 | `POST /albums/{id}/merge`、`/split`、`/remove` | 合併到 `into`；拆分 `entries` 為 `title`；移除收錄 |
-| `DELETE /albums/{id}[?tracks=1][&members=…]` | 移除專輯（可撤回）；`tracks=1` 另永久刪除只在這張專輯的歌曲；`members` 是畫面上顯示時專輯清單或專輯頁給的 `members`（曲目的指紋），和現在不同時回 409、什麼都不動（#305） |
+| `GET /albums/extras?ids=1,2` | 專輯除了歌曲還保存什麼：每張的內頁圖（`pictures`）、CUE 與 log（`sidecars`）、封面（`covers`）數量，與它們的指紋 `token`（#318） |
+| `DELETE /albums/{id}[?tracks=1][&members=…][&extras=…]` | 移除專輯（可撤回）；`tracks=1` 另永久刪除只在這張專輯的歌曲；`members` 是畫面上顯示時專輯清單或專輯頁給的 `members`（曲目的指紋），和現在不同時回 409、什麼都不動（#305）；`tracks=1` 時可帶 `extras`（上面的 `token`），之後加了圖片也回 409（#318）。刪除的回應裡 `replaced` 是原位置已換成別的檔案、沒有動的數量（#322） |
 | `GET /albums/{id}/identify`、`GET`／`POST /albums/{id}/identify/{release}` | MusicBrainz 候選；差異；套用勾選的 `keys` |
 | `POST /albums/{id}/vgmdb`、`POST /albums/{id}/vgmdb/apply` | 用戶端從貼上的 VGMdb 專輯頁讀出的 `album`（名稱、專輯歌手、日期、型號、封面網址、各碟曲名與長度）和這張專輯比對，回傳同 MusicBrainz 的差異；套用勾選的 `keys`，勾了封面才從 media.vgm.io 下載 |
 | `GET`／`POST /organize/folders` | 沒有專輯的歌曲中，資料夾說明了專輯的（見下；每個資料夾有 `key` 與來源 `source`）；`{"folders": [{key, title, album_artist}]}` 依資料夾整理，一次可撤回 |
@@ -225,13 +227,13 @@ DIR/
 | `GET`／`PUT /vocals`、`POST /vocals/scan`、`DELETE /vocals/model` | 人聲偵測：設定（`on`、`threads`、門檻 `lo`／`hi`／`talk`）、模型是否已下載與下載進度、掃描狀態、各類歌曲數；開啟時下載模型並掃描；`scan` 開始（`{"run": true, "failed": true}` 也重試失敗的）或停止；刪除模型檔（結果保留） |
 | `GET /tasks/older?kind&before` | 更早的已結束任務，一次一頁（#68） |
 | `POST /albums/merge` | 合併多張專輯到 `into` 或新專輯（`title`、`album_artist`），`sections` 讓每張成為一個區段；`"preview": true` 只回傳計畫 |
-| `POST /albums/edit`、`/albums/remove`、`/tracks/edit`、`/tracks/place`、`/tracks/delete`、`/favorites/batch` | 批次操作（#83）：先檢查所有 ID，一次一筆修改紀錄；`/albums/remove` 可帶 `members`（專輯 ID → 顯示時的指紋），任何一張不同就回 409（#305） |
+| `POST /albums/edit`、`/albums/remove`、`/tracks/edit`、`/tracks/place`、`/tracks/delete`、`/favorites/batch` | 批次操作（#83）：先檢查所有 ID，一次一筆修改紀錄；`/albums/remove` 可帶 `members`（專輯 ID → 顯示時的指紋）與 `extras`（專輯 ID → `/albums/extras` 的 `token`），任何一張不同就回 409（#305、#318） |
 | `PUT /albums/{id}/sections` | `{"sections": {"碟號": "名稱"}}` 命名區段 |
 | `PUT /downloads/{id}/grouping`、`GET`／`POST /downloads/{id}/collection` | 下載的專輯分組（依標籤、每個資料夾、合集）；已入庫的下載整理成合集：預覽計畫、套用（#82、#87） |
 | `GET /categories[?albums=]`、`POST /categories`、`PATCH`／`DELETE /categories/{id}` | 分類與各自的專輯數、封面；帶 `albums` 時另回每個分類含其中幾張（批次分類用）；新增、改名、刪除（專輯不受影響，可撤回） |
 | `POST /albums/categorize` | `{"albums", "add", "remove", "create"}` 一次把專輯放入、移出分類並可新增一個；同一分類不能同時放入與移出（#92、#114） |
 | `GET /albums?category=N\|none&q&sort` | 某分類（或未分類）的專輯，可搜尋、依名稱或最近入庫排序；`place=drive` 或位置 ID：檔案在 Google Drive 或某個儲存位置的專輯（#95，其他值 400） |
-| `GET /stats/summary`、`/stats/days?year`、`/stats/day?date`、`/stats/top?from&to&group&by&limit`、`/stats/trends?from&to` | 我的聆聽（#93）：今天／本週／本月／今年；一年的每日時間（熱力圖）；某天聽了什麼；歌曲、歌手、專輯排行（依次數或時間）；期間的每日、時段、星期分布與連續天數。都帶 `tz`（IANA 時區）與可選的 `kind` |
+| `GET /stats/summary`、`/stats/days?year`、`/stats/day?date`、`/stats/top?from&to&group&by&limit`、`/stats/trends?from&to` | 我的聆聽（#93）：今天／本週／本月／今年；一年的每日時間（熱力圖）；某天聽了什麼；歌曲、歌手、專輯排行（依次數或時間；歌曲加 `kept=1` 只排還在曲庫裡的，#316）；期間的每日、時段、星期分布與連續天數。都帶 `tz`（IANA 時區）與可選的 `kind` |
 | `GET /stats/export?format=csv\|json`、`DELETE /stats` | 匯出聆聽紀錄；清除（播放紀錄保留） |
 | `GET /bookmarks?track`、`POST /bookmarks`、`PATCH`／`DELETE /bookmarks/{id}` | 書籤（#98）：全部或某首歌的；`{"asset_id", "position_ms", "name", "note"}` 新增；改名與備註；刪除 |
 | `POST /playlists/preview`、`PUT /playlists/{id}/rules`、`GET /playlists/{id}/next?n&not` | 智慧歌單（#96）：預覽規則挑出的歌；修改規則；依規則一直播時的下一批（`not` 同 `/tracks/random`，只剩排除的歌時繞一輪） |

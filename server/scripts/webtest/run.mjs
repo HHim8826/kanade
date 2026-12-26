@@ -694,8 +694,68 @@ async function staleAndRemote(page, token, browser) {
     `an album picked by a device controlled, paused meanwhile: queued there, not played: ${JSON.stringify({ playingB, kept })} (#312)`);
   ok(ended.paused && ended.picked === 1 && ended.b.play && !ended.b.pause && !ended.aPlaying,
     `and the control ended meanwhile: nothing plays, there or here: ${JSON.stringify(ended)} (#312)`);
+
+  // #320: albums selected here to be played on B, still being read while C is controlled instead, are
+  // not played on C, which is paused; nor added to its queue. Paused there while they are read, they are
+  // queued there, not played.
+  const c = await browser.newPage();
+  await c.setViewport({ width: 1280, height: 900 });
+  c.on('pageerror', (e) => errors.push(`C ${c.url()}: ${e.message}`));
+  await at(c, '');
+  await home(c, '隨便聽一張');
+  await sleep(2000);
+  await c.evaluate(`${mod(c, 'player.js')}.then((P) => P.pause())`);
+  const cTab = await c.evaluate(`${mod(c, 'presence.js')}.then((m) => m.tab)`);
+  const state = (p) => p.evaluate(`${mod(p, 'player.js')}.then((P) => { const s = P.player.get(); return { playing: s.playing, queue: s.queue.map((q) => q.title) }; })`);
+  const control = (to) => page.evaluate(`(async () => {
+    const R = await ${mod(page, 'remote.js')};
+    for (let i = 0; i < 50 && !R.devices.get().list.some((d) => d.player === '${to}'); i++) await new Promise((r) => setTimeout(r, 100));
+    R.controlDevice(R.devices.get().list.find((d) => d.player === '${to}'));
+  })()`);
+  const press = (sel, text) => page.evaluate((s, t) => [...document.querySelectorAll(s)].find((x) => x.textContent.trim() === t).click(), sel, text);
+  await at(page, 'library/albums');
+  await press('main button', '選取');
+  await sleep(300);
+  await page.evaluate(() => [...document.querySelectorAll('main .album-card')].forEach((a) => a.click()));
+  await sleep(300);
+  const album2 = (r) => /\/api\/v1\/albums\/\d+$/.test(r.url());
+  const was = await state(c);
+  const moved = {};
+  for (const what of ['播放', '加入佇列']) {
+    await control(bTab);
+    await sleep(500);
+    const let1 = await holding(page, album2);
+    await press('.select-actions button', what);
+    await sleep(300);
+    await control(cTab);
+    await sleep(500);
+    const n = await let1();
+    await sleep(1500);
+    moved[what] = { n, c: await state(c), said: await toasts() };
+  }
+  ok(!was.playing && was.queue.length > 0 && Object.values(moved).every((m) => m.n >= 2 && !m.c.playing && m.c.queue.join() === was.queue.join()) && moved['加入佇列'].said.includes('裝置換了'),
+    `albums asked of one device while another is controlled since: ${JSON.stringify({ was, moved })} (#320)`);
+  await b.evaluate(`${mod(b, 'player.js')}.then((P) => P.resume())`);
+  await sleep(1000);
+  await control(bTab);
+  await sleep(1000);
+  const let2 = await holding(page, album2);
+  await press('.select-actions button', '播放');
+  await sleep(300);
+  const stopped = await page.evaluate(() => {
+    const x = document.querySelector('.player-bar [aria-label="暫停"]');
+    x?.click();
+    return !!x;
+  });
+  await sleep(1000);
+  await let2();
+  await sleep(1500);
+  const heldB = await state(b), saidB = await toasts();
+  ok(stopped && !heldB.playing && heldB.queue.length === 5 && saidB.includes('已排入'), `albums asked of a device paused since are queued there, not played: ${JSON.stringify({ stopped, heldB, saidB })} (#320)`);
+  await page.evaluate(`${mod(page, 'remote.js')}.then((R) => R.endControl())`);
   await b.evaluate(`${mod(b, 'player.js')}.then((P) => P.pause())`);
   await b.close();
+  await c.close();
   await at(page, '');
 }
 
@@ -740,8 +800,8 @@ async function leftOpen(page) {
   ok((await texts(page, '.toast')).some((t) => t.includes('refused for the test')), 'and says why');
 }
 
-// A song found by a line of its lyrics, and played from there.
-async function byLyrics(page) {
+// A song found by a line of its lyrics, and played from there; the words marked in it.
+async function byLyrics(page, token) {
   await look(page, 'violet', 'dark', 'neural');
   const found = async (q) => {
     await at(page, 'search?q=' + encodeURIComponent(q));
@@ -769,6 +829,36 @@ async function byLyrics(page) {
   ok(played.title === 'Paper Window' && played.reached && played.reached < 1500, 'and plays from that line, the lyrics open: ' + JSON.stringify(played));
   await page.keyboard.press('Escape');
   await sleep(500);
+
+  // Words typed otherwise than the line has them are marked in it (review #321): kana of half width
+  // with a voiced mark, an accent written after its letter. One without times plays from the start,
+  // as it says, though it was left halfway (review #317).
+  const song = (await api('GET', '/tracks?limit=50', undefined, token)).find((t) => t.title === 'Stairwell');
+  await api('PUT', `/tracks/${song.id}/lyrics`, { text: 'the \uff76\uff9e\uff97\uff7d stairs\nCafe\u0301 at noon' }, token);
+  const kana = await found('\u30ac\u30e9\u30b9'), accent = await found('caf\u00e9');
+  ok(kana.length === 1 && kana[0].startsWith('\uff76\uff9e\uff97\uff7d|') && accent.length === 1 && accent[0].startsWith('Cafe\u0301|'),
+    'words found are marked however they are written: ' + JSON.stringify({ kana, accent }) + ' (#321)');
+  const label = await page.evaluate(() => document.querySelector('.lyric-hit').getAttribute('aria-label'));
+  const asked = [];
+  const on = (r) => /\/assets\/\d+\/resume/.test(r.url()) && asked.push(r.url());
+  page.on('request', on);
+  const start = await page.evaluate(async () => {
+    const P = await import(new URL('player.js', document.querySelector('script[type=module]').src).href);
+    P.player.set((s) => ({ resume: { ...s.resume, music: 'resume' } })); // the setting
+    document.querySelector('.lyric-hit').click();
+    const t0 = performance.now();
+    while (!P.player.get().playing && performance.now() - t0 < 6000) await new Promise((r) => requestAnimationFrame(r));
+    return { at: P.now(), title: P.current()?.title };
+  });
+  page.off('request', on);
+  ok(label.includes('從頭播放') && start.title === 'Stairwell' && start.at < 0.5 && !asked.length,
+    `a line without times plays from the start: ${JSON.stringify({ label, start, asked })} (#317)`);
+  await page.evaluate(() => import(new URL('player.js', document.querySelector('script[type=module]').src).href).then((P) => {
+    P.pause();
+    P.player.set((s) => ({ resume: { ...s.resume, music: 'start' } }));
+  }));
+  await page.keyboard.press('Escape');
+  await sleep(300);
 }
 
 // The picture of a year: a year of listening, put into the server's own database, as an image to
@@ -832,6 +922,41 @@ async function yearPicture(page, token) {
   await page.evaluate(() => document.querySelector('.year-card .error-box button').click());
   const again = await made();
   ok(wrong.off && wrong.said.includes('not now') && again.size === '1080x1350', `a picture that could not be made says so, and is on a second try: ${wrong.said}`);
+  await page.keyboard.press('Escape');
+
+  // The year before: six songs heard longer than any other and deleted since, and two months side by
+  // side heard as long. The songs still there are named (review #316), and what is written over the
+  // columns of the months does not run into itself (review #324).
+  const old = new DatabaseSync(path.join(data, 'db.sqlite'));
+  old.exec('PRAGMA busy_timeout = 5000');
+  const put = old.prepare("INSERT INTO listening (bucket, track_id, album_id, kind, ms, counted) VALUES (?, ?, ?, 'music', 900000, 1)");
+  const quarter = (month, n) => Date.UTC(year - 1, month, 10, 12) + n * 900_000;
+  for (const month of [2, 3]) {
+    for (let i = 0; i < 6; i++) for (let k = 0; k < 2; k++) put.run(quarter(month, 2 * i + k), 900_001 + i, null);
+    put.run(quarter(month, 12), song('Stairwell'), album('Quiet Rooms'));
+  }
+  old.close();
+  await at(page, 'me/stats');
+  for (let i = 0; i < 2; i++) {
+    await page.click('.stats-section .icon-btn[aria-label="前一年"]');
+    await sleep(800);
+  }
+  await page.evaluate(() => { // what is written on the picture, and where
+    const real = CanvasRenderingContext2D.prototype.fillText;
+    window.written = [];
+    CanvasRenderingContext2D.prototype.fillText = function (t, x, y) {
+      const w = this.measureText(t).width, from = this.textAlign === 'center' ? x - w / 2 : this.textAlign === 'right' ? x - w : x;
+      window.written.push({ t, y, from, to: from + w });
+      return real.call(this, t, x, y);
+    };
+  });
+  await open();
+  const { png: tied, ...tie } = await made();
+  if (process.env.PICTURES) fs.writeFileSync(path.join(process.env.PICTURES, 'year-card-tied.png'), Buffer.from(tied, 'base64'));
+  const over = (await page.evaluate(() => window.written)).filter((w) => w.y > 380 && w.y < 566);
+  const clash = over.some((a, i) => over.some((b, j) => i < j && Math.abs(a.y - b.y) < 24 && a.from < b.to && b.from < a.to));
+  ok(tie.alt.includes('最常聽的歌：Stairwell。'), `the songs named are those still in the library: ${tie.alt} (#316)`);
+  ok(over.length === 1 && over[0].t.startsWith('各 ') && !clash, `two months as long are said once: ${JSON.stringify(over)} (#324)`);
   await page.keyboard.press('Escape');
   await page.setViewport({ width: 390, height: 844 });
   await at(page, 'me/stats');
@@ -1293,12 +1418,18 @@ async function motion(page, token) {
   const flow = async () => {
     const seen = () => page.evaluate(() => {
       const c = document.querySelector('.resume-card canvas.dots');
-      return { dots: c.toDataURL(), drawn: [...c.getContext('2d').getImageData(0, 0, c.width, c.height).data].some((v) => v), light: [...document.querySelectorAll('.shell-light i')].map((i) => new DOMMatrix(getComputedStyle(i).transform).e) };
+      const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height), k = c.width / c.clientWidth;
+      let near = Infinity; // how near the card's edge a dot is
+      for (let i = 3; i < data.length; i += 4) {
+        const x = ((i >> 2) % c.width) / k, y = Math.floor((i >> 2) / c.width) / k;
+        if (data[i]) near = Math.min(near, x, y, c.clientWidth - x, c.clientHeight - y);
+      }
+      return { dots: c.toDataURL(), drawn: near < Infinity, near, light: [...document.querySelectorAll('.shell-light i')].map((i) => new DOMMatrix(getComputedStyle(i).transform).e) };
     });
     const a = await seen();
     await sleep(1000);
     const b = await seen();
-    return { drawn: a.drawn, dots: a.dots !== b.dots, light: Math.max(...a.light.map((x, i) => Math.abs(x - b.light[i]))) };
+    return { drawn: a.drawn, near: Math.min(a.near, b.near), dots: a.dots !== b.dots, light: Math.max(...a.light.map((x, i) => Math.abs(x - b.light[i]))) };
   };
   await look(page, 'violet', 'dark', 'neural');
   await at(page, 'album/' + album.id);
@@ -1309,6 +1440,7 @@ async function motion(page, token) {
   await sleep(800);
   const on = await flow();
   ok(on.drawn && on.dots && on.light > 4, `the dots and the light flow while a song plays (light ${on.light.toFixed(1)}px in a second)`);
+  ok(on.near >= 3, `no dot is cut by the card's edge (the nearest ${on.near.toFixed(1)}px from it)`);
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
   await sleep(300);
   const calm = await flow();
@@ -1316,7 +1448,7 @@ async function motion(page, token) {
   await page.emulateMediaFeatures([]);
   await sleep(300);
   await press('暫停');
-  await sleep(500);
+  await sleep(1800); // they come to rest softly
   const off = await flow();
   ok(off.drawn && !off.dots && !off.light, 'and with the song paused');
 
@@ -1646,12 +1778,67 @@ async function leftAndLate(page, token) {
   const there = await page.evaluate(() => ({ at: location.hash, typed: document.querySelector('.dialog input')?.value, toast: [...document.querySelectorAll('.toast')].map((t) => t.textContent).join('|') }));
   ok(left && sent === 1 && going.bar && !going.unfinished && there.at === '#/me/playlists' && there.typed === 'Walks' && there.toast.includes('前往確認'),
     `an upload left goes on, and leaves the page it finds alone: ${JSON.stringify({ left, sent, going, there })}`);
+  // Pressed as the dialog goes, its entry of the history still to be taken back (review #325).
   await page.keyboard.press('Escape');
   await click('.toast button', '前往確認');
-  await sleep(1000);
-  const batch = Number((await page.evaluate(() => location.hash)).split('/').pop());
-  ok(batch > 0, `its toast leads to the import to be confirmed: ${batch}`);
+  await page.waitForFunction(() => /^#\/import\/[1-9]\d*$/.test(location.hash), { timeout: 10000 }).catch(() => {});
+  await sleep(500);
+  const led = await page.evaluate(() => ({ at: location.hash, state: history.state, dialog: !!document.querySelector('.dialog') }));
+  const batch = Number(led.at.match(/^#\/import\/([1-9]\d*)$/)?.[1] || 0);
+  ok(batch > 0 && !led.dialog, `its toast leads to the import to be confirmed: ${JSON.stringify(led)}`);
   if (batch > 0) await api('POST', `/imports/${batch}/cancel`, undefined, token);
+  // The same at every moment of it: at once, while the browser goes back, and after.
+  const lost = [];
+  for (const wait of [0, 1, 4, 10, 30, 200]) {
+    await at(page, 'me/playlists');
+    await click('main button', '新增歌單');
+    await sleep(300);
+    const went = await page.evaluate(async (wait) => {
+      const { go } = await import(new URL('router.js', document.querySelector('script[type=module]').src).href);
+      document.querySelector('[role=dialog]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      else await Promise.resolve();
+      go('me/stats');
+      await new Promise((r) => setTimeout(r, 800));
+      return { at: location.hash, state: history.state, dialog: !!document.querySelector('[role=dialog]') };
+    }, wait);
+    if (went.at !== '#/me/stats' || went.dialog || went.state?.kanadeLayer) lost.push({ wait, ...went });
+  }
+  ok(!lost.length, `a page asked for as a dialog closes is gone to: ${JSON.stringify(lost)} (#325)`);
+
+  // Two files of one name and size, chosen together from folders apart: both are sent, whichever is
+  // first; with lyrics that could be either's, it is said instead (review #315).
+  const twins = ['one', 'two'].map((d, i) => {
+    const f = path.join(tmp, d, 'Same.wav');
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', `sine=frequency=${600 + 100 * i}:duration=1`, '-bitexact', f]);
+    fs.utimesSync(f, 1_700_000_000, 1_700_000_000);
+    return f;
+  });
+  const alike = fs.statSync(twins[0]).size === fs.statSync(twins[1]).size;
+  const words2 = path.join(tmp, 'one', 'Same.lrc');
+  fs.writeFileSync(words2, '[00:00.00]Which one\n');
+  const chosen = async (...files) => {
+    await at(page, 'upload');
+    await (await page.$('main input[type=file]')).uploadFile(...files);
+    await sleep(500);
+    return page.evaluate(() => ({ list: [...document.querySelectorAll('main .items .path')].map((p) => p.textContent), said: document.querySelector('main .error-box')?.textContent || '' }));
+  };
+  const both = await chosen(twins[1], twins[0]), unclear = await chosen(...twins, words2);
+  await chosen(...twins);
+  const begun = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/api/v1/imports'), { timeout: 15000 }).then((r) => r.json());
+  await click('main button', '開始上傳');
+  const { id: twinBatch } = await begun;
+  let twin = {};
+  for (let i = 0; i < 50; i++) {
+    twin = await api('GET', '/imports/' + twinBatch, undefined, token);
+    if (twin.state === 'review') break;
+    await sleep(200);
+  }
+  await api('POST', `/imports/${twinBatch}/cancel`, undefined, token);
+  ok(alike && both.list.length === 2 && both.list.includes('Same.wav') && both.list.includes('Same (2).wav') && !both.said, `two files of one name: ${JSON.stringify(both)} (#315)`);
+  ok(!unclear.list.length && unclear.said.includes('Same.wav') && unclear.said.includes('選擇資料夾'), `and with lyrics that could be either's: ${JSON.stringify(unclear)} (#315)`);
+  ok(Object.values(twin.counts || {}).reduce((a, b) => a + b, 0) === 2, `both are there to import: ${JSON.stringify({ state: twin.state, counts: twin.counts })} (#315)`);
 }
 
 // Keyboard and focus (review #265–#271).
@@ -1752,7 +1939,7 @@ const parts = {
     await songInfo(page, token);
     await lateAnswers(page, token);
     await leftOpen(page);
-    await byLyrics(page);
+    await byLyrics(page, token);
     await yearPicture(page, token);
   },
   flows: async ({ page, browser }, token) => {

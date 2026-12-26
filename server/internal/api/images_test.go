@@ -543,3 +543,96 @@ func TestDeleteAlbumLetsGoOfItsFiles(t *testing.T) {
 		t.Fatalf("B's cover: %+v", b)
 	}
 }
+
+// A page asking to delete an album with its songs says what goes with them; a picture added to the
+// gallery since stops the deletion, of the album alone or among others, and stays (review #318). An
+// album only removed is, whatever it keeps.
+func TestDeleteAlbumAsShown(t *testing.T) {
+	for _, batch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("batch=%v", batch), func(t *testing.T) {
+			ctx := context.Background()
+			s, h, token, album, upload := galleryAlbum(t, t.TempDir())
+			front := upload(album, "front.jpg", pictureData(t, "jpeg", 30, 30))
+			type extras struct {
+				Pictures, Sidecars, Covers int
+				Token                      string
+			}
+			shown := func() extras {
+				t.Helper()
+				rec := do(t, h, "GET", fmt.Sprintf("/api/v1/albums/extras?ids=%d", album), token, nil)
+				if rec.Code != 200 {
+					t.Fatalf("extras: %d %s", rec.Code, rec.Body)
+				}
+				return decode[map[string]extras](t, rec.Body)[itoa(album)]
+			}
+			del := func(x extras) int {
+				if batch {
+					return do(t, h, "POST", "/api/v1/albums/remove", token, map[string]any{"albums": []int64{album}, "delete_tracks": true,
+						"extras": map[string]string{itoa(album): x.Token}}).Code
+				}
+				return do(t, h, "DELETE", fmt.Sprintf("/api/v1/albums/%d?tracks=1&extras=%s", album, x.Token), token, nil).Code
+			}
+			before := shown()
+			if before.Pictures != 1 || before.Sidecars != 0 || before.Token == "" {
+				t.Fatalf("shown %+v", before)
+			}
+			added := upload(album, "back.png", pictureData(t, "png", 31, 30)) // from another page
+			if code := del(before); code != http.StatusConflict {
+				t.Fatalf("deleted with a picture added since: %d", code)
+			}
+			if code := del(extras{}); code != http.StatusConflict {
+				t.Fatalf("deleted as if it kept nothing: %d", code)
+			}
+			var songs int
+			s.db.QueryRow(`SELECT count(*) FROM album_entries WHERE album_id = ?`, album).Scan(&songs)
+			if list, _ := s.lib.AlbumImages(ctx, album); len(list) != 2 || songs != 1 {
+				t.Fatalf("after: %d pictures, %d songs", len(list), songs)
+			}
+			now := shown()
+			if now.Pictures != 2 || now.Token == before.Token {
+				t.Fatalf("shown anew %+v", now)
+			}
+			if code := del(now); code != 200 {
+				t.Fatalf("as shown: %d", code)
+			}
+			var left int
+			s.db.QueryRow(`SELECT count(*) FROM album_images WHERE id IN (?, ?) AND hidden = 0`, front.ID, added.ID).Scan(&left)
+			if left != 0 {
+				t.Fatalf("%d pictures left", left)
+			}
+		})
+	}
+	s, h, token, album, upload := galleryAlbum(t, t.TempDir())
+	upload(album, "front.jpg", pictureData(t, "jpeg", 30, 30))
+	if rec := do(t, h, "DELETE", fmt.Sprintf("/api/v1/albums/%d?extras=other", album), token, nil); rec.Code != 200 {
+		t.Fatalf("only removed: %d %s", rec.Code, rec.Body)
+	}
+	if list, _ := s.lib.AlbumImages(context.Background(), album); len(list) != 1 {
+		t.Fatalf("only removed: %d pictures", len(list))
+	}
+}
+
+// A song missing from a managed location, its place taken by another file since (its own renamed
+// there, say): deleting the song says so and moves nothing (review #322).
+func TestDeleteSongLeavesAnotherFile(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	s, h, token, _, _ := galleryAlbum(t, root)
+	const key = "library/x/A/01.flac"
+	at := filepath.Join(root, filepath.FromSlash(key))
+	os.MkdirAll(filepath.Dir(at), 0o755)
+	os.WriteFile(at, []byte("the other song"), 0o644)
+	a, _ := s.lib.CreateAsset(ctx, library.Asset{SHA256: "aa", Size: 14, Format: "flac", Codec: "flac"})
+	s.lib.MarkVerified(ctx, a.ID, "local:1:"+key)
+	pub, err := s.lib.Publish(ctx, a.ID, library.EntryInput{Title: "Lost", Artist: "x", Album: "A", AlbumArtist: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := do(t, h, "DELETE", "/api/v1/tracks/"+itoa(pub.TrackID), token, nil)
+	if got := decode[map[string]int](t, rec.Body); rec.Code != 200 || got["replaced"] != 1 || got["trashed"] != 0 || got["trash_failed"] != 0 {
+		t.Fatalf("deleted: %d %v", rec.Code, got)
+	}
+	if b, err := os.ReadFile(at); err != nil || string(b) != "the other song" {
+		t.Fatalf("the other file: %q %v", b, err)
+	}
+}

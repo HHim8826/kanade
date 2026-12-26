@@ -181,6 +181,17 @@ type TopItem struct {
 // A song is one song whatever file of it was played; an album is the one it was played from
 // (followed to where it was merged, through every merge).
 func (s *Store) ListeningTop(ctx context.Context, from, to int64, kind, group, by string, limit int) ([]TopItem, error) {
+	return s.listeningTop(ctx, from, to, kind, group, by, limit, "LEFT JOIN")
+}
+
+// SongsTop is ListeningTop for the songs still in the library: those deleted since take no place in
+// it (review #316).
+func (s *Store) SongsTop(ctx context.Context, from, to int64, kind, by string, limit int) ([]TopItem, error) {
+	return s.listeningTop(ctx, from, to, kind, "tracks", by, limit, "JOIN")
+}
+
+// listeningTop is ListeningTop, songs taking their names by join.
+func (s *Store) listeningTop(ctx context.Context, from, to int64, kind, group, by string, limit int, join string) ([]TopItem, error) {
 	cond, args := kindCond(kind)
 	order := `ms DESC, plays DESC`
 	if by == "plays" {
@@ -214,7 +225,7 @@ func (s *Store) ListeningTop(ctx context.Context, from, to int64, kind, group, b
 			WHERE l.bucket >= ? AND l.bucket < ?` + cond + ` GROUP BY al.id ORDER BY ` + order + ` LIMIT ?`
 	default:
 		q = `SELECT l.track_id, coalesce(t.title, ''), coalesce(t.artist, ''), 0, sum(l.ms) AS ms, sum(l.counted) AS plays, 0
-			FROM listening l LEFT JOIN tracks t ON t.id = l.track_id WHERE l.bucket >= ? AND l.bucket < ?` + cond + `
+			FROM listening l ` + join + ` tracks t ON t.id = l.track_id WHERE l.bucket >= ? AND l.bucket < ?` + cond + `
 			GROUP BY l.track_id ORDER BY ` + order + ` LIMIT ?`
 	}
 	rows, err := s.db.QueryContext(ctx, q, args...)

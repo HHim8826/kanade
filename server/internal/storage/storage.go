@@ -11,6 +11,8 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -113,9 +115,34 @@ type Backend interface {
 type Writer interface {
 	// Put keeps f and returns its key once the stored copy is known to hold f's bytes.
 	Put(ctx context.Context, f PutFile) (key string, err error)
-	// Trash moves key to the store's trash (or deletes it where there is none); a file already gone
-	// is no error.
-	Trash(ctx context.Context, key string) error
+	// Trash moves key to the store's trash (or deletes it where there is none), if it is the file kept
+	// says; another file there is left where it is, and is ErrReplaced (review #322). A file already
+	// gone is no error.
+	Trash(ctx context.Context, key string, kept Kept) error
+}
+
+// Kept is what the library knew of a file it kept and let go of: its size and SHA-256 (0 and "" not
+// known), and when it was last known to be where it was (ms; 0 not known).
+type Kept struct {
+	Size   int64
+	SHA256 string
+	At     int64
+}
+
+// readsAs says whether the file at key of b is the one k says, read from it: for a place that does
+// not tell by itself.
+func readsAs(ctx context.Context, b Backend, key string, k Kept) (bool, error) {
+	f, err := b.Open(ctx, key, 0, -1)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return false, err
+	}
+	return (k.Size <= 0 || n == k.Size) && strings.EqualFold(hex.EncodeToString(h.Sum(nil)), k.SHA256), nil
 }
 
 // Lister is a store that lists the files in one of its folders.
@@ -130,6 +157,8 @@ var (
 	ErrOffline = errors.New("the storage location cannot be reached")
 	// ErrNotFound is a file the store does not have.
 	ErrNotFound = errors.New("the file is not in the storage location")
+	// ErrReplaced is a file that is not the one the library kept at that place, but another put there since.
+	ErrReplaced = errors.New("another file is in its place now")
 	// ErrAuth is a store that refuses the keys or the sign-in it has.
 	ErrAuth = errors.New("the storage location refused its keys or sign-in")
 	// ErrNoRoom is a store without the space a file needs.

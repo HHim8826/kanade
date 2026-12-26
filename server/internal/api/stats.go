@@ -153,7 +153,12 @@ func (s *Server) statsTop(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	list, err := s.lib.ListeningTop(r.Context(), from, to, statsKind(r), q.Get("group"), q.Get("by"), limit)
+	var list []library.TopItem
+	if q.Get("group") == "tracks" && q.Get("kept") == "1" { // only the songs still in the library (review #316)
+		list, err = s.lib.SongsTop(r.Context(), from, to, statsKind(r), q.Get("by"), limit)
+	} else {
+		list, err = s.lib.ListeningTop(r.Context(), from, to, statsKind(r), q.Get("group"), q.Get("by"), limit)
+	}
 	if err != nil {
 		s.internal(w, r, err)
 		return

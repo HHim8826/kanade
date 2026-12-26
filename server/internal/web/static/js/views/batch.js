@@ -2,12 +2,12 @@ import { useEffect, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
 import { addToPlaylist, favs } from '../actions.js';
 import { enqueue, fromEntry, intent, playNext, playQueue } from '../player.js';
-import { driveOnly, trashName, trashNote } from '../places.js';
+import { driveOnly, trashLeft, trashNote } from '../places.js';
 import { go } from '../router.js';
 import { siteName } from '../site.js';
 import { useLook } from '../theme.js';
 import { Cover, Dialog, Empty, ErrorBox, Icon, Spinner, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
-import { CHANGED, Field, GONE, KindPicker, changed, changedNote, done, stale, useRunner } from './organize.js';
+import { CHANGED, Field, GONE, KindPicker, changed, changedNote, done, extrasNote, stale, useRunner } from './organize.js';
 import { moveFiles } from './moves.js';
 import { linkAlbumsWorks } from './works.js';
 import { vocalsBatch } from './vocals.js';
@@ -61,10 +61,14 @@ export function AlbumActions({ sel }) {
     const asked = intent(); // another queue played while the albums are read stays; paused, they are only queued
     songs((items) => asked.stale() || playQueue(items, 0, !asked.held()));
   };
+  const add = (f) => { // to the queue of the device they were asked for (review #320)
+    const asked = intent();
+    songs((items) => (asked.elsewhere() ? toast('控制的裝置換了，這次沒有加入佇列', 'error') : f(items)));
+  };
   return html`<${Actions} list=${[
     { icon: 'play', label: '播放', onClick: play },
-    { icon: 'playNext', label: '下一首播放', onClick: () => songs(playNext) },
-    { icon: 'queue', label: '加入佇列', onClick: () => songs(enqueue) },
+    { icon: 'playNext', label: '下一首播放', onClick: () => add(playNext) },
+    { icon: 'queue', label: '加入佇列', onClick: () => add(enqueue) },
     { icon: 'playlistAdd', label: '加入歌單…', onClick: () => songs(addToPlaylist) },
     { icon: 'favorite', label: '收藏', onClick: () => setFavorites('album', ids, true) },
     { icon: 'favoriteOff', label: '取消收藏', onClick: () => setFavorites('album', ids, false) },
@@ -162,10 +166,12 @@ function EditAlbums({ ids, close }) {
 function RemoveAlbums({ ids, albums, close, onDone }) {
   const [mode, setMode] = useState('keep');
   const [busy, run] = useRunner();
+  const extras = useLoad(() => get('/albums/extras?ids=' + ids.join(',')), [ids]);
   const submit = () => run(async () => {
-    // each as the list showed it (review #305)
+    // each as the list showed it (review #305), what they keep as said here (review #318)
     const members = Object.fromEntries(albums.filter((a) => a.members).map((a) => [a.id, a.members]));
-    const res = await post('/albums/remove', { albums: ids, delete_tracks: mode === 'delete', members }).catch(stale);
+    const tokens = Object.fromEntries(Object.entries(extras.data || {}).map(([id, x]) => [id, x.token]));
+    const res = await post('/albums/remove', { albums: ids, delete_tracks: mode === 'delete', members, extras: tokens }).catch(stale);
     if (res === CHANGED || res === GONE) {
       changed();
       toast(res === GONE ? '選取的專輯有的已經不在曲庫裡（在別處移除了），這次沒有移除任何東西' : `選取的專輯${changedNote}`, 'error');
@@ -175,7 +181,7 @@ function RemoveAlbums({ ids, albums, close, onDone }) {
     if (mode === 'delete') {
       changed();
       const failed = Object.keys(res.failed || {}).length;
-      toast(`已移除 ${ids.length} 張專輯，永久刪除 ${res.deleted.length} 首歌${failed ? `；${failed} 首沒能刪除` : ''}${res.trash_failed ? `；有音檔沒能移到${trashName()}` : ''}`,
+      toast(`已移除 ${ids.length} 張專輯，永久刪除 ${res.deleted.length} 首歌${failed ? `；${failed} 首沒能刪除` : ''}${trashLeft(res)}`,
         failed ? 'error' : 'info');
     } else {
       done(res, `已移除 ${ids.length} 張專輯，歌曲仍在「歌曲」分頁`);
@@ -185,13 +191,14 @@ function RemoveAlbums({ ids, albums, close, onDone }) {
   });
   return html`<${Dialog} title=${`移除 ${ids.length} 張專輯`} onClose=${close} actions=${html`
       <button class="btn text" onClick=${close}>取消</button>
-      <button class=${'btn filled' + (mode === 'delete' ? ' danger' : '')} disabled=${busy} onClick=${submit}>${mode === 'delete' ? '永久刪除' : '移除'}</button>`}>
+      <button class=${'btn filled' + (mode === 'delete' ? ' danger' : '')} disabled=${busy || (mode === 'delete' && !extras.data)} onClick=${submit}>${mode === 'delete' ? '永久刪除' : '移除'}</button>`}>
     <div class="choice-list" role="radiogroup">
       <label class=${mode === 'keep' ? 'on' : ''}><input type="radio" checked=${mode === 'keep'} onChange=${() => setMode('keep')} />
         <span><b>只移除專輯</b><span class="sub">歌曲留在「歌曲」分頁，音檔不動。可在修改紀錄一次撤回。</span></span></label>
       <label class=${mode === 'delete' ? 'on' : ''}><input type="radio" checked=${mode === 'delete'} onChange=${() => setMode('delete')} />
-        <span><b>連同歌曲永久刪除</b><span class="sub">只在這些專輯的歌曲從曲庫刪除；${trashNote()}。無法在 ${siteName()} 撤回。也收錄在其他專輯的歌曲不受影響。</span></span></label>
+        <span><b>連同歌曲永久刪除</b><span class="sub">只在這些專輯的歌曲從曲庫刪除；${trashNote()}。${extrasNote(extras.data)}無法在 ${siteName()} 撤回。也收錄在其他專輯的歌曲不受影響。</span></span></label>
     </div>
+    ${mode === 'delete' && html`<${ErrorBox} error=${extras.error} onRetry=${extras.reload} />`}
   <//>`;
 }
 
@@ -319,7 +326,7 @@ function DeleteSongs({ items, close, onDone }) {
     changed();
     const bad = Object.entries(res.failed);
     if (!bad.length) {
-      toast(`已永久刪除 ${res.deleted.length} 首歌${res.trash_failed ? `；有音檔沒能移到${trashName()}` : ''}`);
+      toast(`已永久刪除 ${res.deleted.length} 首歌${trashLeft(res)}`);
       close();
       onDone();
       return;

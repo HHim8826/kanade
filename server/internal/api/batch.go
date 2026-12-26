@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/HHim8826/kanade/server/internal/importer"
 	"github.com/HHim8826/kanade/server/internal/library"
@@ -61,19 +62,29 @@ func (s *Server) editAlbums(w http.ResponseWriter, r *http.Request) {
 
 // removeAlbums takes albums off the library as one edit, their songs staying; with delete_tracks,
 // the songs only on those albums are then deleted for good (not undone), each reported. With
-// members (album -> AlbumSummary.Members, as the page asking showed it), only if each album's
-// entries are still those: else 409 and nothing is removed (review #305).
+// members (album -> AlbumSummary.Members, as the page asking showed it) and extras (album ->
+// AlbumExtras.Token), only if each album's entries, and with delete_tracks what it keeps besides them,
+// are still those: else 409 and nothing is removed (reviews #305, #318).
 func (s *Server) removeAlbums(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Albums       []int64          `json:"albums"`
 		DeleteTracks bool             `json:"delete_tracks"`
 		Members      map[int64]string `json:"members"`
+		Extras       map[int64]string `json:"extras"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	g, tracks, err := s.lib.RemoveAlbumsAsShown(r.Context(), req.Albums, req.Members) // with the songs missing from Drive
+	want := map[int64]library.AsShown{}
+	for _, id := range req.Albums {
+		w := library.AsShown{Members: req.Members[id]}
+		if x, ok := req.Extras[id]; ok && req.DeleteTracks {
+			w.Extras = &x
+		}
+		want[id] = w
+	}
+	g, tracks, kept, err := s.lib.RemoveAlbumsAsShown(r.Context(), req.Albums, want) // with the songs missing from Drive
 	if err != nil {
 		s.libError(w, r, err)
 		return
@@ -82,14 +93,34 @@ func (s *Server) removeAlbums(w http.ResponseWriter, r *http.Request) {
 	if req.DeleteTracks {
 		res := s.deleteTracks(r, tracks, true)
 		// What the albums kept besides their songs goes with them, as when one is deleted (review #247).
-		for _, id := range req.Albums {
-			if err := s.lib.LetAlbumFilesGo(context.WithoutCancel(r.Context()), id); err != nil {
-				s.log.Warn("letting go of an album's files", "album", id, "err", err)
+		for i, extras := range kept {
+			if err := s.lib.LetAlbumFilesGo(context.WithoutCancel(r.Context()), extras); err != nil {
+				s.log.Warn("letting go of an album's files", "album", req.Albums[i], "err", err)
 			}
 		}
-		out["deleted"], out["failed"], out["trashed"], out["trash_failed"] = res.Deleted, res.Failed, res.Trashed, res.TrashFailed
+		out["deleted"], out["failed"], out["trashed"], out["trash_failed"], out["replaced"] = res.Deleted, res.Failed, res.Trashed, res.TrashFailed, res.Replaced
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// albumExtras says what albums (ids, by commas) keep besides their songs, for the page that asks
+// whether to delete them (review #318).
+func (s *Server) albumExtras(w http.ResponseWriter, r *http.Request) {
+	var ids []int64
+	for _, f := range strings.Split(r.URL.Query().Get("ids"), ",") {
+		id, err := strconv.ParseInt(f, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, errors.New("ids: the albums' numbers, by commas"))
+			return
+		}
+		ids = append(ids, id)
+	}
+	extras, err := s.lib.AlbumExtras(r.Context(), ids)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, extras)
 }
 
 type deleted struct {
@@ -97,6 +128,8 @@ type deleted struct {
 	Failed      map[string]string `json:"failed"` // song -> why
 	Trashed     int               `json:"trashed"`
 	TrashFailed int               `json:"trash_failed"`
+	// Replaced are files left alone: another was put in the place of the song's (review #322).
+	Replaced int `json:"replaced"`
 }
 
 // deleteTracks deletes songs for good, each on its own; onlyLoose leaves songs still on an album.
@@ -130,7 +163,7 @@ func (s *Server) deleteTracks(r *http.Request, ids []int64, onlyLoose bool) dele
 		files = append(files, f...)
 		out.Deleted = append(out.Deleted, id)
 	}
-	out.Trashed, out.TrashFailed = s.trashFiles(r, files)
+	out.Trashed, out.TrashFailed, out.Replaced = s.trashFiles(r, files)
 	return out
 }
 

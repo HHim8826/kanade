@@ -881,15 +881,30 @@ func (p *progressReader) Read(b []byte) (int, error) {
 
 // Trash moves key to .kanade-trash/<date>/ in the bucket (a copy, then the delete). Each file
 // trashed keeps a copy of its own: one trashed there the same day stays, and the later one goes
-// beside it, named by its content, so trying again after the copy goes to the same copy (#277).
-func (s *S3) Trash(ctx context.Context, key string) error {
+// beside it, named by its content, so trying again after the copy goes to the same copy (#277). An
+// object that is not the one kept says stays: Put has each keep its SHA-256, one put there by
+// something else has none, or its own, and its bytes are read (review #322).
+func (s *S3) Trash(ctx context.Context, key string, kept Kept) error {
 	if s.mode != Managed {
 		return ErrReadOnly
 	}
 	src := s.full(key)
-	o, _, err := s.head(ctx, src)
+	o, h, err := s.head(ctx, src)
 	if err != nil {
 		return err
+	}
+	if kept.Size > 0 && o.Size != kept.Size {
+		return ErrReplaced
+	}
+	if kept.SHA256 != "" && !strings.EqualFold(h.Get(metaSHA256), kept.SHA256) {
+		if h.Get(metaSHA256) != "" {
+			return ErrReplaced
+		}
+		if same, err := readsAs(ctx, s, key, kept); err != nil {
+			return err
+		} else if !same {
+			return ErrReplaced
+		}
 	}
 	dst := s.full(trashDir + "/" + s.now().UTC().Format("20060102") + "/" + key)
 	there, _, err := s.head(ctx, dst)

@@ -202,6 +202,13 @@ func serve(ctx context.Context, cfg config.Config, args []string) error {
 	} else if n > 0 {
 		log.Info("let go of lyrics that are not lyrics", "songs", n)
 	}
+	go func() { // lyrics kept before they were searched; a search finds those done meanwhile
+		if n, err := lib.EnsureLyricIndex(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("lyrics for searching", "err", err)
+		} else if n > 0 {
+			log.Info("lyrics made ready for searching", "songs", n)
+		}
+	}()
 	store := &settings.Store{DB: d}
 	named, err := site.Open(ctx, d)
 	if err != nil {

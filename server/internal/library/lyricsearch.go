@@ -1,12 +1,16 @@
 package library
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/HHim8826/kanade/server/internal/db"
 )
 
 // LyricHit is a song whose lyrics have the words searched for: the first line that does, and where
@@ -15,12 +19,6 @@ type LyricHit struct {
 	Track TrackItem `json:"track"`
 	Line  string    `json:"line"`
 	AtMS  int64     `json:"at_ms"`
-}
-
-// lyricKeys is a song's lyrics as searched: each line normalized, one a line, as of updated.
-type lyricKeys struct {
-	updated int64
-	text    string
 }
 
 var (
@@ -76,6 +74,80 @@ func minLyricQuery(q string) int {
 	return 2
 }
 
+// lyricText is lyrics as they are searched: each line normalized, one a line.
+func lyricText(text string) string {
+	var b strings.Builder
+	for _, line := range lyricLines(text) {
+		b.WriteString(Normalize(line.text))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// lyricIndexVersion changes whenever what lyricText makes does: EnsureLyricIndex then makes all anew.
+const lyricIndexVersion = "1"
+
+func indexLyrics(ctx context.Context, q querier, trackID int64, text string) error {
+	_, err := q.ExecContext(ctx, `INSERT INTO lyric_index (track_id, text) VALUES (?, ?)
+		ON CONFLICT (track_id) DO UPDATE SET text = excluded.text`, trackID, lyricText(text))
+	return err
+}
+
+// EnsureLyricIndex makes the search text of the lyrics that have none (kept before there was any, or
+// by an older version), some at a time: tens of thousands take a while, which nothing waits for
+// (review #319). Until then a search finds those that are done.
+func (s *Store) EnsureLyricIndex(ctx context.Context) (made int, err error) {
+	if v, err := db.GetSetting(ctx, s.db, "lyric_index"); err != nil {
+		return 0, err
+	} else if v != lyricIndexVersion {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM lyric_index`); err != nil {
+			return 0, err
+		}
+		if err := db.SetSetting(ctx, s.db, "lyric_index", lyricIndexVersion); err != nil {
+			return 0, err
+		}
+	}
+	for {
+		n, err := s.indexSomeLyrics(ctx, 100)
+		if made += n; err != nil || n == 0 {
+			return made, err
+		}
+	}
+}
+
+func (s *Store) indexSomeLyrics(ctx context.Context, most int) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT track_id, text FROM lyrics
+		WHERE track_id NOT IN (SELECT track_id FROM lyric_index) LIMIT ?`, most)
+	if err != nil {
+		return 0, err
+	}
+	texts := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var text string
+		if err := rows.Scan(&id, &text); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		texts[id] = text
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for id, text := range texts {
+		if err := indexLyrics(ctx, tx, id, text); err != nil {
+			return 0, err
+		}
+	}
+	return len(texts), tx.Commit()
+}
+
 // SearchLyrics finds songs by a line of their lyrics, written the way titles are searched (width,
 // case, kana, spaces and punctuation aside); songs played more come first.
 func (s *Store) SearchLyrics(ctx context.Context, q string, limit int) ([]LyricHit, error) {
@@ -84,20 +156,18 @@ func (s *Store) SearchLyrics(ctx context.Context, q string, limit int) ([]LyricH
 	if utf8.RuneCountInString(key) < minLyricQuery(key) {
 		return hits, nil
 	}
-	ids, err := s.lyricsWith(ctx, key)
+	ids, err := idsTx(ctx, s.db, `SELECT l.track_id FROM lyric_index l WHERE instr(l.text, ?) > 0
+		AND EXISTS (SELECT 1 FROM track_assets ta JOIN assets a ON a.id = ta.asset_id WHERE ta.track_id = l.track_id AND a.state = 'verified')
+		ORDER BY (SELECT count(*) FROM plays p WHERE p.track_id = l.track_id) DESC, l.track_id LIMIT ?`, key, limit)
 	if err != nil || len(ids) == 0 {
 		return hits, err
 	}
-	in := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	args := make([]any, len(ids), len(ids)+1)
-	for i, id := range ids {
-		args[i] = id
-	}
-	tracks, err := scanTracks(s.db.QueryContext(ctx, trackSQL+` WHERE t.id IN (`+in+`)
-		ORDER BY (SELECT count(*) FROM plays p WHERE p.track_id = t.id) DESC, t.id LIMIT ?`, append(args, limit)...))
+	list, _ := json.Marshal(ids)
+	tracks, err := scanTracks(s.db.QueryContext(ctx, trackSQL+` WHERE t.id IN (SELECT value FROM json_each(?))`, string(list)))
 	if err != nil {
 		return nil, err
 	}
+	slices.SortFunc(tracks, func(a, b TrackItem) int { return cmp.Compare(slices.Index(ids, a.ID), slices.Index(ids, b.ID)) })
 	for _, t := range tracks {
 		l, err := s.Lyrics(ctx, t.ID)
 		if err != nil {
@@ -117,61 +187,4 @@ func (s *Store) SearchLyrics(ctx context.Context, q string, limit int) ([]LyricH
 		}
 	}
 	return hits, nil
-}
-
-// lyricsWith is the songs with key in a line of their lyrics. The normalized lyrics are kept in
-// memory (a kilobyte or two a song); each search reads again those changed since.
-func (s *Store) lyricsWith(ctx context.Context, key string) ([]int64, error) {
-	s.lyricMu.Lock()
-	defer s.lyricMu.Unlock()
-	rows, err := s.db.QueryContext(ctx, `SELECT track_id, updated_at FROM lyrics`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	stamps := map[int64]int64{}
-	for rows.Next() {
-		var id, updated int64
-		if err := rows.Scan(&id, &updated); err != nil {
-			return nil, err
-		}
-		stamps[id] = updated
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
-	if s.lyricKeys == nil {
-		s.lyricKeys = map[int64]lyricKeys{}
-	}
-	for id := range s.lyricKeys {
-		if _, ok := stamps[id]; !ok {
-			delete(s.lyricKeys, id)
-		}
-	}
-	var ids []int64
-	for id, updated := range stamps {
-		k, ok := s.lyricKeys[id]
-		if !ok || k.updated != updated {
-			l, err := s.Lyrics(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			if l == nil {
-				continue
-			}
-			var b strings.Builder
-			for _, line := range lyricLines(l.Text) {
-				b.WriteString(Normalize(line.text))
-				b.WriteByte('\n')
-			}
-			k = lyricKeys{l.UpdatedAt, b.String()}
-			s.lyricKeys[id] = k
-		}
-		if strings.Contains(k.text, key) {
-			ids = append(ids, id)
-		}
-	}
-	slices.Sort(ids)
-	return ids, nil
 }

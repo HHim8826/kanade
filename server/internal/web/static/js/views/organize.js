@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { ApiError, api, get, post } from '../api.js';
 import { forgetAlbums } from '../effects.js';
 import { go, href } from '../router.js';
-import { driveOnly, missingNote, places, trashName, trashNote } from '../places.js';
+import { driveOnly, missingNote, places, trashLeft, trashNote } from '../places.js';
 import { createStore, useStore } from '../store.js';
 import { siteName } from '../site.js';
 import { Cover, Dialog, Empty, ErrorBox, Icon, IconButton, PageTitle, Spinner, html, showDialog, toast, useLoad } from '../ui.js';
@@ -210,7 +210,7 @@ function TrackEditor({ id, close }) {
       const r = await api('DELETE', '/tracks/' + id).catch(gone);
       changed();
       if (r === GONE) toast(`「${d.title}」已經不在曲庫裡（在別處刪除了），這次沒有刪除任何歌曲`);
-      else toast(r.trash_failed ? `已刪除；有音檔沒能移到${trashName()}` : '已永久刪除');
+      else toast('已永久刪除' + trashLeft(r));
     },
   });
   return html`<${Dialog} title="編輯歌曲資訊" onClose=${close} actions=${d && html`
@@ -356,12 +356,24 @@ export function removeAlbum(album) {
   showDialog((close) => html`<${RemoveAlbum} album=${album} close=${close} />`);
 }
 
+// extrasNote says what albums keep besides their songs, which goes with them (review #318): map is the
+// answer of GET /albums/extras.
+export function extrasNote(map) {
+  const sum = (k) => Object.values(map || {}).reduce((n, x) => n + x[k], 0);
+  const list = [sum('pictures') && `內頁圖 ${sum('pictures')} 張`, sum('sidecars') && `CUE 與 log ${sum('sidecars')} 個`, sum('covers') && '封面'].filter(Boolean);
+  return list.length ? `${list.join('、')}也一起刪除。` : '';
+}
+
 function RemoveAlbum({ album, close }) {
   const [mode, setMode] = useState('keep');
   const [busy, run] = useRunner();
+  const extras = useLoad(() => get('/albums/extras?ids=' + album.id), [album.id]);
   const submit = () => run(async () => {
     const q = new URLSearchParams({ members: album.members || '' });
-    if (mode === 'delete') q.set('tracks', '1');
+    if (mode === 'delete') {
+      q.set('tracks', '1');
+      q.set('extras', extras.data[album.id].token); // what it keeps, as said here (review #318)
+    }
     const res = await api('DELETE', `/albums/${album.id}?${q}`).catch(stale);
     if (res === CHANGED) {
       changed();
@@ -374,7 +386,7 @@ function RemoveAlbum({ album, close }) {
       toast(`專輯「${album.title}」已經不在曲庫裡（在別處移除了），這次沒有刪除任何東西`);
     } else if (mode === 'delete') {
       changed();
-      toast(`已刪除專輯與 ${res.deleted_tracks} 首歌曲${res.trash_failed ? `；有音檔沒能移到${trashName()}` : ''}`);
+      toast(`已刪除專輯與 ${res.deleted_tracks} 首歌曲${trashLeft(res)}`);
     } else {
       done(res, `已移除「${album.title}」，歌曲仍在「歌曲」分頁`);
     }
@@ -383,13 +395,14 @@ function RemoveAlbum({ album, close }) {
   });
   return html`<${Dialog} title="移除專輯" onClose=${close} actions=${html`
       <button class="btn text" onClick=${close}>取消</button>
-      <button class=${'btn filled' + (mode === 'delete' ? ' danger' : '')} disabled=${busy} onClick=${submit}>${mode === 'delete' ? '永久刪除' : '移除'}</button>`}>
+      <button class=${'btn filled' + (mode === 'delete' ? ' danger' : '')} disabled=${busy || (mode === 'delete' && !extras.data)} onClick=${submit}>${mode === 'delete' ? '永久刪除' : '移除'}</button>`}>
     <div class="choice-list" role="radiogroup">
       <label class=${mode === 'keep' ? 'on' : ''}><input type="radio" checked=${mode === 'keep'} onChange=${() => setMode('keep')} />
         <span><b>只移除專輯</b><span class="sub">歌曲留在「歌曲」分頁，音檔不動。可在修改紀錄撤回。</span></span></label>
       <label class=${mode === 'delete' ? 'on' : ''}><input type="radio" checked=${mode === 'delete'} onChange=${() => setMode('delete')} />
-        <span><b>連同歌曲永久刪除</b><span class="sub">只在這張專輯的歌曲從曲庫刪除；${trashNote()}。無法在 ${siteName()} 撤回。也收錄在其他專輯的歌曲與音檔不受影響。</span></span></label>
+        <span><b>連同歌曲永久刪除</b><span class="sub">只在這張專輯的歌曲從曲庫刪除；${trashNote()}。${extrasNote(extras.data)}無法在 ${siteName()} 撤回。也收錄在其他專輯的歌曲與音檔不受影響。</span></span></label>
     </div>
+    ${mode === 'delete' && html`<${ErrorBox} error=${extras.error} onRetry=${extras.reload} />`}
   <//>`;
 }
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,11 +18,14 @@ import (
 	"github.com/HHim8826/kanade/server/internal/staging"
 )
 
-// waitState waits for the worker to move a batch to state; to done, cleared up too (review #231).
+// waitState waits for the worker to move a batch to state; to done, cleared up too (review #231). It
+// waits as long as the batch gets on, on a machine however slow (review #323), but not for one that
+// stands still for ten seconds, nor for good.
 func waitState(t *testing.T, im *Importer, batch int64, state string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	const still, most = 10 * time.Second, 90 * time.Second
+	start, moved, was := time.Now(), time.Now(), ""
+	for {
 		b, err := im.Batch(context.Background(), batch)
 		if err != nil {
 			t.Fatal(err)
@@ -29,10 +33,14 @@ func waitState(t *testing.T, im *Importer, batch int64, state string) {
 		if b.State == state && (state != BatchDone || im.finishing.Load() == 0) {
 			return
 		}
+		if now := fmt.Sprint(b.State, b.Counts); now != was {
+			moved, was = time.Now(), now
+		}
+		if time.Since(moved) > still || time.Since(start) > most {
+			t.Fatalf("batch is %s, want %s: %v, the same for %v of %v", b.State, state, b.Counts, time.Since(moved).Round(time.Second), time.Since(start).Round(time.Second))
+		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	b, _ := im.Batch(context.Background(), batch)
-	t.Fatalf("batch is %s, want %s", b.State, state)
 }
 
 func startWorker(t *testing.T, im *Importer) {

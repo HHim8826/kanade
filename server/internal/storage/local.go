@@ -624,8 +624,9 @@ func syncDir(r *os.Root, dir string) {
 
 func mib(n int64) string { return fmt.Sprintf("%d MiB", n>>20) }
 
-// Trash moves key into the folder's trash, under the day it went there.
-func (l *Local) Trash(ctx context.Context, key string) error {
+// Trash moves key into the folder's trash, under the day it went there, once it is seen to be the
+// file kept says.
+func (l *Local) Trash(ctx context.Context, key string, kept Kept) error {
 	if l.mode != Managed {
 		return ErrReadOnly
 	}
@@ -641,8 +642,22 @@ func (l *Local) Trash(ctx context.Context, key string) error {
 	}
 	defer r.Close()
 	from := filepath.FromSlash(key)
-	if _, err := r.Lstat(from); errors.Is(err, fs.ErrNotExist) {
+	st, err := r.Lstat(from)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if kept.Size > 0 && st.Size() != kept.Size {
+		return ErrReplaced
+	}
+	if kept.SHA256 != "" {
+		if same, err := readsAs(ctx, l, key, kept); err != nil {
+			return err
+		} else if !same {
+			return ErrReplaced
+		}
 	}
 	to := filepath.Join(trashDir, time.Now().Format("20060102"), from)
 	if err := r.MkdirAll(filepath.Dir(to), 0o755); err != nil {

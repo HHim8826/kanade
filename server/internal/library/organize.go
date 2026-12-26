@@ -1006,46 +1006,63 @@ func (s *Store) RemoveEntries(ctx context.Context, albumID int64, entryIDs []int
 	})
 }
 
-// RemoveAlbum removes every entry of an album, as RemoveEntries, if they are still those members
-// names (AlbumDetail.Members; "" for whatever they are): else nothing is removed and it says
-// ErrChanged (review #305: an album emptied keeps its number, and songs imported again with its
-// name and artist go back to it). It says the songs the entries were of.
-func (s *Store) RemoveAlbum(ctx context.Context, albumID int64, want string) (int64, []int64, error) {
-	title, err := s.name(ctx, "album", albumID)
-	if err != nil {
-		return 0, nil, err
-	}
-	var tracks []int64
-	g, err := s.edit(ctx, SourceUser, fmt.Sprintf("移除專輯「%s」", title), func(e *editor) error {
-		tracks = tracks[:0]
-		return e.removeAlbum(albumID, want, &tracks)
-	})
-	return g, tracks, err
+// AsShown is an album as the page asking to remove it showed it: its entries (AlbumSummary.Members,
+// "" for whatever they are), and, when what it keeps besides them is to go too, that
+// (AlbumExtras.Token; nil for whatever it is).
+type AsShown struct {
+	Members string
+	Extras  *string
 }
 
-// removeAlbum takes every entry off an album if they are still those want names ("" for whatever
-// they are; else ErrChanged), adding the songs they were of to tracks.
-func (e *editor) removeAlbum(albumID int64, want string, tracks *[]int64) error {
+// RemoveAlbum removes every entry of an album, as RemoveEntries, if it is still as want says: else
+// nothing is removed and it says ErrChanged (review #305: an album emptied keeps its number, and
+// songs imported again with its name and artist go back to it; review #318: a picture added since).
+// It says the songs the entries were of, and what the album keeps besides them (LetAlbumFilesGo).
+func (s *Store) RemoveAlbum(ctx context.Context, albumID int64, want AsShown) (int64, []int64, AlbumExtras, error) {
+	title, err := s.name(ctx, "album", albumID)
+	if err != nil {
+		return 0, nil, AlbumExtras{}, err
+	}
+	var tracks []int64
+	var extras AlbumExtras
+	g, err := s.edit(ctx, SourceUser, fmt.Sprintf("移除專輯「%s」", title), func(e *editor) (err error) {
+		tracks = tracks[:0]
+		extras, err = e.removeAlbum(albumID, want, &tracks)
+		return err
+	})
+	return g, tracks, extras, err
+}
+
+// removeAlbum takes every entry off an album if it is still as want says (else ErrChanged), adding
+// the songs they were of to tracks, and says what the album keeps besides them.
+func (e *editor) removeAlbum(albumID int64, want AsShown, tracks *[]int64) (AlbumExtras, error) {
+	extras, err := albumExtras(e.ctx, e.tx, albumID)
+	if err != nil {
+		return extras, err
+	}
+	if want.Extras != nil && *want.Extras != extras.Token {
+		return extras, ErrChanged
+	}
 	entries, err := e.entries(albumID)
 	if err != nil {
-		return err
+		return extras, err
 	}
 	ids := make([]int64, len(entries))
 	for i, en := range entries {
 		ids[i] = en.ID
 	}
-	if want != "" && members(ids) != want {
-		return ErrChanged
+	if want.Members != "" && members(ids) != want.Members {
+		return extras, ErrChanged
 	}
 	for _, en := range entries {
 		if err := e.removeEntry(en.ID); err != nil {
-			return err
+			return extras, err
 		}
 		if !slices.Contains(*tracks, en.TrackID) {
 			*tracks = append(*tracks, en.TrackID)
 		}
 	}
-	return nil
+	return extras, nil
 }
 
 // members names a set of entries: their numbers, which are never given again (0053).
@@ -1623,6 +1640,7 @@ func deleteTracksTx(ctx context.Context, tx *sql.Tx, ids []int64) ([]string, err
 	}
 	list, _ = json.Marshal(assets)
 	var drive []string
+	// Owed to the trash until they are there, in the same transaction (review #26).
 	rows, err := tx.QueryContext(ctx, `SELECT file_ref FROM assets WHERE id IN `+these+` AND coalesce(file_ref, '') != ''`, string(list))
 	if err != nil {
 		return nil, err
@@ -1636,6 +1654,11 @@ func deleteTracksTx(ctx context.Context, tx *sql.Tx, ids []int64) ([]string, err
 		drive = append(drive, ref)
 	}
 	rows.Close()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO file_trash (file_id, created_at, next_at, size, sha256, kept_at)
+		SELECT file_ref, ?2, 0, size, sha256, coalesce(verified_at, 0) FROM assets WHERE id IN `+these+` AND coalesce(file_ref, '') != ''`+owedAgain,
+		string(list), db.Now()); err != nil {
+		return nil, err
+	}
 	for _, q := range []string{
 		`UPDATE import_items SET asset_id = NULL WHERE asset_id IN ` + these,
 		`DELETE FROM plays WHERE asset_id IN ` + these,
@@ -1645,13 +1668,6 @@ func deleteTracksTx(ctx context.Context, tx *sql.Tx, ids []int64) ([]string, err
 		if _, err := tx.ExecContext(ctx, q, string(list)); err != nil {
 			return nil, err
 		}
-	}
-	// Owed to the Drive trash until they are there, in the same transaction (review #26).
-	files, _ := json.Marshal(drive)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO file_trash (file_id, created_at) SELECT value, ?2 FROM json_each(?1) WHERE true
-		ON CONFLICT (file_id) DO UPDATE SET created_at = excluded.created_at, done_at = 0, tries = 0, next_at = 0, last_error = ''`,
-		string(files), db.Now()); err != nil {
-		return nil, err
 	}
 	return drive, nil
 }

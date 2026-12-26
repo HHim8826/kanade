@@ -68,7 +68,9 @@ func (s *Server) editTrack(w http.ResponseWriter, r *http.Request) {
 // It goes through the library's trash lock, which also checks that no re-import took the file up
 // again meanwhile (review #44). The request waits for the moves trashWait at most, then answers
 // with what is done: the rest go on in the background (review #225), owed until they are done.
-func (s *Server) trashFiles(r *http.Request, ids []string) (trashed, failed int) {
+// replaced are those left where they are: not the library's file any more, but another put in its
+// place (review #322).
+func (s *Server) trashFiles(r *http.Request, ids []string) (trashed, failed, replaced int) {
 	results := make(chan int, len(ids))
 	ctx := context.WithoutCancel(r.Context())
 	go func() {
@@ -90,12 +92,14 @@ func (s *Server) trashFiles(r *http.Request, ids []string) (trashed, failed int)
 				trashed++
 			case library.TrashFailedTry:
 				failed++
+			case library.TrashReplaced:
+				replaced++
 			}
 		case <-timeout.C:
-			return trashed, failed
+			return trashed, failed, replaced
 		}
 	}
-	return trashed, failed
+	return trashed, failed, replaced
 }
 
 // trashWait is how long a deletion waits for its files to reach the trash before it answers.
@@ -112,8 +116,8 @@ func (s *Server) deleteTrack(w http.ResponseWriter, r *http.Request) {
 		s.libError(w, r, err)
 		return
 	}
-	trashed, failed := s.trashFiles(r, files)
-	writeJSON(w, http.StatusOK, map[string]int{"trashed": trashed, "trash_failed": failed})
+	trashed, failed, replaced := s.trashFiles(r, files)
+	writeJSON(w, http.StatusOK, map[string]int{"trashed": trashed, "trash_failed": failed, "replaced": replaced})
 }
 
 func (s *Server) restoreTrack(w http.ResponseWriter, r *http.Request) {
@@ -250,8 +254,9 @@ func (s *Server) removeEntries(w http.ResponseWriter, r *http.Request) {
 // deleteAlbum removes the album (undoable; its songs stay as standalone songs). With ?tracks=1 the
 // songs that are on no other album are then deleted for good and their files go to the trash, with
 // the album's gallery, cover and sidecars (review #247); files other albums share are never touched
-// (plan §8). With ?members (AlbumDetail.Members, as the page asking showed the album), only if its
-// entries are still those: else 409 and nothing is removed (review #305).
+// (plan §8). With ?members (AlbumDetail.Members, as the page asking showed the album) and, with
+// ?tracks=1, ?extras (AlbumExtras.Token), only if its entries and what it keeps besides them are
+// still those: else 409 and nothing is removed (reviews #305, #318).
 func (s *Server) deleteAlbum(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {
@@ -268,13 +273,19 @@ func (s *Server) deleteAlbum(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, library.ErrNotFound)
 		return
 	}
-	g, tracks, err := s.lib.RemoveAlbum(ctx, id, r.URL.Query().Get("members")) // with the songs missing from Drive
+	q := r.URL.Query()
+	want := library.AsShown{Members: q.Get("members")}
+	if q.Get("tracks") == "1" && q.Has("extras") {
+		shown := q.Get("extras")
+		want.Extras = &shown
+	}
+	g, tracks, kept, err := s.lib.RemoveAlbum(ctx, id, want) // with the songs missing from Drive
 	if err != nil {
 		s.libError(w, r, err)
 		return
 	}
 	out := map[string]int64{"group": g}
-	if r.URL.Query().Get("tracks") == "1" {
+	if q.Get("tracks") == "1" {
 		ctx := context.WithoutCancel(ctx) // the album is off: its songs go too, whoever asked is gone or not
 		var files []string
 		deleted := 0
@@ -296,12 +307,12 @@ func (s *Server) deleteAlbum(w http.ResponseWriter, r *http.Request) {
 			deleted++
 		}
 		// What the album kept besides its songs goes with them: its gallery, cover and sidecars (review #247).
-		if err := s.lib.LetAlbumFilesGo(ctx, id); err != nil {
+		if err := s.lib.LetAlbumFilesGo(ctx, kept); err != nil {
 			s.internal(w, r, err)
 			return
 		}
-		trashed, failed := s.trashFiles(r, files)
-		out["deleted_tracks"], out["trashed"], out["trash_failed"] = int64(deleted), int64(trashed), int64(failed)
+		trashed, failed, replaced := s.trashFiles(r, files)
+		out["deleted_tracks"], out["trashed"], out["trash_failed"], out["replaced"] = int64(deleted), int64(trashed), int64(failed), int64(replaced)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
