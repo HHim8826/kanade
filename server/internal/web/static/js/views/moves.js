@@ -18,8 +18,8 @@ const reasons = {
   dest_auth: '目的地不接受目前的登入或金鑰：Google Drive 或 OneDrive 請重新連線，R2 請更新金鑰',
   dest_full: '目的地的空間不夠',
   dest_gone: '目的地已移除或改成只讀來源，搬移停止了',
-  origin_offline: '檔案所在的位置目前連不上',
-  origin_auth: '檔案所在的位置不接受目前的登入或金鑰',
+  origin_offline: '那裡目前連不上',
+  origin_auth: '那裡不接受目前的登入或金鑰',
   staging: '伺服器的暫存空間不夠（雲端之間搬移時，檔案要先經過伺服器）',
   error: '發生錯誤',
 };
@@ -108,6 +108,8 @@ export function MoveCard({ v, onChange }) {
   const left = v.files - v.moved - v.skipped - v.failed;
   const where = v.dest_name ? `「${v.dest_name}」` : '已移除的位置';
   const what = v.origin ? `「${v.title}」的所有檔案` : v.albums && v.albums.length > 1 ? `「${v.title}」等 ${v.albums.length} 張專輯` : `「${v.title}」`;
+  // Waiting only for places that cannot be read: which, and how many files are there.
+  const held = v.held && v.held.length > 0 && v.held.map((h) => `「${h.name || '已移除的位置'}」的 ${h.files} 個檔案`).join('、');
   const c = v.current;
   const sent = v.moved_bytes + (c ? c.sent : 0);
   // Only a move with files it could not move opens: to list them.
@@ -130,7 +132,7 @@ export function MoveCard({ v, onChange }) {
     ${!over && html`<div class="progress" role="progressbar" aria-valuenow=${Math.round((v.bytes ? sent / v.bytes : (v.files - left) / v.files) * 100)} aria-valuemin="0" aria-valuemax="100">
       <div style=${{ width: `${Math.min(v.bytes ? sent / v.bytes : (v.files - left) / v.files, 1) * 100}%` }}></div></div>`}
     ${v.state === 'running' && c && html`<div class="sub">正在搬：${fileKinds[c.kind] || ''} ${c.name}${c.total ? `（${Math.round((c.sent / c.total) * 100)}%）` : ''}</div>`}
-    ${v.reason && html`<div class="task-error">${reasons[v.reason] || reasons.error}${v.error ? `：${v.error}` : ''}${v.state === 'waiting' && v.next_at ? `。${fmtWhen(v.next_at)} 自動再試。` : ''}</div>`}
+    ${v.reason && html`<div class="task-error">${held ? `還有${held}沒搬，${reasons[v.reason]}` : reasons[v.reason] || reasons.error}${v.error ? `：${v.error}` : ''}${v.state === 'waiting' && v.next_at ? `。${fmtWhen(v.next_at)} 自動再試。` : ''}</div>`}
     ${v.state === 'canceled' && left > 0 && !v.reason && html`<div class="sub">還有 ${left} 個檔案沒有搬，留在原處。</div>`}
     ${v.skipped > 0 && html`<div class="sub">略過的是搬移開始後已從曲庫移除或已被搬走的檔案。</div>`}
     <div class="task-actions">

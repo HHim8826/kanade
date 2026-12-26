@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -68,6 +69,8 @@ const usage = `usage: kanade [-data DIR] <command>
   config set KEY VALUE                      change one: listen, public_url, aria2 or trusted_proxy
                                             ("" for the default)
   backup FILE                               copy the database to FILE while the service runs
+  places                                    list where the library's music is, tab-separated:
+                                            kind, mode, songs, name, path
   schema [FILE]                             print the database schema FILE has (without changing
                                             it), or the one this program makes
   google client FILE                        load the OAuth client JSON from Google Cloud
@@ -116,6 +119,8 @@ func main() {
 		err = configCmd(cfg, args[1:])
 	case "backup":
 		err = backupCmd(ctx, cfg, args[1:])
+	case "places":
+		err = placesCmd(ctx, cfg, os.Stdout)
 	case "schema":
 		err = schemaCmd(ctx, args[1:])
 	case "version":
@@ -581,6 +586,53 @@ func backupCmd(ctx context.Context, cfg config.Config, args []string) error {
 // schemaCmd prints a database's schema, its last migration's number, read without changing it, or
 // with no file the one this program makes: kanade-manager tells by them whether the program from
 // before an update that failed can still use the database (review #255).
+// placesCmd lists the places the library's songs are in and how many are there, for the manage
+// script: a backup is of the database alone, and uninstalling must say what music stays.
+func placesCmd(ctx context.Context, cfg config.Config, out io.Writer) error {
+	if _, err := os.Stat(cfg.DBPath()); err != nil {
+		return fmt.Errorf("no database in %s: %w", cfg.DataDir, err)
+	}
+	d, err := db.Open(ctx, cfg.DBPath())
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	songs := map[string]int{} // by place: storage.DriveID or a store's ID
+	rows, err := d.QueryContext(ctx, `SELECT file_ref FROM assets WHERE coalesce(file_ref, '') != ''`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return err
+		}
+		if _, id, _, ok := storage.Parse(ref); ok {
+			songs[strconv.FormatInt(id, 10)]++
+		} else {
+			songs[storage.DriveID]++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	stores, err := (&storage.Set{DB: d}).Stores(ctx)
+	if err != nil {
+		return err
+	}
+	flat := strings.NewReplacer("\t", " ", "\n", " ")
+	if n := songs[storage.DriveID]; n > 0 {
+		fmt.Fprintf(out, "drive\tmanaged\t%d\tGoogle Drive\t\n", n)
+	}
+	for _, st := range stores {
+		var cfg storage.LocalConfig // a bucket's or a OneDrive's has no root
+		json.Unmarshal(st.Config, &cfg)
+		fmt.Fprintf(out, "%s\t%s\t%d\t%s\t%s\n", st.Kind, st.Mode, songs[strconv.FormatInt(st.ID, 10)], flat.Replace(st.Name), flat.Replace(cfg.Root))
+	}
+	return nil
+}
+
 func schemaCmd(ctx context.Context, args []string) error {
 	switch len(args) {
 	case 0:

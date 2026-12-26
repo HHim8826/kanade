@@ -785,3 +785,60 @@ func TestIfRange(t *testing.T) {
 		}
 	}
 }
+
+// A file in a bucket is named by its whole path, longer than a name on this disk may be: it plays,
+// whole and in parts, is preloaded, copied and held as any other (review #327).
+func TestLongReferences(t *testing.T) {
+	const size = 2*blockSize + 77
+	for _, n := range []int{200, 250, 300, 900} {
+		c, src := newCache(t, size, 64<<20, 0)
+		id := "s3:4:" + strings.Repeat("歌/", n)[:n-5]
+		sum := sha256.Sum256(src.data)
+		version := hex.EncodeToString(sum[:])
+		if err := c.Prefetch(id, version, size); err != nil {
+			t.Fatalf("%d bytes: preload: %v", n, err)
+		}
+		var out bytes.Buffer
+		if err := c.Copy(context.Background(), &out, id, version, size); err != nil || !bytes.Equal(out.Bytes(), src.data) {
+			t.Fatalf("%d bytes: copy: %v", n, err)
+		}
+		if _, release, ok := c.Hold(id, version); !ok {
+			t.Fatalf("%d bytes: not held", n)
+		} else {
+			release()
+		}
+		c.Forget(id)
+		if rec := get(c, id, size, ""); rec.Code != 200 || !bytes.Equal(rec.Body.Bytes(), src.data) {
+			t.Fatalf("%d bytes: whole: %d", n, rec.Code)
+		}
+		if rec := get(c, id, size, "bytes=100-199"); rec.Code != 206 || !bytes.Equal(rec.Body.Bytes(), src.data[100:200]) {
+			t.Fatalf("%d bytes: a part: %d", n, rec.Code)
+		}
+	}
+}
+
+// With the cache's folder gone (or full, or read-only) songs play straight from their source; that
+// the disk failed is not said to be the source's failing (review #327).
+func TestCacheNotWritable(t *testing.T) {
+	const size = blockSize + 5
+	c, src := newCache(t, size, 64<<20, 0)
+	c.Explain = func(error) (string, bool) { return "drive", false }
+	if err := os.RemoveAll(c.dir); err != nil {
+		t.Fatal(err)
+	}
+	if rec := get(c, "f", size, "bytes=10-"); rec.Code != 206 || !bytes.Equal(rec.Body.Bytes(), src.data[10:]) {
+		t.Fatalf("status %d", rec.Code)
+	}
+	var out bytes.Buffer
+	if err := c.Copy(context.Background(), &out, "f", "abc", size); err != nil || !bytes.Equal(out.Bytes(), src.data) {
+		t.Fatalf("copy: %v", err)
+	}
+	if err := c.Prefetch("f", "abc", size); err != nil {
+		t.Fatalf("preload: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	c.Unavailable(rec, &sourceError{&diskError{errors.New("no space left on device")}})
+	if !strings.Contains(rec.Body.String(), `"reason":"cache"`) {
+		t.Fatalf("said %s", rec.Body)
+	}
+}

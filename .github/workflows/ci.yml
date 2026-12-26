@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [basics, flows, pages, still-wide, still-narrow, still-material, still-neural, axe, axe-material, axe-neural]
+        part: [basics, flows, pages, lists, still-wide, still-narrow, still-material, still-neural, axe, axe-material, axe-neural]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,7 +118,10 @@ jobs:
           persist-credentials: false
 
       - name: shellcheck
-        run: shellcheck -S warning scripts/kanade.sh scripts/release-notes.sh
+        run: shellcheck -S warning scripts/*.sh
+
+      - name: what uninstalling removes
+        run: bash scripts/uninstall_test.sh
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:

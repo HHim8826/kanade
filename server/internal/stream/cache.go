@@ -153,10 +153,27 @@ type file struct {
 // errFull means the file does not fit in the budget beside the files in use.
 var errFull = errors.New("the stream cache is full")
 
+// diskError is this server's disk failing the cache, not the place a file is read from.
+type diskError struct{ err error }
+
+func (e *diskError) Error() string { return "the stream cache cannot be written: " + e.err.Error() }
+func (e *diskError) Unwrap() error { return e.err }
+
+// uncached says whether a file is to be read straight from its source: the cache has no room for
+// it, or cannot be written (said in the log).
+func (c *Cache) uncached(id string, err error) bool {
+	var d *diskError
+	if errors.As(err, &d) {
+		c.log.Error("stream cache", "file", id, "err", err)
+		return true
+	}
+	return errors.Is(err, errFull)
+}
+
 // acquire returns the cached file for id with content version, adding it if room can be made, and
 // holds it (readers) until release. A copy of other content there is forgotten first: the place
 // stays, the bytes there changed (review #214). errFull: no room, even after dropping everything not
-// in use.
+// in use. diskError: the cache's folder cannot be written.
 func (c *Cache) acquire(id, version string, size int64) (*file, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -182,11 +199,12 @@ func (c *Cache) acquire(id, version string, size int64) (*file, error) {
 	}
 	f, err := os.OpenFile(c.path(id), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, &diskError{err}
 	}
 	if err := f.Truncate(size); err != nil { // sparse: disk use grows only as blocks arrive
 		f.Close()
-		return nil, err
+		os.Remove(f.Name())
+		return nil, &diskError{err}
 	}
 	blocks := int((size + blockSize - 1) / blockSize)
 	cf := &file{c: c, id: id, version: version, size: size, f: f, have: make([]bool, blocks), missing: blocks, lastUse: time.Now(), readers: 1,
@@ -305,9 +323,12 @@ func (c *Cache) Hold(id, version string) (path string, release func(), ok bool) 
 	return cf.f.Name(), func() { c.release(cf) }, true
 }
 
+// path is where a copy of file id goes: a name of one length whatever the file's own, which can be a
+// whole path in a bucket, longer than a file's name may be (review #327).
 func (c *Cache) path(id string) string {
 	c.seq++
-	return filepath.Join(c.dir, strings.NewReplacer("/", "_", "..", "_").Replace(id)+"."+strconv.FormatInt(c.seq, 10))
+	sum := sha256.Sum256([]byte(id))
+	return filepath.Join(c.dir, hex.EncodeToString(sum[:16])+"."+strconv.FormatInt(c.seq, 10))
 }
 
 // release lets go of a file from acquire.
@@ -569,8 +590,8 @@ func (c *Cache) Prefetch(id, version string, size int64) error {
 		return nil
 	}
 	cf, err := c.acquire(id, version, size)
-	if errors.Is(err, errFull) {
-		return nil // no room: the track will be passed through when played
+	if c.uncached(id, err) {
+		return nil // the track will be passed through when played
 	}
 	if err != nil {
 		return err
@@ -663,6 +684,7 @@ func (cf *file) fill(ctx context.Context, fl *filler) {
 		}
 		cf.c.Stats.SourceBytes.Add(n)
 		if _, err = cf.f.WriteAt(buf[:n], pos); err != nil {
+			err = &diskError{err}
 			return
 		}
 		pos += n
@@ -887,7 +909,7 @@ func (c *Cache) serve(w http.ResponseWriter, r *http.Request, id string, size in
 		return
 	}
 	cf, err := c.acquire(id, etag, size)
-	if errors.Is(err, errFull) {
+	if c.uncached(id, err) {
 		c.passThrough(w, r, id, start, end, status)
 		return
 	}
@@ -932,7 +954,7 @@ func (c *Cache) Copy(ctx context.Context, w io.Writer, id, version string, size 
 		return err
 	}
 	cf, err := c.acquire(id, version, size)
-	if errors.Is(err, errFull) {
+	if c.uncached(id, err) {
 		c.Stats.SourceRequests.Add(1)
 		resp, err := c.src.OpenRange(ctx, id, 0, -1)
 		if err != nil {
@@ -977,7 +999,10 @@ func (c *Cache) Unavailable(w http.ResponseWriter, err error) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Type", "application/json")
 	reason, lasting := "", false
+	var disk *diskError
 	switch {
+	case errors.As(err, &disk):
+		reason = "cache"
 	case errors.Is(err, ErrChanged):
 		reason, lasting = "gone", true
 	case c.Explain != nil:

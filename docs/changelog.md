@@ -1118,6 +1118,20 @@ Leo 覺得前端平淡，要加強 Material 並加一套新主題；看過截圖
 - #323：`TestConversionsLargerThanTheBudget` 有進展時就繼續等，停滯 10 秒才算失敗。
 - 測試：`TestTrashLeavesAnotherFile`（本機、S3）、`TestTrashLeavesAnotherOneDriveFile`、`TestTrashLeavesAnotherDriveFile`、`TestTrashOfAnotherFile`、`TestDeleteSongLeavesAnotherFile`、`TestStoresAddedAtOnce`、`TestDeleteAlbumAsShown`、`TestSearchLyricsOfMany`；瀏覽器測試補上 #315、#316、#317、#320（三個分頁）、#321、#324、#325（關閉對話框後的六個時間點），以及「沒有點被卡片邊緣切到」；「motion」改為兩套新介面都檢查進場、封面、標題不動與退場，另檢查 Neural 的膠囊真的從原位滑過去。
 
+### v0.3.20：Bangumi 收藏不再等它回答、Codex 審查 #326–#334（2026-12-26）
+
+- Leo：「修改收藏」的視窗一直轉圈（一次要 37 秒）。原因：Bangumi 的 API 自己要 4 到 25 秒才回答，而視窗要等好幾個回答到齊才顯示。改成：上次的回答存起來（遷移 60 的 `bangumi_kept`），打開時馬上顯示，同時在背景向 Bangumi 確認，並標明是什麼時候的狀態；確認後更新，已經動手改的欄位不動。標籤比較晚到時不影響版面。按儲存後視窗馬上關閉，只送出改過的欄位；失敗時回到原本的狀態，並可以「重新開啟」剛才填的內容。同一個問題同時只問一次。收藏清單也一樣先顯示上次的。第一次打開某張專輯時仍要等 Bangumi。
+- #326（P1）：解除安裝時輸入 DELETE，會把存在資料目錄裡的音檔一起刪掉。現在只刪 Kanade 自己的資料；音樂的資料夾、來源、NAS 掛載點和 `imports/` 裡的檔案都留著並列出來，要一起刪必須輸入 `DELETE MUSIC`。新指令 `kanade places` 列出所有存放位置與歌數，備份與解除安裝的說明也照實際的位置寫。
+- #327（P1）：S3／R2 的路徑很長時，匯入成功卻不能播放。播放快取的檔名改用固定長度；快取寫不進去（例如磁碟已滿）時直接從來源播放，不再說是 Google Drive 的問題。
+- #328：載入但不播放一首歌後，按鈕顯示播放中卻沒有聲音，其他裝置看到的狀態也不對。挑歌期間暫停又按播放時會繼續播；移除佇列最後一首和「下一首」的行為相同。
+- #329：環境變數有 `no_proxy` 時，aria2 會繞過內建 proxy，轉址就沒有檢查。啟動 aria2 時不再帶這個變數。
+- #330：種子裡有一個檔名太長，整個下載就失敗。太長的檔名現在會縮短後下載，畫面上仍顯示原本的名字，aria2 重啟後照舊；轉成 FLAC 的檔名也一樣處理。
+- #331：搬移檔案時，一個原位置連不上，其他位置的檔案也停住。現在先搬連得上的，並說明哪裡還有幾個檔案沒搬。
+- #332：幾千首的清單會讓手機停住約 3 秒。清單與佇列改為先畫附近的 100 首，往下捲再接著畫；播放、選取與拖曳仍是整份清單，返回時回到原位。3,000 首、手機效能（4 倍降速）實測：打開 0.3 秒，換歌與加入收藏在 0.1 秒內。
+- #333：刪除本機或 NAS 的歌會把整個檔案重讀一遍。檔案從確認之後沒有變動時不再重讀；有任何疑問時仍會核對內容。
+- #334：網址裡有不完整的 `%` 時不再整頁空白。移除只讀來源時，若確認畫面打開後又匯入了歌，就不移除，並顯示現在的數量。
+- 測試：`TestLongReferences`、`TestCacheNotWritable`、`TestDirectRedirectKeptOff`（有無 `no_proxy`）、`TestMoveOriginOff`、`TestTrashReadsOnlyChanged`、`TestLongNames`、`TestCutNames`、`TestPlaces`；`scripts/uninstall_test.sh` 和 shellcheck 進 CI；瀏覽器測試新增「lists」（#328 的四種情況、3,000 首的清單與佇列、不完整的 `%`、回答很慢的 Bangumi）。
+
 ### 網頁端（2026-10-02，D8）
 
 - 頁面：首頁（最近加入）、搜尋、曲庫（專輯／歌手／歌曲）、專輯、歌手、正在播放與佇列、任務中心（下載：新增、選檔、暫停、繼續、取消；匯入：逐檔狀態、重試）、上傳音樂（檔案或資料夾）、設定（Drive 狀態與重新連線、登出）。

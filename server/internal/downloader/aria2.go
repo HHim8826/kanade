@@ -269,6 +269,21 @@ func (a *Aria2) Run(ctx context.Context) {
 	}
 }
 
+// environ is aria2's environment: with UseProxy, without no_proxy, whose hosts aria2 would connect to
+// itself, past the proxy that checks them (review #329; an empty no-proxy in the config does not
+// override it).
+func (a *Aria2) environ(env []string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.proxy) == 0 {
+		return env
+	}
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return strings.EqualFold(k, "no_proxy")
+	})
+}
+
 func (a *Aria2) runOnce(ctx context.Context) error {
 	port, err := freePort()
 	if err != nil {
@@ -280,6 +295,7 @@ func (a *Aria2) runOnce(ctx context.Context) error {
 	}
 	a.RPC.url = fmt.Sprintf("http://127.0.0.1:%d/jsonrpc", port)
 	cmd := exec.Command(a.bin, "--conf-path="+conf, "--stop-with-process="+strconv.Itoa(os.Getpid()))
+	cmd.Env = a.environ(os.Environ())
 	proc.DieWithParent(cmd, syscall.SIGTERM) // also when the server is killed outright: aria2 saves its session and exits
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

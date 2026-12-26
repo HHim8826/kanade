@@ -15,7 +15,7 @@ import { CategoriesTab } from './categories.js';
 import { WorkImage, WorksTab, bindSubject, linkWorks, trackWorks, useTags } from './works.js';
 import { SubjectChips } from './bangumi.js';
 import { SelectBar, SelectToggle, useSelection } from '../selection.js';
-import { AlbumGrid, TrackList, playInAlbum } from './common.js';
+import { AlbumGrid, LoadMore, TrackList, playInAlbum } from './common.js';
 import { addDownload } from './tasks.js';
 import { viewCover } from './coverview.js';
 import { moveFiles } from './moves.js';
@@ -186,23 +186,6 @@ const PAGE = 200;
 // as was loaded, where it was left (review 2.1).
 const pagesKept = new Map();
 
-// LoadMore loads the next page when it scrolls into view, or when tapped: only then after one failed,
-// not again and again while the button stays in view.
-function LoadMore({ onMore, busy, failed }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || failed || typeof IntersectionObserver === 'undefined') return;
-    // The page scrolls inside .content, so that is where to look ahead from.
-    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && onMore(),
-      { root: el.closest('.content'), rootMargin: '400px' });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [onMore, failed]);
-  return html`<div class="actions center" ref=${ref}>
-    <button class="btn tonal" disabled=${busy} onClick=${onMore}>${busy ? '載入中…' : failed ? '沒能載入，再試一次' : '載入更多'}</button></div>`;
-}
-
 // Filters of the songs tab: the songs the home page asks to sort out.
 const trackFilters = [['', '全部'], ['no_album', '未分類（沒有專輯）'], ['no_artist', '沒有歌手']];
 
@@ -344,7 +327,7 @@ export function Library({ tab = 'albums', filter = '', find = '' }) {
         <span class="avatar"><${Icon} name="person" /></span><span class="grow">${a.name}${a.kind === 'character' && html`<span class="sub"> · 角色</span>`}</span><span class="sub">${a.tracks} 首</span></a></li>`)}
     </ul>`}
     ${list && cardsIn && tab === 'tracks' && (list.length
-      ? html`<${TrackList} items=${list.map(fromTrack)} showAlbum sel=${sel} />`
+      ? html`<${TrackList} items=${list.map(fromTrack)} showAlbum sel=${sel} whole />`
       : html`<${Empty}>${q ? `沒有符合「${q}」的歌。` : filter === 'no_album' ? '每首歌都有專輯了。' : filter === 'no_artist' ? '每首歌都有歌手了。' : '還沒有歌曲。'}<//>`)}
     ${list && cardsIn && !done && html`<${LoadMore} onMore=${loadMore} busy=${own.busy} failed=${own.failed} />`}
     ${data.data && tab === 'categories' && html`<${CategoriesTab} data=${data.data} />`}

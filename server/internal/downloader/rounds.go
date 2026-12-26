@@ -1,10 +1,15 @@
 package downloader
 
 import (
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/HHim8826/kanade/server/internal/names"
 )
 
 // Rounds (review #28). A selection larger than the staging budget is not refused: it downloads in
@@ -21,6 +26,48 @@ func companion(f FileView) bool {
 	ext := strings.ToLower(path.Ext(f.Path))
 	base := strings.TrimSuffix(path.Base(f.Path), path.Ext(f.Path))
 	return f.Length <= companionMax && (sidecarExt[ext] || (imageExt[ext] && coverLike.MatchString(base)))
+}
+
+// A name in a torrent can be longer than a file's may be here: 255 bytes, 85 Japanese characters,
+// where other systems count characters. aria2 adds its own ending to some (.aria2__temp).
+const (
+	nameMax      = 255
+	nameMaxAria2 = 240
+)
+
+// cutNames gives the files with names too long shorter ones, those of a song and its lyrics or CUE
+// sheet still alike (review #330). Names stay once a round has fetched files by them.
+func (r *row) cutNames() {
+	n := nameMaxAria2
+	if slices.ContainsFunc(r.files, func(f FileView) bool { return f.Batch != 0 }) {
+		n = nameMax
+	}
+	for i := range r.files {
+		f := &r.files[i]
+		if p := names.DistinctPathIn(f.Path, n); p != f.Path && f.Name == "" {
+			if _, err := os.Lstat(filepath.Join(r.dir, filepath.FromSlash(f.Path))); err != nil {
+				f.Name, f.Path = f.Path, p
+			}
+		}
+	}
+}
+
+// taskOptions are aria2's for a paused task of the torrent: to fetch the files picked (their
+// indexes), and what names to give those whose own are too long. aria2 keeps how far it got beside
+// the files, under the torrent's name; that being too long, it checks what is there instead when it
+// goes on after a restart.
+func (r *row) taskOptions(pick []string) map[string]any {
+	opts := map[string]any{"select-file": strings.Join(pick, ",")}
+	var out []string
+	for _, f := range r.files {
+		if f.Name != "" {
+			out = append(out, strconv.Itoa(f.Index)+"="+f.Path)
+		}
+	}
+	if len(out) > 0 {
+		opts["index-out"], opts["check-integrity"] = out, "true"
+	}
+	return opts
 }
 
 // music is a file songs are made from.

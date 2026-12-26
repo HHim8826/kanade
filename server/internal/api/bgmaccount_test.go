@@ -21,11 +21,27 @@ type fakeBgmAccount struct {
 	expired  bool
 	collects map[string]map[string]any // by subject
 	posted   []map[string]any
+	hold     chan struct{} // answers of a collection wait for it, when set
+	asked    int           // questions of a collection
 }
 
 func (f *fakeBgmAccount) handler(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
+		if r.URL.Path == "/v0/users/ser1ka/collections/9001" {
+			f.asked++
+			if hold := f.hold; hold != nil {
+				said, there := f.collects["9001"] // as it is now, told later
+				f.mu.Unlock()
+				<-hold
+				if !there {
+					http.Error(w, `{"title":"Not Found"}`, 404)
+					return
+				}
+				json.NewEncoder(w).Encode(said)
+				return
+			}
+		}
 		defer f.mu.Unlock()
 		authed := r.Header.Get("Authorization") == "Bearer "+f.access && !f.expired
 		switch {
@@ -66,8 +82,13 @@ func (f *fakeBgmAccount) handler(t *testing.T) http.Handler {
 			var body map[string]any
 			json.NewDecoder(r.Body).Decode(&body)
 			f.posted = append(f.posted, body)
-			body["subject_id"], body["subject_type"] = 9001, 3
-			f.collects["9001"] = body
+			now := map[string]any{"subject_id": 9001, "subject_type": 3}
+			for _, from := range []map[string]any{f.collects["9001"], body} {
+				for k, v := range from {
+					now[k] = v
+				}
+			}
+			f.collects["9001"] = now
 			w.WriteHeader(204)
 		case r.URL.Path == "/v0/users/ser1ka/collections":
 			if !authed {
@@ -166,25 +187,25 @@ func TestBangumiAccount(t *testing.T) {
 			Type, Rate int
 			Tags       []string
 		}
-		SubjectTags []string `json:"subject_tags"`
-		MyTags      []string `json:"my_tags"`
+		Known, Stale bool
+		SubjectTags  []string `json:"subject_tags"`
+		MyTags       []string `json:"my_tags"`
 	}
-	if call("GET", path+"/collection", nil, &col); !col.Linked || col.Collection != nil || strings.Join(col.SubjectTags, ",") != "ARIA,2005" {
-		t.Fatalf("collection %+v", col)
+	if call("GET", path+"/collection", nil, &col); !col.Linked || col.Known || !col.Stale || f.asked != 0 {
+		t.Fatalf("nothing told yet: %+v, asked %d times", col, f.asked)
 	}
-	// The person's own tags are gathered apart (review #185).
+	if call("GET", path+"/collection?fresh=1", nil, &col); !col.Linked || !col.Known || col.Stale || col.Collection != nil || f.asked != 1 {
+		t.Fatalf("collection %+v, asked %d times", col, f.asked)
+	}
+	// The tags to pick from are asked for apart, and waited for (review #185).
 	var mine struct {
-		Tags    []string
-		Pending bool
+		Tags        []string
+		SubjectTags []string `json:"subject_tags"`
+		Pending     bool
 	}
-	for i := 0; i < 100; i++ {
-		if call("GET", "/api/v1/bangumi/tags", nil, &mine); !mine.Pending {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if strings.Join(mine.Tags, ",") != "OST,鱼韵" {
-		t.Fatalf("my tags %+v", mine)
+	if call("GET", "/api/v1/bangumi/tags?subject=9001", nil, &mine); mine.Pending || strings.Join(mine.Tags, ",") != "OST,鱼韵" ||
+		strings.Join(mine.SubjectTags, ",") != "ARIA,2005" {
+		t.Fatalf("tags %+v", mine)
 	}
 	if len(f.posted) != 0 {
 		t.Fatal("reading wrote")
@@ -206,15 +227,25 @@ func TestBangumiAccount(t *testing.T) {
 		t.Fatalf("write: %d %+v", code, saved)
 	}
 	// The tags saved count with the person's own, with no gathering them again.
-	if call("GET", "/api/v1/bangumi/tags", nil, &mine); mine.Pending || strings.Join(mine.Tags, ",") != "OST,鱼韵,ARIA" {
+	if call("GET", "/api/v1/bangumi/tags", nil, &mine); mine.Pending || strings.Join(mine.Tags, ",") != "OST,ARIA,鱼韵" {
 		t.Fatalf("my tags after saving %+v", mine)
 	}
 	if len(f.posted) != 1 || f.posted[0]["type"] != 2.0 || f.posted[0]["comment"] != "好聽" || f.posted[0]["private"] != true ||
 		len(f.posted[0]["tags"].([]any)) != 2 {
 		t.Fatalf("posted %v", f.posted)
 	}
-	if call("GET", path+"/collection", nil, &col); col.Collection == nil || col.Collection.Rate != 9 {
+	// What was saved is known at once, with the tags to pick from; Bangumi says the same.
+	if call("GET", path+"/collection", nil, &col); !col.Known || col.Stale || col.Collection == nil || col.Collection.Rate != 9 ||
+		strings.Join(col.SubjectTags, ",") != "ARIA,2005" || strings.Join(col.MyTags, ",") != "OST,ARIA,鱼韵" {
+		t.Fatalf("known %+v", col)
+	}
+	if call("GET", path+"/collection?fresh=1", nil, &col); col.Collection == nil || col.Collection.Rate != 9 {
 		t.Fatalf("read back %+v", col)
+	}
+	// Only what is changed is written.
+	if code := call("PUT", path+"/collection", map[string]any{"type": 2, "rate": 8}, &saved); code != 200 || saved.Collection.Rate != 8 ||
+		saved.Collection.Comment != "好聽" || strings.Join(saved.Collection.Tags, ",") != "ARIA,鱼韵" || len(f.posted[1]) != 2 {
+		t.Fatalf("a change: %d %+v, posted %v", code, saved, f.posted[1])
 	}
 	var list struct {
 		Total int
@@ -258,11 +289,146 @@ func TestBangumiAccount(t *testing.T) {
 	f.expired = true
 	f.mu.Unlock()
 	var e struct{ Reason string }
-	if code := call("GET", path+"/collection", nil, &e); code != http.StatusConflict || e.Reason != "not_linked" {
+	if code := call("GET", path+"/collection?fresh=1", nil, &e); code != http.StatusConflict || e.Reason != "not_linked" {
 		t.Fatalf("expired: %d %+v", code, e)
 	}
 	var after struct{ Link struct{ Error string } }
 	if call("GET", "/api/v1/bangumi/account", nil, &after); after.Link.Error == "" {
 		t.Fatal("the link does not say it failed")
+	}
+}
+
+// Bangumi can take half a minute to answer: what it last told is shown meanwhile, those who ask at
+// the same time share one question, and its answer is kept though nobody waits any more; one from
+// before a change does not undo it. A link made again starts from nothing.
+func TestBangumiSlow(t *testing.T) {
+	ctx := context.Background()
+	s, h := newTestServer(t)
+	tok := loginToken(t, s, h)
+	f := &fakeBgmAccount{access: "tok", collects: map[string]map[string]any{"9001": {"subject_id": 9001, "type": 1, "rate": 0, "tags": []string{}}}}
+	srv := httptest.NewServer(f.handler(t))
+	defer srv.Close()
+	s.bgm.Base, s.bgm.Site, s.bgm.Gap = srv.URL, srv.URL, 0
+	link := func(at int64) {
+		t.Helper()
+		if _, err := s.db.Exec(`INSERT INTO bangumi_links (user_id, bgm_id, username, access_token, refresh_token, expires_at, linked_at)
+			SELECT id, 7, 'ser1ka', 'tok', 'ref', ?, ? FROM users LIMIT 1`, time.Now().Add(100*time.Hour).UnixMilli(), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(1)
+	a, _ := s.lib.CreateAsset(ctx, library.Asset{SHA256: "r", Size: 1, Format: "flac", Codec: "flac"})
+	s.lib.MarkVerified(ctx, a.ID, "d-r")
+	pub, _ := s.lib.Publish(ctx, a.ID, library.EntryInput{Title: "Rainbow", Artist: "Round Table", Album: "Rainbow", AlbumArtist: "Round Table"})
+	var album int64
+	s.db.QueryRow(`SELECT album_id FROM album_entries WHERE id = ?`, pub.EntryID).Scan(&album)
+	path := "/api/v1/albums/" + itoa(album)
+	do(t, h, "PUT", path+"/subject", tok, map[string]string{"source_id": "9001"})
+	type answer struct {
+		Known, Stale bool
+		Collection   *struct{ Type, Rate int }
+	}
+	get := func(q string) answer {
+		t.Helper()
+		var v answer
+		if rec := do(t, h, "GET", path+"/collection"+q, tok, nil); rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &v) != nil {
+			t.Errorf("collection%s: %d %s", q, rec.Code, rec.Body)
+		}
+		return v
+	}
+	held := func() chan struct{} {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.hold, f.asked = make(chan struct{}), 0
+		return f.hold
+	}
+	asked := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.asked
+	}
+	letGo := func(hold chan struct{}) {
+		f.mu.Lock()
+		f.hold = nil
+		f.mu.Unlock()
+		close(hold)
+	}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for range 500 {
+			if ok() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal(what)
+	}
+
+	// Two pages ask, one gives up: one question, its answer kept for the next.
+	hold := held()
+	got := make(chan answer, 1)
+	go func() { got <- get("?fresh=1") }()
+	until("the first question", func() bool { return asked() == 1 })
+	left, leave := context.WithCancel(ctx)
+	gone := make(chan struct{})
+	go func() {
+		req := httptest.NewRequest("GET", path+"/collection?fresh=1", nil).WithContext(left)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		close(gone)
+	}()
+	if v := get(""); v.Known || !v.Stale {
+		t.Fatalf("before any answer: %+v", v)
+	}
+	leave()
+	<-gone
+	letGo(hold)
+	if v := <-got; v.Collection == nil || v.Collection.Type != 1 || asked() != 1 {
+		t.Fatalf("the answer: %+v, asked %d times", v, asked())
+	}
+	if v := get(""); !v.Known || v.Collection.Type != 1 {
+		t.Fatalf("kept: %+v", v)
+	}
+	// Asked, then changed before the answer (as it was before the change) comes: the change stays.
+	hold = held()
+	go func() { got <- get("?fresh=1") }()
+	until("the second question", func() bool { return asked() == 1 })
+	time.Sleep(5 * time.Millisecond)
+	if rec := do(t, h, "PUT", path+"/collection", tok, map[string]any{"type": 2, "rate": 9}); rec.Code != 200 {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	letGo(hold)
+	<-got
+	if v := get(""); v.Collection.Type != 2 || v.Collection.Rate != 9 {
+		t.Fatalf("an old answer undid the change: %+v", v.Collection)
+	}
+	// The lists: as told, with what changed since; asked again, as they are.
+	page := func(q string) (types []int, stale bool) {
+		var v struct {
+			Stale bool
+			Items []struct{ Type int }
+		}
+		json.Unmarshal(do(t, h, "GET", "/api/v1/bangumi/collections"+q, tok, nil).Body.Bytes(), &v)
+		for _, it := range v.Items {
+			types = append(types, it.Type)
+		}
+		return types, v.Stale
+	}
+	if types, stale := page("?type=2"); len(types) != 2 || stale { // the fake lists the same whatever is asked
+		t.Fatalf("first page %v %v", types, stale)
+	}
+	time.Sleep(5 * time.Millisecond)
+	do(t, h, "PUT", path+"/collection", tok, map[string]any{"type": 4})
+	if types, _ := page("?type=2"); len(types) != 1 {
+		t.Fatalf("the page still lists what is of another type now: %v", types)
+	}
+	if types, _ := page("?type=2&fresh=1"); len(types) != 2 {
+		t.Fatalf("asked again: %v", types)
+	}
+	// Linked again: nothing of before is shown.
+	s.db.Exec(`DELETE FROM bangumi_links`)
+	link(2)
+	if v := get(""); v.Known {
+		t.Fatalf("kept across links: %+v", v)
 	}
 }

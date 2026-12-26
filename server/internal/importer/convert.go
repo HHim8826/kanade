@@ -19,6 +19,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/ffmpeg"
 	"github.com/HHim8826/kanade/server/internal/library"
 	"github.com/HHim8826/kanade/server/internal/media"
+	"github.com/HHim8826/kanade/server/internal/names"
 )
 
 // Conversion and CUE splitting (P2-4, decision D2 §2–3). Both happen during analysis, so the
@@ -529,7 +530,7 @@ func (im *Importer) convert(ctx context.Context, batchID int64, a audioItem) err
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	dst := filepath.Join(dir, strings.TrimSuffix(filepath.Base(a.path), filepath.Ext(a.path))+".flac")
+	dst := filepath.Join(dir, names.Fit(strings.TrimSuffix(filepath.Base(a.path), filepath.Ext(a.path))+".flac", 255))
 	if err := im.FFmpeg.ToFLAC(ctx, a.path, dst, s, limit); err != nil {
 		os.RemoveAll(dir)
 		if ctx.Err() != nil {

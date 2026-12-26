@@ -109,10 +109,11 @@ export const setRemote = (r) => {
 };
 function routed(op, args) {
   if (!remote) return false;
-  const stops = op === 'pause' || (op === 'toggle' && remote.playing());
+  const toggles = op === 'toggle', plays = toggles && remote.playing();
   if (!remote.ask(op, args)) return false;
   if (['playQueue', 'shuffle', 'smart', 'album'].includes(op)) sent++;
-  if (stops) pauses++; // a pause asked for there holds what was asked to play before it (review #320)
+  if (op === 'pause' || plays) asksPause(); // a pause asked for there holds what was asked to play before it (review #320)
+  else if (op === 'play' || toggles) wanted = true;
   return true;
 }
 export const now = () => clock.get().time;
@@ -248,6 +249,7 @@ function silence() {
 let deferred = null;
 // play starts the element, the sound effects ready first (a play asked for lets the browser start them).
 const play = () => {
+  wanted = true;
   wake();
   unlockSpare();
   if (deferred) {
@@ -451,7 +453,11 @@ function load(index, autoplay = true, again = false, lazy = false, ready = null)
     audio.src = loadedURL;
   }
   if (autoplay && !ready) play().catch(refused);
-  else if (!autoplay) keep(false); // a song that ended, followed by one that waits
+  else if (!autoplay) { // the element stopped as its song changed, without a pause event (review #328)
+    player.set({ playing: false });
+    playbackState('paused');
+    keep(false);
+  }
   updateMediaSession(item);
   savePlace();
 }
@@ -560,13 +566,14 @@ function replaceQueue(items, index, autoplay = true) {
 // smart playlist), asked once they come (review #297): stale, another queue began meanwhile, the
 // player was stopped and cleared, or another device began or ceased to be controlled from here
 // (review #312: they were for where they were asked to play; they are dropped); held, the listener
-// paused meanwhile, here or on the device controlled (they are queued, not played: review #320);
+// paused meanwhile, here or on the device controlled, and did not play on since (they are queued, not
+// played: reviews #320, #328);
 // elsewhere, another device is controlled now, or none: what was to be added to that one's queue is
 // not for this one's.
 export function intent() {
   const my = gen, there = sent, paused = pauses, via = remote, played = !!via && via.playing();
   return { stale: () => my !== gen || there !== sent || via !== remote, elsewhere: () => via !== remote,
-    held: () => pauses !== paused || (played && via === remote && !via.playing()) };
+    held: () => (pauses !== paused ? !wanted : played && via === remote && !via.playing()) };
 }
 
 // randomAlbum plays an album picked at random; with another device controlled, that device is asked
@@ -598,7 +605,14 @@ let gen = 0; // a new queue (or a reset) makes answers for the old one late: the
 // end of the queue reached before it answers waits for it (review #90). It resolves to 'ok',
 // 'failed' (radioError says why) or 'stale' (asked for a queue since replaced).
 let topping = null;
-let pauses = 0; // pauses the listener asked for: a wait for songs that saw one does not start playing
+// A wait for songs that saw the listener pause (pauses counts them) does not start playing, unless
+// they asked to play again since: wanted is their last word (review #328).
+let pauses = 0, wanted = false;
+const asksPause = () => {
+  pauses++;
+  wanted = false;
+};
+const held = (since) => pauses !== since && !wanted;
 const kindOf = (item) => (item && item.kind === 'spoken' ? 'spoken' : 'music');
 
 // playLibraryShuffle plays songs picked at random from the whole library, one after another, each
@@ -629,7 +643,7 @@ export async function playLibraryShuffle(kind = 'music') {
       return false;
     }
     player.set({ queue: tag(list.map(fromTrack).map(autoItem)), index: 0, original: null, radio: { kind, chosen: true }, radioError: null });
-    load(0, pauses === paused); // paused meanwhile: queued, not played (review #297)
+    load(0, !held(paused)); // paused meanwhile: queued, not played (review #297)
     return true;
   } catch (e) {
     if (my === gen) toast(e.message, 'error');
@@ -652,7 +666,7 @@ export async function playSmart(id, name) {
     }
     player.set({ queue: tag(list.map(fromTrack).map(autoItem)), index: 0, original: null,
       radio: { kind: 'music', playlist: id, name, chosen: true }, radioError: null });
-    load(0, pauses === paused);
+    load(0, !held(paused));
     return true;
   } catch (e) {
     if (my === gen) toast(e.message, 'error');
@@ -662,11 +676,12 @@ export async function playSmart(id, name) {
 
 const autoItem = (it) => ({ ...it, auto: true });
 // recentIds are the songs not to pick again, the latest first: those queued to come, the one
-// playing, then the last ones played. With nothing else left the server goes round again from the
+// playing or taken out last (dropped), then the last ones played. With nothing else left the server goes round again from the
 // end of the list, so what is queued is not added twice (review #105).
+let dropped = null;
 const recentIds = (s) => {
   const ahead = s.queue.slice(s.index + 1), played = s.queue.slice(Math.max(s.index - 49, 0), s.index + 1).reverse();
-  return [...new Set([...ahead, ...played].map((q) => q.trackId).filter(Boolean))].slice(0, 200);
+  return [...new Set([...ahead, ...(dropped ? [dropped] : []), ...played].map((q) => q.trackId).filter(Boolean))].slice(0, 200);
 };
 
 // topUp keeps library songs ahead while the queue goes on by itself: two ahead with preloading
@@ -718,7 +733,7 @@ export async function retryRadio() {
   const my = gen, paused = pauses, loaded = loads, at = s.index, qid = s.queue[at] && s.queue[at].qid;
   if (!(await topUp(true)) || !atEnd) return;
   const q = player.get();
-  if (my === gen && pauses === paused && loads === loaded && q.index === at && q.queue[at] && q.queue[at].qid === qid && at + 1 < q.queue.length) {
+  if (my === gen && !held(paused) && loads === loaded && q.index === at && q.queue[at] && q.queue[at].qid === qid && at + 1 < q.queue.length) {
     load(at + 1);
   }
 }
@@ -848,8 +863,10 @@ export function setMode(mode) {
 
 const without = (list, gone) => list && list.filter((q) => !gone.has(q.qid));
 
-// removeAt takes a song out of the queue. Removing the one playing moves on to the next (paused if
-// it was paused); removing the last one left stops and clears the player.
+// removeAt takes a song out of the queue. Removing the one playing moves on (paused if it was
+// paused) as next does: past the end, to a song from the library when the queue goes on by itself,
+// or round to its start, or it stops at the last song there is (review #328). Removing the only one
+// left stops and clears the player.
 export function removeAt(i) {
   const s = player.get();
   const item = s.queue[i];
@@ -861,15 +878,15 @@ export function removeAt(i) {
     player.set({ queue, original, index: i < s.index ? s.index - 1 : s.index });
     return;
   }
-  const wasPlaying = !audio.paused;
-  let index = i < queue.length ? i : 0;
-  if (i >= queue.length && s.repeat === 'off') { // it was the last: stop at the start of the queue
-    player.set({ queue, original });
-    load(queue.length - 1, false);
-    return;
-  }
+  const wasPlaying = onward ?? !audio.paused;
+  dropped = item;
   player.set({ queue, original });
-  load(index, wasPlaying);
+  if (i < queue.length) load(i, wasPlaying);
+  else if (goesOn(s)) {
+    load(queue.length - 1, false, false, true); // what it stops at when there is nothing to go on with
+    pickOn(kindOf(item), wasPlaying);
+  } else if (s.repeat !== 'off') load(0, wasPlaying);
+  else load(queue.length - 1, false);
 }
 
 // clearUpcoming keeps the songs up to the current one; library songs on their way are dropped.
@@ -1125,6 +1142,7 @@ export function toggle() {
 // (probe): they say whether it plays on once the answer comes.
 export function resume() {
   if (routed('play')) return;
+  wanted = true;
   if (probe) {
     probe.wanted = true;
     player.set({ playing: true, buffering: true });
@@ -1145,7 +1163,7 @@ export function pause() {
 // Nothing goes on by itself after it: not a song still being picked while the queue waits at its end
 // (review #103), nor one waiting for the network (review #203) or for the server's answer (#202).
 function halt() {
-  pauses++;
+  asksPause();
   if (probe) probe.wanted = false;
   if (endCut() || probe) {
     player.set({ playing: false, buffering: false });
@@ -1179,19 +1197,7 @@ async function advance() {
   const s = player.get();
   if (s.index + 1 < s.queue.length) return load(s.index + 1);
   if (!s.queue.length) return;
-  if (s.radio || (s.autoContinue && s.repeat !== 'all')) {
-    if (!s.radio) player.set({ radio: { kind: kindOf(s.queue[s.index]) }, radioError: null });
-    const my = gen, paused = pauses, loaded = loads, ended = audio.ended;
-    if (ended) goOn(true); // the song that ended is followed by one still to be picked
-    const ok = await topUp(true);
-    // Another queue, or another song chosen while waiting: this wait has nothing more to do.
-    if (my !== gen || loads !== loaded) return;
-    const q = player.get();
-    // Paused while waiting: the next song waits too.
-    if (ok && q.index + 1 < q.queue.length) load(q.index + 1, ended ? onward === true : pauses === paused);
-    else stopAtEnd(); // nothing to go on with: radioError says why
-    return;
-  }
+  if (goesOn(s)) return pickOn(kindOf(s.queue[s.index]), audio.ended || null);
   if (s.repeat !== 'off') {
     if (s.shuffle && s.queue.length > 1) {
       const queue = shuffled(s.queue);
@@ -1202,6 +1208,25 @@ async function advance() {
   } else {
     stopAtEnd();
   }
+}
+
+// goesOn says whether the queue goes on with songs from the library past its end.
+const goesOn = (s) => !!s.radio || (s.autoContinue && s.repeat !== 'all');
+
+// pickOn goes on with a song from the library, of a kind, when the queue has none ahead. on says
+// whether it plays when it comes, nothing sounding meanwhile (pause and resume change that: goOn);
+// null, the song playing goes on until then.
+async function pickOn(kind, on) {
+  if (!player.get().radio) player.set({ radio: { kind }, radioError: null });
+  const my = gen, paused = pauses, loaded = loads;
+  if (on !== null) goOn(on);
+  const ok = await topUp(true);
+  // Another queue, or another song chosen while waiting: this wait has nothing more to do.
+  if (my !== gen || loads !== loaded) return;
+  const q = player.get();
+  // Paused while waiting: the next song waits too.
+  if (ok && q.index + 1 < q.queue.length) load(q.index + 1, on !== null ? onward === true : !held(paused));
+  else stopAtEnd(); // nothing to go on with: radioError says why
 }
 
 function stopAtEnd() {
@@ -1519,6 +1544,7 @@ function cantPlay(item, why, code) {
     offline: `「${item.title}」所在的儲存位置目前無法使用（未掛載或連不上），請稍後再試。`,
     store_auth: `「${item.title}」所在的儲存位置授權失效，無法播放。請到「設定」的「儲存位置」更新。`,
     store: `暫時無法讀取「${item.title}」，請稍後再試。`,
+    cache: `伺服器的磁碟寫不進去，無法播放「${item.title}」。請檢查剩餘空間。`,
     network: `連不上伺服器，無法播放「${item.title}」。`,
   }[why];
   toast(said || (why === null && (code === 3 || code === 4) ? `這個瀏覽器無法播放「${item.title}」的格式。` : `無法播放「${item.title}」`), 'error');

@@ -66,7 +66,7 @@ func New(version string) *Client {
 		Base:   "https://api.bgm.tv",
 		Site:   "https://bgm.tv",
 		ua:     "HHim8826/kanade/" + version + " (https://github.com/HHim8826/kanade)",
-		http:   &http.Client{Timeout: 20 * time.Second},
+		http:   &http.Client{Timeout: answerIn},
 		Gap:    500 * time.Millisecond,
 		cache:  map[string]cached{},
 		images: map[int64]string{},

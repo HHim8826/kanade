@@ -116,8 +116,13 @@ function StoreRow({ st, isDefault, onChange }) {
       ? html`<p>${st.use.songs > 0 ? `這個來源的 ${st.use.songs} 首歌會從曲庫移除（連同它們的播放記錄、收藏和歌單項目）。` : ''}這個來源還在預覽或匯入中的檔案會一起取消，不會再匯入。${st.location} 裡的檔案不會動。</p>`
       : html`<p>只是不再使用這個位置；${st.location} 裡的檔案不會動（包括垃圾桶裡的，以及剛搬走、還沒移到垃圾桶的舊副本），不需要的話可以自己刪除。</p>`,
     onConfirm: async () => {
-      const r = await api('DELETE', `/storage/${st.id}`);
-      toast(r.songs ? `已移除，曲庫少了 ${r.songs} 首歌` : '已移除');
+      // With how many songs it said, so that those a scan brought since do not go unseen (review #334).
+      const r = await api('DELETE', `/storage/${st.id}?songs=${st.use.songs}`).catch((e) => {
+        if (e.body && e.body.reason === 'changed') return e.body;
+        throw e;
+      });
+      if (r.reason) toast(`「${st.name}」剛才又匯入了歌，現在有 ${r.songs} 首。沒有移除；要移除請再按一次。`, 'error');
+      else toast(r.songs ? `已移除，曲庫少了 ${r.songs} 首歌` : '已移除');
       onChange();
     },
   });

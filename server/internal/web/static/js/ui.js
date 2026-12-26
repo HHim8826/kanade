@@ -8,6 +8,19 @@ import { useLook } from './theme.js';
 
 export const html = htm.bind(h);
 
+const alike = (a, b) => {
+  const k = Object.keys(a);
+  return k.length === Object.keys(b).length && k.every((x) => Object.is(a[x], b[x]));
+};
+// memo draws a component again only when a prop of it changed (as preact/compat's), or, for a prop
+// named it (a list's item, made anew each time the list is), something in that did.
+export function memo(C) {
+  return function Memo(props) {
+    this.shouldComponentUpdate = (next) => !alike({ ...this.props, it: 0 }, { ...next, it: 0 }) || !alike(this.props.it || {}, next.it || {});
+    return h(C, props);
+  };
+}
+
 // Material Icons paths (Apache-2.0), 24×24 viewBox.
 const icons = {
   home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',

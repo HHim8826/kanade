@@ -355,7 +355,7 @@ function SelectFiles({ id, onClose, onDone }) {
       <ul class="files">
         ${d.files.map((f) => html`<li key=${f.index}><label>
           <input type="checkbox" checked=${chosen.has(f.index)} onChange=${() => toggle(f.index)} />
-          <span class="grow path">${f.path}</span><span class="sub">${fmtBytes(f.length)}</span>
+          <span class="grow path">${f.name || f.path}</span><span class="sub">${fmtBytes(f.length)}</span>
         </label></li>`)}
       </ul>`}
     <${ErrorBox} error=${error} />

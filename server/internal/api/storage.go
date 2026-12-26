@@ -285,6 +285,16 @@ func (s *Server) removeStore(w http.ResponseWriter, r *http.Request) {
 		// The songs from there leave with the store, and what of it is still being imported is
 		// called off, in one transaction (reviews #222, #229).
 		err := s.importer.RemoveSource(ctx, st.ID, storage.Ref(st.Kind, st.ID, ""), func(tx *sql.Tx) error {
+			// ?songs is how many the page asking said are there: a scan since brought more (review #334).
+			if seen, err := strconv.Atoi(r.URL.Query().Get("songs")); err == nil {
+				use, err := s.lib.StoreUseTx(ctx, tx, st.Kind, st.ID)
+				if err != nil {
+					return err
+				}
+				if songs = use.Songs; songs > seen {
+					return library.ErrChanged
+				}
+			}
 			var err error
 			if songs, err = s.lib.ForgetStore(ctx, tx, st.Kind, st.ID, st.Name); err != nil {
 				return err
@@ -293,6 +303,10 @@ func (s *Server) removeStore(w http.ResponseWriter, r *http.Request) {
 		})
 		if errors.Is(err, importer.ErrScanning) {
 			writeError(w, http.StatusConflict, errors.New("this storage location is being scanned or checked"))
+			return
+		}
+		if errors.Is(err, library.ErrChanged) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "songs were imported from it since", "reason": "changed", "songs": songs})
 			return
 		}
 		if err != nil {

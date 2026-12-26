@@ -318,10 +318,18 @@ type Move struct {
 	Failed     int     `json:"failed"`
 	Bytes      int64   `json:"bytes"`
 	MovedBytes int64   `json:"moved_bytes"`
+	// Held are the places that cannot be read now and how many files wait for each, when that is
+	// all the move waits for.
+	Held []Held `json:"held,omitempty"`
 	// Current is the file being moved now.
 	Current *Current `json:"current,omitempty"`
 	// Failures are the files not moved, and why (Get only, at most 500).
 	Failures []Failure `json:"failures,omitempty"`
+}
+
+type Held struct {
+	Name  string `json:"name"`
+	Files int    `json:"files"`
 }
 
 type Current struct {
@@ -378,10 +386,53 @@ func (m *Mover) moves(ctx context.Context, where string, args ...any) ([]Move, e
 			names[v.Dest] = name
 		}
 		v.DestName = name
+		if v.State == Waiting && (v.Reason == ReasonOriginOffline || v.Reason == ReasonOriginAuth) {
+			if v.Held, err = m.held(ctx, v.ID); err != nil {
+				return nil, err
+			}
+		}
 		if v.ID == curMove && cur.Name != "" && v.State == Running {
 			c := cur
 			v.Current = &c
 		}
+	}
+	return out, nil
+}
+
+// placeOf is where a file is: "drive" or a store's ID.
+func placeOf(ref string) string {
+	if _, store, _, ok := storage.Parse(ref); ok {
+		return strconv.FormatInt(store, 10)
+	}
+	return storage.DriveID
+}
+
+// held counts the files a move still has to move, by the place they are in.
+func (m *Mover) held(ctx context.Context, id int64) ([]Held, error) {
+	rows, err := m.DB.QueryContext(ctx, `SELECT ref FROM move_items WHERE move_id = ? AND state = 'pending' ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	files := map[string]int{}
+	var places []string
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		p := placeOf(ref)
+		if files[p]++; files[p] == 1 {
+			places = append(places, p)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	var out []Held
+	for _, p := range places {
+		out = append(out, Held{Name: m.placeName(ctx, p), Files: files[p]})
 	}
 	return out, nil
 }
@@ -606,7 +657,9 @@ type item struct {
 	tries          int
 }
 
-// run moves a move's files until it is done, has to wait, or was canceled.
+// run moves a move's files until it is done, has to wait, or was canceled. A place that cannot be
+// read holds up its own files only: the others' are moved first, then the move waits for it (review
+// #331).
 func (m *Mover) run(ctx context.Context, id int64) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -637,10 +690,17 @@ func (m *Mover) run(ctx context.Context, id int64) error {
 	default: // canceled since it was chosen
 		return nil
 	}
+	off := map[string]bool{} // places that cannot be read now
+	var held result          // why, of the first; the errors of all
+	past := int64(0)         // the last file left waiting for one
 	for {
 		var it item
 		err := m.DB.QueryRowContext(ctx, `SELECT id, ref, sha256, mime, kind, name, size, tries FROM move_items
-			WHERE move_id = ? AND state = 'pending' ORDER BY id LIMIT 1`, id).Scan(&it.id, &it.ref, &it.sha, &it.mime, &it.kind, &it.name, &it.size, &it.tries)
+			WHERE move_id = ? AND state = 'pending' AND id > ? ORDER BY id LIMIT 1`, id, past).Scan(&it.id, &it.ref, &it.sha, &it.mime, &it.kind,
+			&it.name, &it.size, &it.tries)
+		if errors.Is(err, sql.ErrNoRows) && len(off) > 0 {
+			return m.wait(ctx, id, held)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			_, err := m.DB.ExecContext(ctx, `UPDATE moves SET state = ?, reason = '', error = '', finished_at = ? WHERE id = ? AND state = ?`,
 				Done, db.Now(), id, Running)
@@ -648,6 +708,10 @@ func (m *Mover) run(ctx context.Context, id int64) error {
 		}
 		if err != nil {
 			return err
+		}
+		if off[placeOf(it.ref)] {
+			past = it.id
+			continue
 		}
 		m.mu.Lock()
 		m.cur = Current{Name: it.name, Kind: it.kind, Total: it.size}
@@ -683,25 +747,38 @@ func (m *Mover) run(ctx context.Context, id int64) error {
 				return err
 			}
 		}
-		// The move cannot go on now: it waits, or stops (its destination gone).
-		state, next, finished := Waiting, db.Now()+m.RetryEvery.Milliseconds(), int64(0)
-		if r.stop {
-			state, next, finished = Canceled, 0, db.Now()
+		if r.origin { // its place's files wait, the others' do not
+			if off[placeOf(it.ref)], past = true, it.id; len(off) == 1 {
+				held = r
+			} else {
+				held.err += "; " + r.err
+			}
+			continue
 		}
-		m.Log.Info("moving files waits", "move", id, "state", state, "reason", r.reason, "err", r.err)
-		_, err = m.DB.ExecContext(ctx, `UPDATE moves SET state = ?, reason = ?, error = ?, next_at = ?, finished_at = ? WHERE id = ? AND state = ?`,
-			state, r.reason, r.err, next, finished, id, Running)
-		return err
+		return m.wait(ctx, id, r)
 	}
 }
 
+// wait has a move that cannot go on now wait, or stop (its destination gone).
+func (m *Mover) wait(ctx context.Context, id int64, r result) error {
+	state, next, finished := Waiting, db.Now()+m.RetryEvery.Milliseconds(), int64(0)
+	if r.stop {
+		state, next, finished = Canceled, 0, db.Now()
+	}
+	m.Log.Info("moving files waits", "move", id, "state", state, "reason", r.reason, "err", r.err)
+	_, err := m.DB.ExecContext(ctx, `UPDATE moves SET state = ?, reason = ?, error = ?, next_at = ?, finished_at = ? WHERE id = ? AND state = ?`,
+		state, r.reason, r.err, next, finished, id, Running)
+	return err
+}
+
 // result is what became of a file: its state, or "" when not over (the move waits; with retry, a
-// try counted), or stop (the move cannot go on).
+// try counted; with origin, once the files of other places are moved), or stop (the move cannot go
+// on).
 type result struct {
-	state       string // done | skipped | failed
-	newRef      string
-	retry, stop bool
-	reason, err string
+	state               string // done | skipped | failed
+	newRef              string
+	retry, stop, origin bool
+	reason, err         string
 }
 
 func failed(reason string, err error) result {
@@ -859,9 +936,9 @@ func originFailed(err error) result {
 	case "gone":
 		return failed(ReasonGone, err)
 	case "offline":
-		return wait(ReasonOriginOffline, err)
+		return result{origin: true, reason: ReasonOriginOffline, err: err.Error()}
 	case "store_auth", "not_connected", "auth_expired":
-		return wait(ReasonOriginAuth, err)
+		return result{origin: true, reason: ReasonOriginAuth, err: err.Error()}
 	}
 	return retry(err)
 }

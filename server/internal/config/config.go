@@ -114,7 +114,8 @@ func (c Config) Set(key, value string) error {
 	return os.Rename(tmp, c.filePath())
 }
 
-// Subdirectories of DataDir, see docs/backend-design.md.
+// Subdirectories of DataDir, see docs/backend-design.md. Uninstalling removes them by name: one
+// added here goes in OWN_DATA in scripts/kanade.sh too, and in reserved in internal/storage/set.go.
 const (
 	DirStaging   = "staging"
 	DirDownloads = "downloads"

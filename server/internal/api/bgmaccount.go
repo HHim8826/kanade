@@ -1,13 +1,16 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/HHim8826/kanade/server/internal/bangumi"
+	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/library"
 )
 
@@ -168,7 +171,9 @@ func (s *Server) collectOnBinding(r *http.Request, subject int64, typ int) (stri
 	if err != nil {
 		return "failed", 0
 	}
-	col, err := s.bgm.Collection(r.Context(), sess.Access, sess.Username, subject)
+	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second) // the answer is waited for (Cloudflare: 100 s)
+	defer cancel()
+	col, _, err := s.bgmAccounts.Read(ctx, sess, subject)
 	if errors.Is(err, bangumi.ErrAuth) {
 		s.bgmAccounts.Failed(userID(r), sess)
 		return "not_linked", 0
@@ -179,7 +184,7 @@ func (s *Server) collectOnBinding(r *http.Request, subject int64, typ int) (stri
 	if col != nil {
 		return "kept", col.Type
 	}
-	if err := s.bgm.SetCollection(r.Context(), sess.Access, subject, bangumi.CollectionChange{Type: &typ}); err != nil {
+	if col, err := s.bgmAccounts.Save(ctx, sess, subject, bangumi.CollectionChange{Type: &typ}); col == nil {
 		s.log.Info("bangumi: collecting on binding", "err", err)
 		return "failed", 0
 	}
@@ -220,128 +225,153 @@ func (s *Server) subjectOf(w http.ResponseWriter, r *http.Request) (*library.Wor
 	return wk, sid
 }
 
-// albumCollection is the album's subject and how its owner collected it: with the tags people put
-// on the subject and the owner's own, to pick from.
+// albumCollection is the album's subject and how its owner collected it, as Bangumi last told
+// (known; read_at when that was), at once: stale says to ask again with ?fresh=1, which waits for
+// Bangumi's answer, half a minute at times. With the tags to pick from, as known (bgmTags asks).
 func (s *Server) albumCollection(w http.ResponseWriter, r *http.Request) {
 	wk, sid := s.subjectOf(w, r)
 	if wk == nil {
 		return
 	}
-	out := map[string]any{"subject": wk, "url": s.bgm.URL(sid), "linked": false, "subject_tags": []string{}, "my_tags": []string{}}
-	if sub, err := s.bgm.Subject(r.Context(), sid); err == nil {
-		tags := []string{}
-		for _, t := range sub.Tags {
-			if len(tags) < 15 && !strings.ContainsAny(t.Name, " \t") {
-				tags = append(tags, t.Name)
-			}
-		}
-		out["subject_tags"] = tags
+	ctx, user := r.Context(), userID(r)
+	out := map[string]any{"subject": wk, "url": s.bgm.URL(sid), "linked": false, "known": false, "subject_tags": []string{}, "my_tags": []string{}}
+	link, err := s.bgmAccounts.Link(ctx, user)
+	if err != nil {
+		s.internal(w, r, err)
+		return
 	}
-	sess, err := s.bgmAccounts.Session(r.Context(), userID(r))
-	if errors.Is(err, bangumi.ErrNotLinked) {
+	if link == nil || link.Error != "" {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	if err != nil {
-		s.bgmError(w, r, err)
-		return
+	col, at := s.bgmAccounts.Known(ctx, user, sid)
+	if r.URL.Query().Get("fresh") != "" {
+		sess, err := s.bgmAccounts.Session(ctx, user)
+		if err == nil {
+			if col, at, err = s.bgmAccounts.Read(ctx, sess, sid); errors.Is(err, bangumi.ErrAuth) {
+				s.bgmAccounts.Failed(user, sess)
+				err = bangumi.ErrNotLinked
+			}
+		}
+		if err != nil {
+			s.bgmError(w, r, err)
+			return
+		}
 	}
-	out["linked"], out["username"] = true, sess.Username
-	col, err := s.bgm.Collection(r.Context(), sess.Access, sess.Username, sid)
-	if errors.Is(err, bangumi.ErrAuth) {
-		s.bgmAccounts.Failed(userID(r), sess)
-		s.bgmError(w, r, bangumi.ErrNotLinked)
-		return
-	}
-	if err != nil {
-		s.bgmError(w, r, err)
-		return
-	}
-	if col != nil {
-		col.Subject = nil
-	}
+	out["linked"], out["username"], out["known"], out["read_at"] = true, link.Username, at > 0, at
+	out["stale"] = time.Since(time.UnixMilli(at)) > bangumi.Recent
 	out["collection"] = col
-	// The person's own tags are gathered apart: the collection shows without waiting for them.
-	tags, pending := s.bgmAccounts.MyTags(userID(r), sess)
-	out["my_tags"], out["my_tags_pending"] = append([]string{}, tags...), pending
+	out["subject_tags"], out["my_tags"] = s.bgmAccounts.KnownTags(ctx, user, sid)
 	writeJSON(w, http.StatusOK, out)
 }
 
 // setAlbumCollection writes the owner's collection of the album's subject to Bangumi: {type (1 to
-// 5), rate (0 to 10, 0 none), comment, private, tags}.
+// 5), rate (0 to 10, 0 none), comment, private, tags}; what is left out stays as it is there.
 func (s *Server) setAlbumCollection(w http.ResponseWriter, r *http.Request) {
 	wk, sid := s.subjectOf(w, r)
 	if wk == nil {
 		return
 	}
 	var req struct {
-		Type    int      `json:"type"`
-		Rate    int      `json:"rate"`
-		Comment string   `json:"comment"`
-		Private bool     `json:"private"`
-		Tags    []string `json:"tags"`
+		Type    int       `json:"type"`
+		Rate    *int      `json:"rate"`
+		Comment *string   `json:"comment"`
+		Private *bool     `json:"private"`
+		Tags    *[]string `json:"tags"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	tags := []string{}
-	for _, t := range req.Tags {
-		if t = strings.TrimSpace(t); t != "" && !contains(tags, t) {
-			tags = append(tags, t)
+	if req.Tags != nil {
+		tags := []string{}
+		for _, t := range *req.Tags {
+			if t = strings.TrimSpace(t); t != "" && !contains(tags, t) {
+				tags = append(tags, t)
+			}
 		}
+		req.Tags = &tags
 	}
 	switch {
 	case req.Type < bangumi.Wish || req.Type > bangumi.Dropped:
 		writeError(w, http.StatusBadRequest, errors.New("type is from 1 to 5"))
 		return
-	case req.Rate < 0 || req.Rate > 10:
+	case req.Rate != nil && (*req.Rate < 0 || *req.Rate > 10):
 		writeError(w, http.StatusBadRequest, errors.New("rate is from 0 to 10"))
 		return
-	case len(tags) > 10:
+	case req.Tags != nil && len(*req.Tags) > 10:
 		writeError(w, http.StatusBadRequest, errors.New("at most 10 tags"))
 		return
-	case utf8.RuneCountInString(req.Comment) > 1000:
+	case req.Comment != nil && utf8.RuneCountInString(*req.Comment) > 1000:
 		writeError(w, http.StatusBadRequest, errors.New("the comment is too long"))
 		return
 	}
-	for _, t := range tags {
-		if strings.ContainsAny(t, " \t\n") || utf8.RuneCountInString(t) > 30 {
-			writeError(w, http.StatusBadRequest, errors.New("a tag has no spaces and is at most 30 characters"))
-			return
+	if req.Tags != nil {
+		for _, t := range *req.Tags {
+			if strings.ContainsAny(t, " \t\n") || utf8.RuneCountInString(t) > 30 {
+				writeError(w, http.StatusBadRequest, errors.New("a tag has no spaces and is at most 30 characters"))
+				return
+			}
 		}
+	}
+	if req.Comment != nil {
+		c := strings.TrimSpace(*req.Comment)
+		req.Comment = &c
 	}
 	sess, err := s.bgmAccounts.Session(r.Context(), userID(r))
 	if err != nil {
 		s.bgmError(w, r, err)
 		return
 	}
-	comment := strings.TrimSpace(req.Comment)
-	err = s.bgm.SetCollection(r.Context(), sess.Access, sid, bangumi.CollectionChange{Type: &req.Type, Rate: &req.Rate, Comment: &comment,
-		Private: &req.Private, Tags: &tags})
+	col, err := s.bgmAccounts.Save(r.Context(), sess, sid, bangumi.CollectionChange{Type: &req.Type, Rate: req.Rate, Comment: req.Comment,
+		Private: req.Private, Tags: req.Tags})
 	if errors.Is(err, bangumi.ErrAuth) {
 		s.bgmAccounts.Failed(userID(r), sess)
 		err = bangumi.ErrNotLinked
 	}
-	if err != nil {
+	if err != nil && col == nil {
 		s.bgmError(w, r, err)
 		return
 	}
 	// Saved as asked: the answer is the collection as it is now, with no reading it again.
-	s.bgmAccounts.Saved(userID(r), tags)
-	writeJSON(w, http.StatusOK, map[string]any{"collection": bangumi.Collection{SubjectID: sid, Type: req.Type, Rate: req.Rate, Comment: comment,
-		Private: req.Private, Tags: tags}})
+	if err != nil {
+		s.log.Warn("bangumi: keeping what was saved", "err", err)
+	}
+	col.Subject = nil
+	writeJSON(w, http.StatusOK, map[string]any{"collection": col, "read_at": db.Now()})
 }
 
-// bgmTags are the owner's own tags in Bangumi, as gathered so far ({tags, pending}).
+// tagsWait is how long asking for tags waits for them, before saying they are still pending.
+const tagsWait = 25 * time.Second
+
+// bgmTags are the owner's own tags in Bangumi and, with ?subject, those people put on that one
+// ({tags, subject_tags, pending}): asked for when not known lately, and waited for a while. pending
+// says some are still to come: ask again.
 func (s *Server) bgmTags(w http.ResponseWriter, r *http.Request) {
 	sess, err := s.bgmAccounts.Session(r.Context(), userID(r))
 	if err != nil {
 		s.bgmError(w, r, err)
 		return
 	}
-	tags, pending := s.bgmAccounts.MyTags(userID(r), sess)
-	writeJSON(w, http.StatusOK, map[string]any{"tags": append([]string{}, tags...), "pending": pending})
+	subject, _ := strconv.ParseInt(r.URL.Query().Get("subject"), 10, 64)
+	ctx, cancel := context.WithTimeout(r.Context(), tagsWait)
+	defer cancel()
+	theirs := make(chan error, 1)
+	subjects := []string{}
+	go func() {
+		var err error
+		if subject > 0 {
+			var t []string
+			if t, err = s.bgmAccounts.SubjectTags(ctx, sess, subject); err == nil {
+				subjects = t
+			}
+		}
+		theirs <- err
+	}()
+	tags, pending := s.bgmAccounts.MyTags(ctx, sess)
+	err = <-theirs
+	writeJSON(w, http.StatusOK, map[string]any{"tags": tags, "subject_tags": subjects,
+		"pending": pending || errors.Is(err, context.DeadlineExceeded)})
 }
 
 func contains(list []string, v string) bool {
@@ -354,24 +384,39 @@ func contains(list []string, v string) bool {
 }
 
 // bgmCollections is a page of the owner's music collections in Bangumi (?type: 1 to 5, else all;
-// ?offset), each with the library's albums that are that subject.
+// ?offset), each with the library's albums that are that subject: as last told, at once, when it is
+// known (stale says to ask again with ?fresh=1, which waits for Bangumi's answer).
 func (s *Server) bgmCollections(w http.ResponseWriter, r *http.Request) {
 	typ, _ := strconv.Atoi(r.URL.Query().Get("type"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	sess, err := s.bgmAccounts.Session(r.Context(), userID(r))
-	if err != nil {
-		s.bgmError(w, r, err)
-		return
-	}
-	const limit = 30
-	p, err := s.bgm.Collections(r.Context(), sess.Access, sess.Username, bangumi.Music, typ, limit, max(offset, 0))
-	if errors.Is(err, bangumi.ErrAuth) {
-		s.bgmAccounts.Failed(userID(r), sess)
+	offset = max(offset, 0)
+	ctx, user := r.Context(), userID(r)
+	link, err := s.bgmAccounts.Link(ctx, user)
+	if err == nil && (link == nil || link.Error != "") {
 		err = bangumi.ErrNotLinked
 	}
 	if err != nil {
 		s.bgmError(w, r, err)
 		return
+	}
+	const limit = 30
+	var p *bangumi.CollectionPage
+	var at int64
+	if r.URL.Query().Get("fresh") == "" {
+		p, at = s.bgmAccounts.KnownPage(ctx, user, typ, offset)
+	}
+	if p == nil {
+		sess, err := s.bgmAccounts.Session(ctx, user)
+		if err == nil {
+			if p, at, err = s.bgmAccounts.ReadPage(ctx, sess, typ, limit, offset); errors.Is(err, bangumi.ErrAuth) {
+				s.bgmAccounts.Failed(user, sess)
+				err = bangumi.ErrNotLinked
+			}
+		}
+		if err != nil {
+			s.bgmError(w, r, err)
+			return
+		}
 	}
 	ids := make([]string, 0, len(p.Data))
 	for _, c := range p.Data {
@@ -404,5 +449,6 @@ func (s *Server) bgmCollections(w http.ResponseWriter, r *http.Request) {
 		it.Subject = nil
 		out = append(out, it)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"total": p.Total, "offset": offset, "page_size": limit, "username": sess.Username, "items": out})
+	writeJSON(w, http.StatusOK, map[string]any{"total": p.Total, "offset": offset, "page_size": limit, "username": link.Username, "items": out,
+		"read_at": at, "stale": time.Since(time.UnixMilli(at)) > bangumi.Recent})
 }

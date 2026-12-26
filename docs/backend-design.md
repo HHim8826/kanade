@@ -121,6 +121,7 @@ DIR/
 | `album_images` | 專輯的內頁圖庫（#134）：掃圖、背面、歌詞本、光碟、側標，種類、順序、所屬碟；隱藏的保留，免得再次匯入時又出現 |
 | `works`、`album_works`、`track_works` | 作品（動畫、遊戲、書，資料來自 Bangumi）與專輯、歌曲的關聯（#94） |
 | `album_subjects`、`bangumi_links` | 專輯在 Bangumi 的音樂條目；連結的 Bangumi 帳號（#94） |
+| `bangumi_kept` | Bangumi 上次回答的收藏狀態、常用標籤、自己的標籤與收藏清單：它常要好幾秒到半分鐘才回答，所以先顯示這些，同時再問一次（`?fresh=1`）；取消連結時一起刪除 |
 | `loudness` | 每個音檔的響度與峰值（#136） |
 | `vocals`、`tracks.vocals` | 每個音檔的人聲分數（`voice` 為各片段有人聲機率的平均，`share` 為機率超過一半的片段比例；`speech` 為各片段像說話的機率的平均，`talk` 為這個機率達 0.2 的片段比例；`model` 換模型時重做）；`tracks.vocals` 為使用者的標記（`yes`／`no`／`talk`，空字串為自動）。一首歌算作：標記 → 標題為伴奏版時為 `no` → 播放的那個檔案的分數對照門檻（`talk` 達 0.1 為 `talk`，否則 `voice` 0.6 以上 `yes`、0.3 以下 `no`，其間 `maybe`）→ 沒分數為未知 |
 | `devices`、`discord_links` | 瀏覽器的名稱（#138）；連結的 Discord 帳號與要顯示的狀態（#135） |
@@ -212,7 +213,7 @@ DIR/
 | `GET /storage` | 新匯入的去處（`default`：`drive` 或位置 ID）、Drive 是否連線與歌曲數、每個儲存位置（狀態、用量、`use`：曲庫有幾首在這裡、遺失幾首；`location`；OneDrive 的 `signed_in`）、資料目錄、OneDrive 要登記的 `onedrive_redirect` 與是否要貼上網址（`onedrive_paste`） |
 | `POST /storage` | `{"kind", "name", "mode", "config", "secret", "category"}` 新增（`category` 只有只讀來源可以）：資料夾檢查可讀寫（資料目錄裡的自動建立）與不和其他位置、暫存、快取重疊；bucket 先用金鑰連線測試（最多 45 秒）；OneDrive 只檢查用戶端資料，之後登入。201 回傳位置 |
 | `PATCH /storage/{id}` | `name`、`auto_scan`；`category`：只讀來源之後匯入的專輯放進的分類（0 不放）；`secret`：bucket 的新金鑰或 OneDrive 的新用戶端密碼，先試過能用才換上；`folder`：OneDrive 的資料夾（item ID），曲庫還有檔案在原本的資料夾時 409 |
-| `DELETE /storage/{id}` | 移除：只讀來源的歌曲一起離開曲庫（原檔不動，回傳 `songs`），還在預覽或匯入中的檔案一起取消，同一個交易（#222、#229）；掃描或檢查中、存放位置還有曲庫的檔案時 409 |
+| `DELETE /storage/{id}` | 移除：只讀來源的歌曲一起離開曲庫（原檔不動，回傳 `songs`；帶 `?songs=` 畫面上看到的數量時，現在比那更多就不移除，409 `reason: changed`，#334），還在預覽或匯入中的檔案一起取消，同一個交易（#222、#229）；掃描或檢查中、存放位置還有曲庫的檔案時 409 |
 | `PUT /storage/default` | `{"id": "drive" 或位置 ID}` 新匯入的去處；只讀來源不行 |
 | `POST /storage/{id}/check`、`POST /storage/{id}/scan` | 檢查連線與用量；在背景掃描來源（`{"preview": true}` 時新檔案先停在預覽）或檢查存放位置裡曲庫的檔案（202，進行中時 409）。掃描結果記在位置的 `scan`：新加入、內容改變、搬動、不見、回來的數目，以及跟著更新的封面 `covers`（#221） |
 | `POST /storage/{id}/connect` | OneDrive 登入：`{}` 回傳 `{"url", "redirect_uri", "paste"}`（回呼 `GET /oauth/onedrive/callback`，公開但只接受本服務為這個位置產生、10 分鐘內的 state）；`{"url"}` 貼上瀏覽器最後停住的網址完成登入 |

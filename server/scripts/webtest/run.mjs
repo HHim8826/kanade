@@ -153,7 +153,7 @@ async function open() {
   if (status !== 200) throw new Error('login in the browser: ' + status);
   await page.evaluate(() => localStorage.setItem('kanade.theme', '{"look":"classic"}')); // a new browser has Neural Expressive (styles)
   page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
-  page.on('console', (m) => m.type() === 'error' && !meant(m) && errors.push(`${page.url()}: ${m.text()}`));
+  page.on('console', (m) => m.type() === 'error' && !meant(m) && errors.push(`${page.url()}: ${m.text()} ${m.location()?.url || ''}`));
   return { browser, page };
 }
 
@@ -419,6 +419,247 @@ async function holding(page, take) {
     await page.setRequestInterception(false);
     return held.length;
   };
+}
+
+// answers answers some of the requests itself: how(req) says with what ([status, body], and after how
+// many ms), or nothing for the server to. It returns what ends that.
+async function answers(page, how) {
+  const on = async (req) => {
+    if (req.isInterceptResolutionHandled()) return;
+    const [status, body, after] = how(req) || [];
+    if (after) await sleep(after);
+    if (status) req.respond({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => {}); // the page is gone
+    else req.continue();
+  };
+  await page.setRequestInterception(true);
+  page.on('request', on);
+  return async () => {
+    page.off('request', on);
+    await page.setRequestInterception(false);
+  };
+}
+
+// module runs code with one of the client's modules, as m.
+const module = (page, name, code) => page.evaluate(`import(new URL('${name}', document.querySelector('script[type=module]').src).href).then(async (m) => { ${code} })`);
+
+// What the player shows, does and tells is one thing (review #328): a song loaded without playing, in
+// place of one that played, is paused everywhere; a pause taken back while songs are picked does not
+// hold them; removing the last song goes on as "next" does.
+async function lastWord(page, token) {
+  await page.evaluateOnNewDocument(() => {
+    window.sounds = new Set();
+    const { play } = HTMLMediaElement.prototype;
+    HTMLMediaElement.prototype.play = function () { // eslint-disable-line func-names
+      window.sounds.add(this);
+      return play.call(this);
+    };
+  });
+  await at(page, '');
+  const tab = await module(page, 'presence.js', 'return m.tab');
+  const state = async () => {
+    await sleep(1300); // told a moment later
+    const here = await module(page, 'player.js', `const s = m.player.get();
+      return { sounds: [...window.sounds].some((a) => !a.paused && !a.src.startsWith('blob:')), index: s.index, count: s.queue.length, auto: !!s.queue[s.index]?.auto, title: s.queue[s.index]?.title,
+        button: document.querySelector('.player-bar [aria-label="暫停"]') ? 'playing' : document.querySelector('.player-bar [aria-label="播放"]') ? 'paused' : '' }`);
+    const there = (await api('GET', '/players', undefined, token)).find((p) => p.player === tab);
+    return { ...here, told: there && there.state };
+  };
+  const agree = (s, playing) => s.sounds === playing && s.button === (playing ? 'playing' : 'paused') && s.told === s.button;
+  const album = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Harbor Lights');
+  const start = (index) => module(page, 'player.js', `const a = await (await fetch('/api/v1/albums/${album.id}')).json();
+    m.playQueue(a.entries.map((e) => m.fromEntry(e, a)), ${index}); await new Promise((r) => setTimeout(r, 700))`);
+  await module(page, 'player.js', "m.setMode('order'); m.setPrefs({ autoContinue: false })");
+
+  await start(2);
+  await module(page, 'player.js', 'm.removeAt(2)');
+  const a = await state();
+  await page.evaluate(() => document.querySelector('.player-bar [aria-label="播放"]')?.click());
+  await sleep(300);
+  const again = await module(page, 'player.js', 'return [...window.sounds].some((x) => !x.paused)');
+  ok(agree(a, false) && a.index === 1 && a.count === 2 && again, `the last song taken out as it plays: the one before, paused here and for the others, and one press plays it: ${JSON.stringify(a)}, ${again} (#328)`);
+
+  await start(0);
+  let letGo = await holding(page, (r) => r.url().includes('/tracks/random'));
+  await module(page, 'player.js', "m.playLibraryShuffle(); await new Promise((r) => setTimeout(r, 300)); m.pause(); await new Promise((r) => setTimeout(r, 300)); m.resume(); await new Promise((r) => setTimeout(r, 300))");
+  await letGo();
+  const b = await state();
+  ok(agree(b, true) && b.auto, `paused and played again while songs are picked: they play: ${JSON.stringify(b)} (#328)`);
+
+  await module(page, 'player.js', 'm.setPrefs({ autoContinue: true })');
+  await start(2);
+  letGo = await holding(page, (r) => r.url().includes('/tracks/random'));
+  await module(page, 'player.js', 'm.removeAt(m.player.get().index)');
+  await sleep(400);
+  await letGo();
+  const c = await state();
+  ok(agree(c, true) && c.auto && c.index === 2, `the last song taken out with "keep playing": a song from the library follows, as with next: ${JSON.stringify(c)} (#328)`);
+
+  expected.push(/\/tracks\/random/);
+  const stop = await answers(page, (r) => (r.url().includes('/tracks/random') ? [418, { error: 'not now' }] : null));
+  await start(2);
+  await module(page, 'player.js', 'm.player.set({ queue: m.player.get().queue.slice(0, 3) }); m.removeAt(2)');
+  const d = await state();
+  await stop();
+  expected.length = 0;
+  ok(agree(d, false) && d.index === 1, `and none to be had: it stops at the last one there is: ${JSON.stringify(d)} (#328)`);
+  await module(page, 'player.js', 'm.setPrefs({ autoContinue: false }); m.resetPlayer()');
+}
+
+// A list of 3,000 songs (review #332): the rows near are drawn, a song starting draws only its own
+// again, and playing, selecting and dragging are for the whole list; back to it, it is where it was.
+// And an address with a lone % opens a page (review #334).
+async function longLists(page, token) {
+  const songs = await api('GET', '/tracks?limit=5', undefined, token);
+  const many = Array.from({ length: 3000 }, (_, i) => { // the first ones can play
+    const t = songs[i % songs.length];
+    return { ...t, id: 100000 + i, title: 'Song ' + (i + 1), asset: { ...t.asset, id: i < songs.length ? t.asset.id : 900000 + i } };
+  });
+  const stop = await answers(page, (r) => {
+    const p = new URL(r.url()).pathname;
+    if (p === '/api/v1/favorites') return [200, { tracks: many, albums: [] }];
+    return p === '/api/v1/favorites/ids' ? [200, { tracks: many.map((t) => t.id), albums: [] }] : null;
+  });
+  expected.push(/\/(stream|assets|tracks)\/\d+/);
+  await at(page, 'me/favorites');
+  const rows = () => page.evaluate(() => document.querySelectorAll('main .track').length);
+  const drawn = await rows();
+  await page.evaluate(() => {
+    window.changed = new Set();
+    new MutationObserver((ms) => ms.forEach((m) => window.changed.add(m.target))).observe(document.querySelector('main .tracks'), { subtree: true, attributes: true, childList: true });
+    document.querySelectorAll('main .track-main')[2].click();
+  });
+  await sleep(700);
+  const played = await page.evaluate(() => ({ changed: window.changed.size, current: [...document.querySelectorAll('main .track.current .title')].map((t) => t.textContent) }));
+  const queue = () => module(page, 'player.js', 'const s = m.player.get(); return { n: s.queue.length, index: s.index }');
+  const q = await queue();
+  await module(page, 'player.js', 'm.pause()');
+  ok(drawn === 100 && played.changed <= 2 && played.current.join() === 'Song 3' && q.n === 3000 && q.index === 2,
+    `3,000 favourites: ${drawn} rows drawn, a song played changes ${played.changed} of them and queues them all: ${JSON.stringify({ ...played, ...q })} (#332)`);
+
+  const click = (sel, text) => page.evaluate((s, t) => [...document.querySelectorAll(s)].find((x) => x.textContent.includes(t)).click(), sel, text);
+  await click('main .btn', '選取');
+  await sleep(300);
+  await click('.select-bar .btn', '全選');
+  await sleep(300);
+  const selected = await page.evaluate(() => document.querySelector('.select-info b').textContent);
+  await click('main .btn', '完成');
+  ok(selected.includes('3000'), `all of them selected: ${selected} (#332)`);
+
+  const top = () => page.evaluate(() => Math.round(document.getElementById('content').scrollTop));
+  for (let i = 0; i < 6; i++) {
+    await page.evaluate(() => document.getElementById('content').scrollBy(0, 4000));
+    await sleep(300);
+  }
+  const was = await top(), more = await rows();
+  await page.evaluate(() => { location.hash = '#/library/albums'; });
+  await sleep(1200);
+  await page.goBack();
+  let back = 0;
+  for (let i = 0; i < 80 && (back = await top()) !== was; i++) await sleep(100);
+  ok(was > 15000 && more > 300 && back === was, `scrolled down it goes on, and back to it is where it was: ${back} of ${was}, ${more} rows (#332)`);
+
+  // The queue, from a song far into it; a song dragged there moves where it was dropped.
+  await module(page, 'player.js', 'const s = m.player.get(); m.player.set({ index: 1499 })');
+  await page.setViewport({ width: 1280, height: 1500 });
+  await page.click('.player-bar .now');
+  await sleep(900);
+  const shown = () => page.evaluate(() => [...document.querySelectorAll('.queue-list .title')].map((t) => t.textContent));
+  const near = await shown();
+  const cur = await page.evaluate(() => document.querySelector('.queue-list .current .title')?.textContent);
+  const at3 = await page.evaluate(() => [3, 5].map((i) => {
+    const r = document.querySelectorAll('.queue-list .drag-handle')[i].getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  }));
+  await page.mouse.move(...at3[0]);
+  await page.mouse.down();
+  await page.mouse.move(at3[1][0], at3[1][1] + 4, { steps: 6 });
+  await page.mouse.up();
+  await sleep(300);
+  const dragged = await shown();
+  await page.evaluate(() => [...document.querySelectorAll('.queue button')].find((b) => b.textContent.includes('前面還有')).click());
+  await sleep(400);
+  const before = await shown();
+  ok(near.length === 100 && near[0] === 'Song 1490' && cur === 'Song 1500' && dragged.slice(2, 6).join() === 'Song 1492,Song 1494,Song 1495,Song 1493'
+    && before[0] === 'Song 1390' && before.length >= 200, `the queue of 3,000 begins near the song playing: ${near[0]}, ${cur}; dragged: ${dragged.slice(2, 6)}; those before on asking: ${before[0]}, ${before.length} (#332)`);
+  await page.keyboard.press('Escape');
+  await page.setViewport({ width: 1280, height: 900 });
+  await module(page, 'player.js', 'm.resetPlayer()');
+  await stop();
+  await at(page, 'library/%');
+  ok(await page.evaluate(() => !!document.querySelector('main .page')), 'an address with a lone % opens a page (#334)');
+  expected.length = 0;
+}
+
+// An album's collection in Bangumi, which takes seconds to answer: what is known shows at once and is
+// asked again once, for the chip and the dialog alike; what was changed in the form stays; saving
+// closes the dialog, sends what was changed, and one that failed opens again as it was filled in.
+async function slowBangumi(page, token) {
+  const album = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
+  const whole = await api('GET', '/albums/' + album.id, undefined, token);
+  const subject = { id: 7, source_id: '700', name: 'Quiet Rooms', name_cn: '', date: '2026-01-01', score: 7.5, kind: 'album', image: false };
+  let saved = { type: 2, rate: 0, comment: '', private: false, tags: ['OST'] };
+  const now = { ...saved, type: 3, comment: 'said elsewhere' };
+  const answer = (collection, stale) => ({ linked: true, username: 'demo', known: true, read_at: Date.now(), stale, collection, subject_tags: ['OST'], my_tags: [], subject });
+  let fresh = 0, plain = 0, refuse = false;
+  const puts = [];
+  const stop = await answers(page, (r) => {
+    const u = new URL(r.url());
+    if (u.pathname === `/api/v1/albums/${album.id}`) return [200, { ...whole, subject }];
+    if (u.pathname === '/api/v1/bangumi/tags') return [200, { tags: ['Live'], subject_tags: ['OST', 'Vocal'], pending: false }, 600];
+    if (u.pathname !== `/api/v1/albums/${album.id}/collection`) return null;
+    if (r.method() === 'PUT') {
+      const body = JSON.parse(r.postData());
+      puts.push(body);
+      if (refuse) return [418, { error: 'not now' }, 300];
+      saved = { ...now, ...body };
+      return [200, { collection: saved, read_at: Date.now() }, 900];
+    }
+    if (!u.searchParams.has('fresh')) return plain++, [200, answer(saved, true)];
+    fresh++;
+    return [200, answer(fresh === 1 ? now : saved, false), 2500];
+  });
+  expected.push(/\/collection$/);
+  await page.goto(base + '/app/#/album/' + album.id);
+  await page.reload();
+  const chip = () => page.evaluate(() => document.querySelector('button.work-chip, .work-chip + button')?.textContent || '');
+  await page.waitForFunction(() => document.querySelector('.work-chip + button')?.textContent.includes('聽過'), { timeout: 2000 });
+  await page.evaluate(() => document.querySelector('.work-chip + button').click());
+  await sleep(300);
+  const form = () => page.evaluate(() => {
+    const d = document.querySelector('[role=dialog]');
+    return d && { type: d.querySelector('.collection-type .on')?.textContent, rate: d.querySelectorAll('.star.on').length, comment: d.querySelector('textarea')?.value,
+      note: d.querySelector('.collection-as')?.textContent, tags: [...d.querySelectorAll('.tag-picks button')].map((b) => b.textContent), h: d.querySelector('.collection-type')?.getBoundingClientRect().top };
+  });
+  const press = (label) => page.evaluate((l) => [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === l || b.getAttribute('aria-label') === l).click(), label);
+  const first = await form();
+  await press('8 分');
+  await sleep(3200);
+  const later = await form();
+  await picture(page, 'bangumi-collection');
+  ok(first?.type === '聽過' && first.note.includes('正在向 Bangumi') && later.type === '在聽' && later.comment === 'said elsewhere' && later.rate === 8 && later.h === first.h
+    && later.tags.includes('Vocal') && fresh === 1 && plain === 1, `a slow Bangumi: the form at once, then as it is now, but for what was changed, asked once: ${JSON.stringify({ first, later, fresh, plain })}`);
+  await press('儲存到 Bangumi');
+  await sleep(300);
+  const saving = { open: !!(await form()), chip: await chip() };
+  await sleep(1300);
+  ok(!saving.open && saving.chip.includes('儲存中') && (await chip()).includes('在聽 ★8') && JSON.stringify(puts) === '[{"type":3,"rate":8}]',
+    `saving closes the dialog and sends what was changed: ${JSON.stringify({ saving, puts })}, then ${await chip()}`);
+  refuse = true;
+  await page.evaluate(() => document.querySelector('.work-chip + button').click());
+  await sleep(2900);
+  await press('5 分');
+  await press('儲存到 Bangumi');
+  await sleep(900);
+  const back = await chip();
+  await page.evaluate(() => [...document.querySelectorAll('.toast button')].find((b) => b.textContent.includes('重新開啟')).click());
+  await sleep(500);
+  const reopened = await form();
+  ok(back.includes('★8') && reopened?.rate === 5, `one that failed: as before on the page, and opens again as filled in: ${back}, ${JSON.stringify(reopened)}`);
+  await page.keyboard.press('Escape');
+  await sleep(2500); // asked again after the failure
+  await stop();
+  expected.length = 0;
+  await at(page, '');
 }
 
 // Answers that come late, and choices made with buttons (reviews #295, #296, #297, #299): a dialog
@@ -1649,21 +1890,7 @@ async function leftAndLate(page, token) {
     e.click();
   }, sel, text);
   const mod = (name, use) => page.evaluate(`import(new URL('${name}', document.querySelector('script[type=module]').src).href).then((m) => (${use})(m))`);
-  // answering answers some of the requests itself: with(req) says how, or nothing for the server to.
-  const answering = async (how) => {
-    const on = (req) => {
-      if (req.isInterceptResolutionHandled()) return;
-      const [status, body] = how(req) || [];
-      if (status) req.respond({ status, contentType: 'application/json', body: JSON.stringify(body) });
-      else req.continue();
-    };
-    await page.setRequestInterception(true);
-    page.on('request', on);
-    return async () => {
-      page.off('request', on);
-      await page.setRequestInterception(false);
-    };
-  };
+  const answering = (how) => answers(page, how);
   const dialog = () => page.evaluate(() => document.querySelector('[role=dialog]')?.getAttribute('aria-label') || '');
 
   expected.push(/\/api\/v1\/tracks\?/, /\/lyrics$/); // the 418s given below
@@ -1981,6 +2208,11 @@ const parts = {
     await divide(token);
     await second(page, token);
     await leftAndLate(page, token);
+  },
+  lists: async ({ page }, token) => {
+    await lastWord(page, token);
+    await longLists(page, token);
+    await slowBangumi(page, token);
   },
   'still-wide': ({ page }, token) => still(page, token, 1280),
   'still-narrow': ({ page }, token) => still(page, token, 400),

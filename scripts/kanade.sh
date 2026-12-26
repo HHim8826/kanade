@@ -1053,10 +1053,10 @@ do_install() {
   fi
   line
   echo "下一步："
-  echo "  1. 用上面的帳號登入，到「設定」照著說明在 Google Cloud 建立 OAuth 用戶端，再連線 Google Drive"
-  echo "     （音樂存在你自己的 Drive）。"
+  echo "  1. 用上面的帳號登入，到「設定 → 音樂存放」選擇音樂要放在哪裡：Google Drive、OneDrive、R2／S3，"
+  echo "     或這台伺服器上的資料夾。"
   if [ "$mode" = "2" ]; then
-    echo "     用 IP 時，授權後瀏覽器會停在打不開的 localhost 頁面，把那個網址貼回 Kanade 就完成了。"
+    echo "     用 IP 連線 Google Drive 時，授權後瀏覽器會停在打不開的 localhost 頁面，把那個網址貼回 Kanade 就完成了。"
     echo "  2. 設好 https 網域（kanade-manager config 修改公開網址）後，可以在「設定 → 帳號」改用 passkey。"
   else
     echo "  2. 登入後可以在「設定 → 帳號」改用 passkey。"
@@ -1266,32 +1266,97 @@ put_back_db() {
   rm -f "$DATA_DIR/db.sqlite-wal" "$DATA_DIR/db.sqlite-shm"
 }
 
+# What Kanade itself makes in the data directory (internal/config, internal/db), which uninstalling
+# with DELETE removes. Everything else there is kept, whatever it is: storage locations, which the
+# storage page proposes there (data/library), sources, a NAS mounted there, files put in imports/
+# (review #326). A name missing here is left behind; one that is not Kanade's would take music along.
+OWN_DATA=(db.sqlite db.sqlite-wal db.sqlite-shm db.sqlite-journal db.sqlite.restore config.json config.json.tmp
+  kanade.lock staging downloads cache thumbs lite aria2 logs backups models)
+
+# places: where the library's music is, a line for each place. Fails when Kanade cannot tell.
+places() {
+  local list kind mode songs name path where
+  list=$(kanade places 2>/dev/null) || return 1
+  [ -n "$list" ] || echo "  （曲庫還沒有歌曲）"
+  while IFS=$'\t' read -r kind mode songs name path; do
+    [ -n "$kind" ] || continue
+    where=$name
+    [ -n "$path" ] && where="$name（$path）"
+    [ "$mode" = "source" ] && where="$where，只讀來源"
+    echo "  $where：$songs 首"
+  done <<<"$list"
+}
+
+# others_data: what is in the data directory that is not Kanade's own, one path a line; a storage
+# location (its .kanade-store file) further down by its own path.
+others_data() {
+  local p name own marks
+  while IFS= read -r -d '' p; do
+    name=${p##*/}
+    marks=$(find "$p" -name .kanade-store -type f 2>/dev/null | sed 's|/\.kanade-store$||')
+    for own in "${OWN_DATA[@]}"; do
+      [ "$name" = "$own" ] && [ -z "$marks" ] && continue 2
+    done
+    [ "$name" = "imports" ] && [ -z "$(find "$p" ! -type d -print 2>/dev/null | head -n 1)" ] && continue
+    printf '%s\n' "${marks:-$p}"
+  done < <(find "$DATA_DIR" -mindepth 1 -maxdepth 1 -print0 2>/dev/null)
+}
+
+# remove_own_data: DELETE. Kanade's own things in the data directory go; the directory too when
+# nothing else is in it.
+remove_own_data() {
+  local name p
+  for name in "${OWN_DATA[@]}"; do
+    p="${DATA_DIR:?}/$name"
+    [ -d "$p" ] && [ -n "$(find "$p" -name .kanade-store -type f 2>/dev/null | head -n 1)" ] && continue
+    rm -rf "$p"
+  done
+  [ -d "$DATA_DIR/imports" ] && find "$DATA_DIR/imports" -depth -type d -empty -delete 2>/dev/null
+  rmdir "$DATA_DIR" 2>/dev/null
+  return 0
+}
+
 do_uninstall() {
   check_root
   require_installed
   detect_init
-  warn "這會停止並移除 Kanade 的程式與服務。存在 Google Drive 的音樂不受影響。"
+  warn "這會停止並移除 Kanade 的程式與服務。音樂會留在原處："
+  places || echo "  （「設定 → 音樂存放」列出的位置）"
   confirm "確定要解除安裝嗎？" n || return 0
   service_stop
   remove_service
   rm -f "$BIN" "$BIN.old" "$MANAGER_PATH"
   remove_static
-  local keep=1
+  local others p
   if [ -d "$DATA_DIR" ]; then
-    warn "資料目錄 $DATA_DIR 有資料庫（帳號、曲庫、Drive 的授權）、設定和下載暫存。"
-    if [ "$(ask "要一併刪除嗎？確定刪除請輸入 DELETE" "")" = "DELETE" ]; then
-      rm -rf "$DATA_DIR"
-      keep=0
+    others=$(others_data)
+    warn "資料目錄 $DATA_DIR 有資料庫（帳號、曲庫、雲端的授權）、備份、設定，和還沒匯入的下載與上傳。"
+    if [ -n "$others" ]; then
+      echo "裡面還有這些，不會一起刪除："
+      while IFS= read -r p; do
+        echo "  $p（$(find "$p" -type f ! -name .kanade-store 2>/dev/null | wc -l | tr -d ' ') 個檔案，$(du -sh "$p" 2>/dev/null | awk '{print $1}')）"
+      done <<<"$others"
+    fi
+    if [ "$(ask "要刪除 Kanade 的資料嗎？確定刪除請輸入 DELETE" "")" = "DELETE" ]; then
+      remove_own_data
+      if [ -n "$others" ] && [ -d "$DATA_DIR" ]; then
+        warn "上面列出的檔案還在。連它們也刪除的話，裡面的音樂無法復原。"
+        [ "$(ask "要保留請直接按 Enter；確定連音樂一起刪除請輸入 DELETE MUSIC" "")" = "DELETE MUSIC" ] && rm -rf "${DATA_DIR:?}"
+      fi
     fi
   fi
   rmdir "$INSTALL_DIR" 2>/dev/null
   rm -f "$STATE_FILE"
   rmdir "$(dirname "$STATE_FILE")" 2>/dev/null
-  if [ "$keep" = 0 ] && id "$RUN_USER" >/dev/null 2>&1; then
+  if [ ! -d "$DATA_DIR" ] && id "$RUN_USER" >/dev/null 2>&1; then # else what is left is its
     userdel "$RUN_USER" 2>/dev/null || deluser "$RUN_USER" 2>/dev/null
   fi
   info "已解除安裝。"
-  [ "$keep" = 1 ] && [ -d "$DATA_DIR" ] && echo "資料保留在 $DATA_DIR；重新安裝到同一個位置時會繼續使用。"
+  if [ -e "$DATA_DIR/db.sqlite" ]; then
+    echo "資料保留在 $DATA_DIR；重新安裝到同一個位置時會繼續使用。"
+  elif [ -d "$DATA_DIR" ]; then
+    echo "音樂和其他檔案保留在 $DATA_DIR（要用 root 查看）。"
+  fi
   return 0
 }
 
@@ -1442,7 +1507,9 @@ do_backup() {
   kanade backup "$file" >/dev/null || die "備份失敗。"
   [ -f "$DATA_DIR/config.json" ] && cp -p "$DATA_DIR/config.json" "${file%.sqlite}.config.json"
   info "已備份：$file"
-  echo "資料庫有帳號、曲庫與 Google Drive 的授權；音樂本身在 Drive。連線 Drive 後，伺服器也會每天備份一份到 Drive 的 Kanade/backups（保留 14 份）。"
+  echo "備份有帳號、曲庫與雲端的授權，不含音樂。音樂在："
+  places || echo "  （「設定 → 音樂存放」列出的位置）"
+  echo "伺服器也會每天備份一份到「設定 → 音樂存放」選的位置（預設是 Google Drive 的 Kanade/backups），保留 14 份。"
 }
 
 do_restore() {

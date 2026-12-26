@@ -71,6 +71,7 @@ func TestTrashLeavesAnotherFile(t *testing.T) {
 					t.Fatal(err)
 				}
 				owe(t, s, ref, 13, sha, time.Now())
+				time.Sleep(20 * time.Millisecond) // a file system's clock ticks every few milliseconds
 				return ref
 			}
 			ref := keep()
@@ -95,6 +96,72 @@ func TestTrashLeavesAnotherFile(t *testing.T) {
 				t.Fatalf("its own, read: %v, there %q", err, there())
 			}
 		})
+	}
+}
+
+// A folder's file not changed since the library kept it goes without being read; one written over or
+// put in its place since is read, and stays when it is another, though it is as long and has the
+// time of the one that was there (review #333).
+func TestTrashReadsOnlyChanged(t *testing.T) {
+	ctx := context.Background()
+	s, data := newSet(t)
+	root := t.TempDir()
+	addLocal(t, s, root, Managed)
+	dest, err := s.Destination(ctx, "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, sha := file(t, data, "a.flac", "the library's")
+	var full string
+	// keep puts the file there, and says it is the library's; its SHA-256 is said to be as given, so
+	// that reading it shows.
+	keep := func(sha256 string, at func() time.Time) string {
+		t.Helper()
+		ref, err := dest.Put(ctx, PutFile{Path: p, Dir: "library/Band/Album", Name: "01 Song.flac", Size: 13, SHA256: sha})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, key, _ := Parse(ref)
+		full = filepath.Join(root, filepath.FromSlash(key))
+		time.Sleep(20 * time.Millisecond)
+		owe(t, s, ref, 13, sha256, at())
+		time.Sleep(20 * time.Millisecond)
+		return ref
+	}
+	exists := func() bool { _, err := os.Lstat(full); return err == nil }
+	other := strings.Repeat("0", 64) // not the file's: reading it finds another
+
+	if err := s.Trash(ctx, keep(other, time.Now)); err != nil || exists() {
+		t.Fatalf("not changed: %v, still there %v (it was read)", err, exists())
+	}
+	if err := s.Trash(ctx, keep(other, func() time.Time { return time.UnixMilli(0) })); !errors.Is(err, ErrReplaced) || !exists() {
+		t.Fatalf("not known since when: %v (it was not read)", err)
+	}
+	os.Remove(full)
+
+	for _, how := range []string{"written over", "put in its place"} {
+		ref := keep(sha, time.Now)
+		was, err := os.Stat(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		to := full
+		if how == "put in its place" {
+			to += ".new"
+		}
+		if err := os.WriteFile(to, []byte("another one's"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(to, was.ModTime(), was.ModTime()); err != nil { // as cp -p and rsync -t do
+			t.Fatal(err)
+		}
+		if err := os.Rename(to, full); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Trash(ctx, ref); !errors.Is(err, ErrReplaced) || !exists() {
+			t.Fatalf("%s: %v, there %v", how, err, exists())
+		}
+		os.Remove(full)
 	}
 }
 

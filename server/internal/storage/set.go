@@ -83,7 +83,7 @@ type built struct {
 }
 
 // reserved are the data directory's own folders: a folder store may not be one or be in one.
-var reserved = []string{"staging", "downloads", "cache", "thumbs", "lite", "imports", "aria2", "logs", "backups"}
+var reserved = []string{"staging", "downloads", "cache", "thumbs", "lite", "imports", "aria2", "logs", "backups", "models"}
 
 func (s *Set) httpClient() *http.Client {
 	if s.HTTP != nil {

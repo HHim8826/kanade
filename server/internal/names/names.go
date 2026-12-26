@@ -45,23 +45,29 @@ func Fit(name string, n int) string {
 
 // Distinct cuts a name longer than a file system takes, telling it from others cut alike: names that
 // differ only in their extensions (a song and its lyrics) go on doing so.
-func Distinct(name string) string {
-	if len(name) <= longest {
+func Distinct(name string) string { return distinct(name, longest) }
+
+func distinct(name string, n int) string {
+	if len(name) <= n {
 		return name
 	}
 	base, ext := split(name)
 	sum := sha256.Sum256([]byte(base))
-	return cut(base, longest-extMax-9) + "~" + hex.EncodeToString(sum[:4]) + ext
+	return cut(base, n-extMax-9) + "~" + hex.EncodeToString(sum[:4]) + ext
 }
 
 // DistinctPath is Distinct for each name of a path with slashes.
-func DistinctPath(p string) string {
-	if len(p) <= longest {
+func DistinctPath(p string) string { return DistinctPathIn(p, longest) }
+
+// DistinctPathIn is DistinctPath for names of n bytes at most: shorter than a file system takes,
+// for a program that adds an ending of its own.
+func DistinctPathIn(p string, n int) string {
+	if len(p) <= n {
 		return p
 	}
 	parts := strings.Split(p, "/")
 	for i := range parts {
-		parts[i] = Distinct(parts[i])
+		parts[i] = distinct(parts[i], n)
 	}
 	return strings.Join(parts, "/")
 }

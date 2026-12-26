@@ -624,8 +624,42 @@ func syncDir(r *os.Root, dir string) {
 
 func mib(n int64) string { return fmt.Sprintf("%d MiB", n>>20) }
 
+// Network file systems (statfs): their times are by another machine's clock.
+const (
+	nfsMagic  = 0x6969
+	cifsMagic = 0xff534d42
+	smb2Magic = 0xfe534d42
+)
+
+// untouched says whether the file at name was surely not written, nor another put in its place,
+// since at (ms), without reading it. Its modification time does not tell: copying tools keep the one
+// a file had (cp -p, rsync -t). When its inode last changed does, and nobody sets that. Kanade
+// renames what it writes into place, so that is later than the modification time; where the two are
+// the same the file system does not keep it (FAT, some shares), and the file has to be read (#333).
+func untouched(r *os.Root, name string, at int64) bool {
+	if at == 0 {
+		return false
+	}
+	f, err := r.Open(name) // opened: a network file system answers with what is there now
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var st syscall.Stat_t
+	var fsys syscall.Statfs_t
+	if syscall.Fstat(int(f.Fd()), &st) != nil || syscall.Fstatfs(int(f.Fd()), &fsys) != nil {
+		return false
+	}
+	switch uint32(fsys.Type) {
+	case nfsMagic, cifsMagic, smb2Magic:
+		at += (2 * time.Minute).Milliseconds() // how far apart the two clocks may be
+	}
+	changed, modified := time.Unix(st.Ctim.Unix()), time.Unix(st.Mtim.Unix())
+	return changed.After(modified) && changed.UnixMilli() <= at
+}
+
 // Trash moves key into the folder's trash, under the day it went there, once it is seen to be the
-// file kept says.
+// file kept says: not changed since it was kept, or else read.
 func (l *Local) Trash(ctx context.Context, key string, kept Kept) error {
 	if l.mode != Managed {
 		return ErrReadOnly
@@ -652,7 +686,7 @@ func (l *Local) Trash(ctx context.Context, key string, kept Kept) error {
 	if kept.Size > 0 && st.Size() != kept.Size {
 		return ErrReplaced
 	}
-	if kept.SHA256 != "" {
+	if kept.SHA256 != "" && !(st.Mode().IsRegular() && untouched(r, from, kept.At)) {
 		if same, err := readsAs(ctx, l, key, kept); err != nil {
 			return err
 		} else if !same {

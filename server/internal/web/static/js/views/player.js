@@ -6,11 +6,11 @@ import {
   removeAt, resetPlayer, retryRadio, scrubTo, seek, setPrefs, setSleep, setVolume, shrinks, sleepAfterTrack, toggle, toggleMute,
 } from '../player.js';
 import { go, href } from '../router.js';
-import { DragHandle, useReorder } from './common.js';
+import { DragHandle, useDrawn, useReorder } from './common.js';
 import { createStore, useStore } from '../store.js';
 import { useLook } from '../theme.js';
 import { useScreenTint, useTint } from '../tint.js';
-import { Ambient, Cover, Dialog, Empty, ErrorBox, Icon, IconButton, PlayButton, SeekLine, Shape, Spinner, fmtQuality, fmtTime, html, openMenu, showDialog, toast, useLayer, useLoad } from '../ui.js';
+import { Ambient, Cover, Dialog, Empty, ErrorBox, Icon, IconButton, PlayButton, SeekLine, Shape, Spinner, fmtQuality, fmtTime, html, memo, openMenu, showDialog, toast, useLayer, useLoad } from '../ui.js';
 import { BookmarkDialog, BookmarkList } from './bookmarks.js';
 import { viewCover } from './coverview.js';
 import { songInfo } from './songinfo.js';
@@ -333,14 +333,16 @@ function TrackBookmarks({ item }) {
 // Queue lists what plays, in play order; songs can be moved, moved up next or taken out.
 function Queue({ s }) {
   const last = s.queue.length - 1;
-  const current = s.queue[s.index]?.qid;
-  const { drag, start, press, lift } = useReorder(s.queue.map((q, i) => q.qid || i), moveItem);
+  const drawn = useDrawn(s.queue.length, s.index);
+  const { drag, start, press, lift } = useReorder(s.queue.map((q, i) => q.qid || i), moveItem, drawn.first);
   const menu = (e, i) => openMenu(e, [
     i !== s.index && i !== s.index + 1 && { icon: 'playNext', label: '移到下一首播放', onClick: () => playAfterCurrent(i) },
     i > 0 && { icon: 'up', label: '上移', onClick: () => moveItem(i, i - 1) },
     i < last && { icon: 'down', label: '下移', onClick: () => moveItem(i, i + 1) },
     { icon: 'close', label: '從佇列移除', onClick: () => removeAt(i) },
   ]);
+  const act = useRef({}).current; // the same object, so the rows are not all drawn again (TrackList)
+  Object.assign(act, { start, press, menu });
   const going = !s.radio ? '' : s.radio.playlist ? `依智慧歌單「${s.radio.name}」的條件一直挑歌接著播`
     : s.radio.chosen ? '全曲庫隨機：會一直從曲庫挑歌接著播' : '已播完佇列，正從曲庫隨機挑歌接著播';
   const mode = s.radio && s.radio.chosen ? '全曲庫隨機' : [s.shuffle && '隨機播放', s.repeat !== 'off' && repeatLook[s.repeat][1]].filter(Boolean).join('、') || '順序播放';
@@ -357,20 +359,29 @@ function Queue({ s }) {
     </label>
     ${s.radioError && html`<div class="error-box" role="alert"><span>沒能${s.radio && s.radio.playlist ? '依條件' : '從曲庫'}挑歌接著播：${s.radioError}</span>
       <button class="btn text" onClick=${retryRadio}>重試</button></div>`}
-    <ol class=${'tracks queue-list' + (drag ? ' dragging' : '')}>${s.queue.map((q, i) => html`<li key=${q.qid || i} ...${lift(i)}>
-      <div class=${'track' + (q.qid === current ? ' current' : '')}>
-        <${DragHandle} onStart=${(e) => start(e, i)} label=${`拖曳「${q.title}」改變播放順序`} />
-        <button class="track-main" onPointerDown=${(e) => press(e, i)} onClick=${() => playAt(i)} aria-current=${q.qid === current ? 'true' : undefined}>
-          <span class="num">${i + 1}</span>
-          <span class="track-text"><span class="title">${q.title}${q.auto ? html` <span class="pill">自動</span>` : ''}</span><span class="sub">${q.artist}</span></span>
-          <span class="meta">${fmtTime(q.durationMs)}</span>
-        </button>
-        <${IconButton} icon="more" label=${`「${q.title}」的佇列選項`} className="row-more" onClick=${(e) => menu(e, i)} />
-        <${IconButton} icon="close" label=${`從佇列移除「${q.title}」`} className="row-more" onClick=${() => removeAt(i)} />
-      </div>
-    </li>`)}</ol>
+    ${drawn.before}
+    <ol class=${'tracks queue-list' + (drag ? ' dragging' : '')} start=${drawn.first + 1}>${s.queue.slice(drawn.first, drawn.to).map((q, k) => {
+      const i = drawn.first + k;
+      return html`<li key=${q.qid || i} ...${lift(i)}><${QueueRow} it=${q} i=${i} act=${act} /></li>`;
+    })}</ol>
+    ${drawn.more}
   </div>`;
 }
+
+// QueueRow follows by itself whether its song is the one playing (as TrackRow).
+const QueueRow = memo(({ it: q, i, act }) => {
+  const current = useStore(player, (s) => s.queue[s.index]?.qid === q.qid);
+  return html`<div class=${'track' + (current ? ' current' : '')}>
+    <${DragHandle} onStart=${(e) => act.start(e, i)} label=${`拖曳「${q.title}」改變播放順序`} />
+    <button class="track-main" onPointerDown=${(e) => act.press(e, i)} onClick=${() => playAt(i)} aria-current=${current ? 'true' : undefined}>
+      <span class="num">${i + 1}</span>
+      <span class="track-text"><span class="title">${q.title}${q.auto ? html` <span class="pill">自動</span>` : ''}</span><span class="sub">${q.artist}</span></span>
+      <span class="meta">${fmtTime(q.durationMs)}</span>
+    </button>
+    <${IconButton} icon="more" label=${`「${q.title}」的佇列選項`} className="row-more" onClick=${(e) => act.menu(e, i)} />
+    <${IconButton} icon="close" label=${`從佇列移除「${q.title}」`} className="row-more" onClick=${() => removeAt(i)} />
+  </div>`;
+});
 
 // ---- lyrics ----
 

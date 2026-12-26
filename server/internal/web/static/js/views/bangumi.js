@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
 import { go, href, keepInAddress, parseHash } from '../router.js';
 import { siteName } from '../site.js';
+import { createStore, useStore } from '../store.js';
 import { Dialog, Empty, ErrorBox, Icon, Spinner, Tip, copyText, html, radioKeys, showDialog, toast } from '../ui.js';
 import { confirmDialog, useLibRev, useRunner } from './organize.js';
 import { WorkImage, workLine } from './works.js';
@@ -14,92 +15,160 @@ export const statusNames = { 1: '想聽', 2: '聽過', 3: '在聽', 4: '擱置',
 
 const unavailable = (e) => (e && e.status === 503 ? 'Bangumi 暫時無法連線，請稍後再試。' : e && e.message);
 
+const fmtWhen = (ms) => new Date(ms).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+// ---- an album's collection ----
+// Bangumi can take half a minute to answer. What it last said, which the server keeps, shows at once
+// while it is asked again. The album page's chip and the dialog share one asking: a second request
+// for the same address would wait in the browser until the first has its answer.
+const collections = createStore({}); // album and entry -> { data, asking, saving, error }
+const keyOf = (album) => `${album.id}:${album.subject.id}`;
+const put = (key, patch) => collections.set((s) => ({ [key]: { ...s[key], ...patch } }));
+const asks = new Map(); // key -> the asking under way
+const saves = new Map(); // key -> { n, last }: collections saved here, one after another
+
+// readCollection reads how the album is collected: as known, then as Bangumi says now (sure: that
+// alone). An answer asked for before a collection was saved here shows nothing.
+function readCollection(album, sure = false) {
+  const key = keyOf(album), path = `/albums/${album.id}/collection`;
+  if (asks.has(key)) return;
+  const n = saves.get(key)?.n;
+  const show = (data) => saves.get(key)?.n === n && put(key, { data });
+  put(key, { asking: true, error: null });
+  asks.set(key, (async () => {
+    try {
+      let d = sure ? null : await get(path);
+      if (d) show(d);
+      if (!d || (d.linked && d.stale)) show(await get(path + '?fresh=1'));
+    } catch (e) {
+      if (e.body && e.body.reason === 'not_linked') show({ linked: false });
+      else put(key, { error: e });
+    }
+    asks.delete(key);
+    put(key, { asking: false });
+  })());
+}
+
+// saveCollection writes to Bangumi what was changed in the form (was: as it was opened), apart: the
+// page shows it as saved meanwhile, and says so once it is. It goes on when the page is closed. One
+// that failed can be opened again as it was filled in.
+function saveCollection(album, form, was, tags) {
+  const key = keyOf(album), before = collections.get()[key].data;
+  const save = saves.get(key) || { n: 0, last: Promise.resolve() };
+  saves.set(key, save);
+  const my = ++save.n;
+  const now = { type: form.type, rate: form.rate, comment: form.comment.trim(), private: form.private, tags: [...new Set(tags)] };
+  const body = { type: now.type };
+  for (const k of ['rate', 'comment', 'private', 'tags']) if (form[k] !== was[k]) body[k] = now[k];
+  put(key, { data: { ...before, known: true, collection: { ...before.collection, ...now } }, saving: true, error: null });
+  save.last = save.last.then(async () => {
+    try {
+      const r = await api('PUT', `/albums/${album.id}/collection`, body, { keepalive: true });
+      forgetKept(); // the collections tab reads them again (review #192)
+      if (my === save.n) put(key, { data: { ...collections.get()[key].data, collection: r.collection, read_at: r.read_at }, saving: false });
+      toast(`已更新 Bangumi 收藏：${statusNames[form.type]}`);
+    } catch (e) {
+      if (my === save.n) {
+        put(key, { data: before, saving: false });
+        readCollection(album, true); // it may have been written all the same
+      }
+      toast(`沒能更新 Bangumi 收藏：${unavailable(e)}`, 'error', { label: '重新開啟', onClick: () => editCollection(album, form) });
+    }
+  });
+}
+
 // SubjectChips are the album page's chips for its Bangumi entry, when it has one: the entry, and how
 // it is collected. Binding one is in the album's "整理" menu (review 2.5).
 export function SubjectChips({ album }) {
   const sub = album.subject;
-  const [col, setCol] = useState(null); // { linked, collection } once read
-  useEffect(() => {
-    setCol(null);
-    if (!sub) return;
-    // Another album or entry since: its answer shows nothing (review #177).
-    let alive = true;
-    get(`/albums/${album.id}/collection`).then((v) => alive && setCol(v), () => alive && setCol({ failed: true }));
-    return () => { alive = false; };
-  }, [album.id, sub && sub.id]);
+  const { data, asking, saving } = useStore(collections, (s) => (sub ? s[keyOf(album)] : null)) || {};
+  useEffect(() => { if (sub) readCollection(album); }, [album.id, sub && sub.id]);
   if (!sub) return null;
-  const c = col && col.collection;
-  const label = !col ? '…' : col.failed ? '收藏' : !col.linked ? '連結帳號以管理收藏' : c ? `${statusNames[c.type]}${c.rate ? ` ★${c.rate}` : ''}` : '收藏…';
+  const c = data && data.collection;
+  const label = saving ? `${statusNames[c.type]} · 儲存中…` : data && !data.linked ? '連結帳號以管理收藏'
+    : c ? `${statusNames[c.type]}${c.rate ? ` ★${c.rate}` : ''}` : data && data.known ? '收藏…' : asking || !data ? '…' : '收藏';
   return html`<a class="chip work-chip" href=${`https://bgm.tv/subject/${sub.source_id}`} target="_blank" rel="noopener noreferrer"
       title=${['Bangumi', sub.name_cn, sub.date].filter(Boolean).join(' · ')}>
       <${Icon} name="openNew" size=${16} />Bangumi${sub.score ? ` ${sub.score.toFixed(1)}` : ''}</a>
-    <button class=${'chip' + (c ? ' on' : ' ghost')} onClick=${() => editCollection(album, (v) => setCol(v))}>
+    <button class=${'chip' + (c ? ' on' : ' ghost')} aria-label=${label === '…' ? 'Bangumi 收藏' : undefined} onClick=${() => editCollection(album)}>
       <${Icon} name=${c ? 'favorite' : 'favoriteOff'} size=${16} />${label}</button>`;
 }
 
-export const editCollection = (album, onSaved) => showDialog((close) => html`<${CollectionDialog} album=${album} onSaved=${onSaved} close=${close} />`);
+export const editCollection = (album, draft) => showDialog((close) => html`<${CollectionDialog} album=${album} draft=${draft} close=${close} />`);
+
+const formOf = (c) => ({ type: c ? c.type : 2, rate: c ? c.rate : 0, tags: c ? c.tags.join(' ') : '', comment: c ? c.comment || '' : '', private: c ? c.private : false });
+
+// Waiting says, once it takes a while, that it is Bangumi that is slow.
+function Waiting() {
+  const [sec, setSec] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setSec((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return html`<${Spinner} /><p class="hint tight wait-line" role="status">${sec >= 3 ? 'Bangumi 回應較慢，還在等它回答…' : ''}</p>`;
+}
 
 // CollectionDialog changes how the owner collected the album's subject in Bangumi, as Bangumi's own
-// "修改收藏" does.
-function CollectionDialog({ album, onSaved, close }) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
-  const [form, setForm] = useState(null);
-  const [opened, setOpened] = useState(null); // the form as it came, to tell it changed (#281)
-  const [busy, run] = useRunner();
+// "修改收藏" does. It opens with what is known; what Bangumi says now, a moment later, replaces only
+// what was not changed in the form meanwhile. draft is a form filled in before (a save that failed).
+function CollectionDialog({ album, draft, close }) {
+  const { data, asking, error } = useStore(collections, (s) => s[keyOf(album)]) || {};
+  // form is what is filled in; was, the same as Bangumi has it, to tell what was changed (#281).
+  const [{ form, was }, setBoth] = useState({ form: draft || null, was: null });
+  const setForm = (f) => setBoth((v) => ({ ...v, form: typeof f === 'function' ? f(v.form) : f }));
+  const [picks, setPicks] = useState(null); // tags to pick from, once asked for
+  useEffect(() => readCollection(album), [album.id]);
   useEffect(() => {
+    if (!data || !data.linked || !data.known) return;
+    const now = formOf(data.collection);
+    setBoth(({ form: f, was: w }) => ({ was: now,
+      form: !f ? now : w ? Object.fromEntries(Object.keys(now).map((k) => [k, f[k] === w[k] ? now[k] : f[k]])) : f }));
+  }, [data]);
+  // The tags to pick from are asked for apart (review #185): the answer waits for Bangumi's.
+  const linked = !!data && data.linked;
+  useEffect(() => {
+    if (!linked) return;
     let alive = true;
-    get(`/albums/${album.id}/collection`).then((d) => {
-      if (!alive) return;
-      setData(d);
-      const c = d.collection;
-      const f = { type: c ? c.type : 2, rate: c ? c.rate : 0, tags: c ? c.tags.join(' ') : '', comment: c ? c.comment || '' : '', private: c ? c.private : false };
-      setForm(f);
-      setOpened(JSON.stringify(f));
-    }, (e) => alive && setError(e));
+    (async () => {
+      for (let n = 0; alive && n < 5; n++) {
+        const r = await get(`/bangumi/tags?subject=${album.subject.source_id}`);
+        if (alive) setPicks(r);
+        if (!r.pending) return;
+      }
+    })().catch(() => alive && setPicks((p) => ({ tags: [], subject_tags: [], ...p, pending: false })));
     return () => { alive = false; };
-  }, [album.id]);
-  // The owner's own tags are gathered apart: they show once they are (review #185).
-  useEffect(() => {
-    if (!data || !data.my_tags_pending) return;
-    let alive = true, tries = 0;
-    const ask = () => get('/bangumi/tags').then((r) => {
-      if (!alive) return;
-      if (!r.pending || ++tries >= 20) setData((d) => ({ ...d, my_tags: r.tags, my_tags_pending: false }));
-      else t = setTimeout(ask, 1500);
-    }, () => {});
-    let t = setTimeout(ask, 1000);
-    return () => { alive = false; clearTimeout(t); };
-  }, [data && data.my_tags_pending]);
+  }, [linked]);
   const tags = form ? form.tags.split(/[\s,，、]+/).filter(Boolean) : [];
   const toggleTag = (t) => setForm((f) => {
     const list = f.tags.split(/[\s,，、]+/).filter(Boolean);
     const next = list.includes(t) ? list.filter((x) => x !== t) : [...list, t];
     return { ...f, tags: next.join(' ') };
   });
-  const save = () => run(async () => {
-    if (tags.length > 10) throw new Error('標籤最多 10 個');
-    // The answer is the collection as saved: nothing to read again (review #185).
-    const r = await api('PUT', `/albums/${album.id}/collection`, { ...form, tags: [...new Set(tags)] });
-    forgetKept(); // the collections tab reads them again (review #192)
-    toast(`已更新 Bangumi 收藏：${statusNames[form.type]}`);
-    if (onSaved) onSaved({ ...data, collection: r.collection });
+  const save = () => {
+    if (tags.length > 10) return toast('標籤最多 10 個', 'error');
+    saveCollection(album, form, was, tags);
     close();
-  });
+  };
+  const ready = linked && data.known && form && was;
+  const offered = [['常用標籤', picks && picks.subject_tags.length ? picks.subject_tags : (data && data.subject_tags) || [], '還沒有人加標籤'],
+    ['我的標籤', picks && picks.tags.length ? picks.tags : (data && data.my_tags) || [], '還沒有用過標籤']];
   const sub = album.subject;
-  return html`<${Dialog} title="修改收藏" dirty=${!!form && JSON.stringify(form) !== opened} onClose=${close} actions=${data && data.linked ? html`
+  return html`<${Dialog} title="修改收藏" dirty=${!!ready && JSON.stringify(form) !== JSON.stringify(was)} onClose=${close} actions=${!data || linked ? html`
       <button class="btn text" onClick=${close}>取消</button>
-      <button class="btn filled" disabled=${busy || !form} onClick=${save}>${busy ? '儲存中…' : '儲存到 Bangumi'}</button>` : html`<button class="btn text" onClick=${close}>關閉</button>`}>
+      <button class="btn filled" disabled=${!ready} onClick=${save}>儲存到 Bangumi</button>` : html`<button class="btn text" onClick=${close}>關閉</button>`}>
     <div class="collection-head">
       <${WorkImage} id=${sub.image ? sub.id : 0} size=${96} className="thumb" />
       <span class="track-text"><a class="title" href=${`https://bgm.tv/subject/${sub.source_id}`} target="_blank" rel="noopener noreferrer">${sub.name}</a>
         <span class="sub">${[sub.name_cn, workLine(sub), sub.score && `★ ${sub.score.toFixed(1)}`].filter(Boolean).join(' · ')}</span></span>
     </div>
-    ${error && html`<${ErrorBox} error=${{ message: unavailable(error) }} />`}
-    ${!data && !error && html`<${Spinner} />`}
+    ${error && !ready && html`<${ErrorBox} error=${{ message: unavailable(error) }} onRetry=${() => readCollection(album)} />`}
+    ${!error && (!data || (linked && !ready)) && html`<${Waiting} />`}
     ${data && !data.linked && html`<p>連結你的 Bangumi 帳號後，就能在這裡標記想聽、聽過，評分、加標籤和吐槽。</p>
       <button class="btn tonal" onClick=${() => { close(); go('settings?s=linked'); }}><${Icon} name="link" />到設定連結 Bangumi</button>`}
-    ${data && data.linked && form && html`
+    ${ready && html`
+      <p class="hint tight collection-as" role="status">${asking ? '正在向 Bangumi 確認…'
+        : error ? html`沒能向 Bangumi 確認，這是 ${fmtWhen(data.read_at)} 的狀態。<button class="link" onClick=${() => readCollection(album)}>再試一次</button>`
+          : `Bangumi 上 ${fmtWhen(data.read_at)} 的狀態`}</p>
       <div class="seg collection-type" role="radiogroup" aria-label="收藏狀態">${Object.entries(statusNames).map(([k, label]) => html`<label key=${k}
         class=${form.type === Number(k) ? 'on' : ''}><input type="radio" checked=${form.type === Number(k)} onChange=${() => setForm({ ...form, type: Number(k) })} />${label}</label>`)}</div>
       <div class="field">我的評價
@@ -113,10 +182,10 @@ function CollectionDialog({ album, onSaved, close }) {
       <label class="field">標籤（用空格分開，最多 10 個）
         <input value=${form.tags} onInput=${(e) => setForm({ ...form, tags: e.target.value })} /></label>
       ${tags.length > 10 && html`<p class="hint tight warn-text">標籤超過 10 個。</p>`}
-      ${[['常用標籤', data.subject_tags], ['我的標籤', data.my_tags]].map(([label, list]) => list.length > 0 && html`<div key=${label} class="tag-picks"
+      ${offered.map(([label, list, none]) => html`<div key=${label} class="tag-picks"
         role="group" aria-label=${label}>
         <span class="sub">${label}</span>
-        <div class="tag-list">${list.map((t) => html`<button key=${t} type="button" class=${'chip-check' + (tags.includes(t) ? ' on' : '')}
+        <div class="tag-list">${!list.length && html`<span class="sub">${picks && !picks.pending ? none : '讀取中…'}</span>`}${list.map((t) => html`<button key=${t} type="button" class=${'chip-check' + (tags.includes(t) ? ' on' : '')}
           aria-pressed=${tags.includes(t)} onClick=${() => toggleTag(t)}>${tags.includes(t) && html`<${Icon} name="check" size=${16} />`}${t}</button>`)}</div>
       </div>`)}
       <label class="field">吐槽<textarea rows="3" maxLength=${1000} value=${form.comment} onInput=${(e) => setForm({ ...form, comment: e.target.value })}></textarea></label>
@@ -225,32 +294,54 @@ export function CollectionsTab() {
   const [pages, setPages] = useState(() => (kept && kept.type === type && kept.rev === rev && Date.now() - kept.at < keptFor ? kept.pages : null));
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [late, setLate] = useState(null); // the list is as known: 'asking' Bangumi again, or 'failed'
   // Each read is numbered: one that answers after a newer one, after the type changed, or once the
   // list is gone shows nothing (reviews #177, #197).
   const asked = useRef(0);
   useEffect(() => () => { asked.current++; }, []);
   // load reads the first page; 'more', the next one; 'again', as many as are shown, in place of them.
+  // A page the server knows from before comes at once and shows until Bangumi has answered; read
+  // again as the library changed, it is only which albums each has.
   const load = async (how) => {
     const my = ++asked.current, gen = keptGen;
     const want = how === 'again' && pages ? pages.items.length : 0;
-    setLoading(true);
-    setError(null);
-    try {
-      let next = how === 'more' ? pages : null;
-      for (;;) {
-        const r = await get(`/bangumi/collections?type=${type}&offset=${next ? next.items.length : 0}`);
-        if (my !== asked.current) return;
-        next = next ? { ...r, items: [...next.items, ...r.items] } : r;
-        if (!r.items.length || next.items.length >= Math.min(want, next.total)) break;
-      }
+    let next = how === 'more' ? pages : null;
+    const page = async (offset, fresh) => {
+      const r = await get(`/bangumi/collections?type=${type}&offset=${offset}${fresh ? '&fresh=1' : ''}`);
+      if (my !== asked.current) return null;
+      next = offset ? { ...r, items: [...next.items.slice(0, offset), ...r.items] } : r;
+      return r;
+    };
+    const show = () => {
       setPages(next);
       if (gen === keptGen) kept = { type, pages: next, at: Date.now(), rev };
+    };
+    setLoading(true);
+    setError(null);
+    setLate(null);
+    let at = 0, r;
+    try {
+      for (;;) {
+        at = next ? next.items.length : 0;
+        if (!(r = await page(at))) return;
+        if (!r.items.length || next.items.length >= Math.min(want, next.total)) break;
+      }
+      show();
     } catch (e) {
       if (my !== asked.current) return;
       setError(e);
       if (how !== 'more') setPages(null);
     }
     setLoading(false);
+    if (!r || !r.stale || how === 'again') return;
+    setLate('asking');
+    try {
+      if (!(await page(at, true))) return;
+      show();
+      setLate(null);
+    } catch {
+      if (my === asked.current) setLate('failed');
+    }
   };
   const shown = useRef(pages ? type : null); // the type shown as it was kept
   useEffect(() => {
@@ -277,7 +368,8 @@ export function CollectionsTab() {
   return html`<div class="list-tools">
       <nav class="seg" aria-label="收藏狀態">${Object.entries(statusNames).map(([k, label]) => html`<button key=${k}
         class=${Number(k) === type ? 'on' : ''} aria-pressed=${Number(k) === type} onClick=${() => setType(Number(k))}>${label}</button>`)}</nav>
-      ${pages && html`<span class="sub">@${pages.username} 共 ${pages.total} 個</span>`}
+      ${pages && html`<span class="sub" role="status">@${pages.username} 共 ${pages.total} 個${late === 'asking' ? ' · 正在向 Bangumi 更新…'
+        : late === 'failed' ? ` · 沒能更新，這是 ${fmtWhen(pages.read_at)} 的` : ''}</span>`}
     </div>
     ${error && html`<${ErrorBox} error=${{ message: unavailable(error) }} onRetry=${() => load('first')} />`}
     ${loading && !pages && html`<${Spinner} />`}

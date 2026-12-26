@@ -7,8 +7,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -51,8 +49,8 @@ type Accounts struct {
 
 	mu       sync.Mutex
 	pending  map[string]pending
-	tags     map[int64]*cachedTags // a person's own tags, from their music collections
 	renewals map[int64]*sync.Mutex // one renewal of a user's tokens at a time (review #172)
+	asked    map[askKey]*asking    // what is being asked of Bangumi (kept.go)
 }
 
 type pending struct {
@@ -60,16 +58,9 @@ type pending struct {
 	expires time.Time
 }
 
-type cachedTags struct {
-	count map[string]int
-	tags  []string // the most used first
-	at    time.Time
-	busy  bool // being read
-}
-
 func NewAccounts(d *sql.DB, c *Client, publicURL string) *Accounts {
-	return &Accounts{DB: d, Client: c, PublicURL: strings.TrimRight(publicURL, "/"), pending: map[string]pending{}, tags: map[int64]*cachedTags{},
-		renewals: map[int64]*sync.Mutex{}}
+	return &Accounts{DB: d, Client: c, PublicURL: strings.TrimRight(publicURL, "/"), pending: map[string]pending{},
+		renewals: map[int64]*sync.Mutex{}, asked: map[askKey]*asking{}}
 }
 
 // RedirectURI is where Bangumi sends the person back: the application's callback address.
@@ -150,24 +141,26 @@ func (a *Accounts) Finish(ctx context.Context, state, code string) (int64, error
 			access_token = excluded.access_token, refresh_token = excluded.refresh_token, expires_at = excluded.expires_at,
 			linked_at = excluded.linked_at, error = ''`,
 		p.user, me.ID, me.Username, me.Nickname, tok.Access, tok.Refresh, tok.Expires.UnixMilli(), db.Now())
-	a.mu.Lock()
-	delete(a.tags, p.user)
-	a.mu.Unlock()
+	if err == nil { // what was kept may be another account's
+		_, err = a.DB.ExecContext(ctx, `DELETE FROM bangumi_kept WHERE user_id = ?`, p.user)
+	}
 	return p.user, err
 }
 
 // Unlink forgets the link (Bangumi has no way to take a token back: it expires within a week).
 func (a *Accounts) Unlink(ctx context.Context, user int64) error {
 	_, err := a.DB.ExecContext(ctx, `DELETE FROM bangumi_links WHERE user_id = ?`, user)
-	a.mu.Lock()
-	delete(a.tags, user)
-	a.mu.Unlock()
 	return err
 }
 
 // Session is a linked person, for asking Bangumi as them.
 type Session struct {
 	Access, Username string
+	user, linkedAt   int64
+}
+
+func (l *Link) session(access string) *Session {
+	return &Session{Access: access, Username: l.Username, user: l.User, linkedAt: l.LinkedAt}
 }
 
 // Session is how to ask Bangumi as a user's linked person, its token renewed when near its end;
@@ -182,7 +175,7 @@ func (a *Accounts) Session(ctx context.Context, user int64) (*Session, error) {
 			return nil, ErrNotLinked
 		}
 		if time.Until(time.UnixMilli(l.Expires)) > 24*time.Hour {
-			return &Session{Access: l.Access, Username: l.Username}, nil
+			return l.session(l.Access), nil
 		}
 		s, err := a.renew(ctx, l)
 		if !errors.Is(err, errChanged) {
@@ -215,6 +208,9 @@ func (a *Accounts) renew(ctx context.Context, l *Link) (*Session, error) {
 	if !same() {
 		return nil, errChanged
 	}
+	// Seen through though the page asking is closed: the old refresh token is spent once Bangumi answers.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), longest)
+	defer cancel()
 	tok, err := a.Client.Refresh(ctx, a.App(ctx), l.Refresh)
 	if err != nil && !same() {
 		return nil, errChanged
@@ -225,7 +221,7 @@ func (a *Accounts) renew(ctx context.Context, l *Link) (*Session, error) {
 	}
 	if err != nil {
 		if time.Now().Before(time.UnixMilli(l.Expires)) {
-			return &Session{Access: l.Access, Username: l.Username}, nil // still good a while: renewed next time
+			return l.session(l.Access), nil // still good a while: renewed next time
 		}
 		return nil, err
 	}
@@ -237,7 +233,7 @@ func (a *Accounts) renew(ctx context.Context, l *Link) (*Session, error) {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, errChanged
 	}
-	return &Session{Access: tok.Access, Username: l.Username}, nil
+	return l.session(tok.Access), nil
 }
 
 // Failed marks a user's link as one Bangumi no longer accepts, as it refused s: a link made again
@@ -249,91 +245,4 @@ func (a *Accounts) Failed(user int64, s *Session) {
 func (a *Accounts) fail(user int64, column, token string) {
 	a.DB.Exec(`UPDATE bangumi_links SET error = ? WHERE user_id = ? AND `+column+` = ?`,
 		"Bangumi 不再接受這個連結（授權過期或被撤銷），請重新連結。", user, token)
-}
-
-// tagPages is how many pages of a person's music collections (the latest changed first) their own
-// tags are gathered from: enough to know the ones they use, few enough not to hold Bangumi's
-// requests up for long (review #185).
-const tagPages = 4
-
-// MyTags are the tags a person put on their music collections, the most used first: as gathered
-// within ten minutes, else those gathered before (none the first time) while they are gathered
-// again apart, for the next asking (review #185); pending says they are.
-func (a *Accounts) MyTags(user int64, s *Session) (tags []string, pending bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	c := a.tags[user]
-	if c == nil {
-		c = &cachedTags{}
-		a.tags[user] = c
-	}
-	if c.busy || time.Since(c.at) < 10*time.Minute {
-		return slices.Clone(c.tags), c.busy
-	}
-	c.busy = true
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		count, err := a.gather(ctx, s)
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		c.busy = false
-		if err != nil || a.tags[user] != c {
-			return // asked again next time
-		}
-		c.count, c.tags, c.at = count, mostUsed(count), time.Now()
-	}()
-	return slices.Clone(c.tags), true
-}
-
-func (a *Accounts) gather(ctx context.Context, s *Session) (map[string]int, error) {
-	count := map[string]int{}
-	for page := range tagPages {
-		p, err := a.Client.Collections(ctx, s.Access, s.Username, Music, 0, 50, page*50)
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range p.Data {
-			for _, t := range c.Tags {
-				count[t]++
-			}
-		}
-		if (page+1)*50 >= p.Total {
-			break
-		}
-	}
-	return count, nil
-}
-
-func mostUsed(count map[string]int) []string {
-	tags := make([]string, 0, len(count))
-	for t := range count {
-		tags = append(tags, t)
-	}
-	sort.Slice(tags, func(i, j int) bool {
-		if count[tags[i]] != count[tags[j]] {
-			return count[tags[i]] > count[tags[j]]
-		}
-		return tags[i] < tags[j]
-	})
-	if len(tags) > 30 {
-		tags = tags[:30]
-	}
-	return tags
-}
-
-// Saved counts the tags a person just put on a collection with their own (from before, which
-// they may have taken off: kept as they were until gathered again), so the next asking needs no
-// gathering again (review #185).
-func (a *Accounts) Saved(user int64, tags []string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	c := a.tags[user]
-	if c == nil || c.count == nil {
-		return
-	}
-	for _, t := range tags {
-		c.count[t]++
-	}
-	c.tags = mostUsed(c.count)
 }

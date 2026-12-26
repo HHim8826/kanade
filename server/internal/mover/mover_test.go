@@ -361,6 +361,54 @@ func TestMoveTrouble(t *testing.T) {
 	}
 }
 
+// A place that cannot be read, offline or refusing its keys, holds up its own files only, wherever
+// they are in the list; once it is back the rest are moved (review #331).
+func TestMoveOriginOff(t *testing.T) {
+	ctx := context.Background()
+	for _, why := range []string{ReasonOriginOffline, ReasonOriginAuth} {
+		for _, first := range []int{0, 1, 2} { // where the album that cannot be read is in the list
+			f := setup(t)
+			other := t.TempDir()
+			cfg, _ := json.Marshal(storage.LocalConfig{Root: other})
+			if _, err := f.set.Add(ctx, storage.NewStore{Kind: storage.KindLocal, Name: "Other", Mode: storage.Managed, Config: cfg}); err != nil {
+				t.Fatal(err)
+			}
+			// All in the folder; then one album's files to the bucket, which goes away.
+			a := []*album{f.album("One"), f.album("Two"), f.album("Three")}
+			away := a[first]
+			v, _ := f.m.Start(ctx, Request{Dest: "2", Albums: []int64{away.id}})
+			f.work()
+			if v = f.get(v.ID); v.State != Done || v.Moved != 4 {
+				t.Fatalf("to the bucket: %+v", v)
+			}
+			v, err := f.m.Start(ctx, Request{Dest: "3", Albums: []int64{a[0].id, a[1].id, a[2].id}})
+			if err != nil || v.Files != 12 {
+				t.Fatalf("%+v %v", v, err)
+			}
+			f.fake.Fail = func(r *http.Request) int { return map[string]int{ReasonOriginOffline: 503, ReasonOriginAuth: 403}[why] }
+			url := f.fake.URL
+			if why == ReasonOriginOffline { // nothing answers there
+				if _, err := f.db.Exec(`UPDATE stores SET config = replace(config, ?, 'http://127.0.0.1:1') WHERE id = 2`, url); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.work()
+			if v = f.get(v.ID); v.State != Waiting || v.Reason != why || v.Moved != 8 || len(v.Held) != 1 || v.Held[0] != (Held{"R2", 4}) {
+				t.Fatalf("%s, album %d away: %+v", why, first, v)
+			}
+			f.fake.Fail = nil
+			if why == ReasonOriginOffline {
+				f.db.Exec(`UPDATE stores SET config = replace(config, 'http://127.0.0.1:1', ?) WHERE id = 2`, url)
+			}
+			f.db.Exec(`UPDATE moves SET next_at = 0`)
+			f.work()
+			if v = f.get(v.ID); v.State != Done || v.Moved != 12 || len(v.Held) != 0 {
+				t.Fatalf("back: %+v", v)
+			}
+		}
+	}
+}
+
 // A file that fails for no known reason is tried three times, the move waiting between tries.
 func TestMoveTries(t *testing.T) {
 	ctx := context.Background()

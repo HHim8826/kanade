@@ -28,6 +28,7 @@ button { font: inherit; color: inherit; }
 /* A link in a sentence is underlined, not told from the text by its color alone (WCAG 1.4.1, review #268);
    the album under the song playing, a line of its own, only on hover. */
 .link { text-decoration: underline; text-underline-offset: 2px; }
+button.link { padding: 0; border: 0; background: none; color: var(--primary); font: inherit; cursor: pointer; }
 .np-info .link { text-decoration: none; }
 .np-info .link:hover { text-decoration: underline; }
 
@@ -849,6 +850,8 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .collection-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .collection-head a.title { color: inherit; font-weight: 500; }
 .collection-type { margin: 4px 0 16px; }
+.collection-as { min-height: 1.5em; }
+.wait-line { min-height: 1.5em; text-align: center; }
 .stars { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
 /* Stars not lit are hollow (☆) as well as gray, so the two differ by more than their color. */
 .stars button { border: 0; background: none; padding: 2px; cursor: pointer; font-size: 26px; line-height: 1; color: var(--outline); }
@@ -858,7 +861,8 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 .stars .sub { margin-left: 8px; }
 .tag-picks { display: grid; grid-template-columns: 4.5em 1fr; gap: 8px; align-items: start; margin: -4px 0 12px; }
 .tag-picks .sub { padding-top: 4px; }
-.tag-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+/* Two lines, whatever comes: the tags come later than the form (from Bangumi), which stays in place. */
+.tag-list { display: flex; flex-wrap: wrap; align-content: start; gap: 6px; min-width: 0; height: 68px; overflow-y: auto; }
 .tag-list .chip-check { max-width: 100%; overflow-wrap: anywhere; text-align: start; }
 .tag-list .chip-check.on { padding-left: 5px; }
 .tag-list .chip-check svg { flex: none; }

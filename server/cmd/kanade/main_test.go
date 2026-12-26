@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/HHim8826/kanade/server/internal/auth"
@@ -69,5 +71,36 @@ func TestBackupCopiesTheDatabase(t *testing.T) {
 	var n int
 	if b.QueryRow(`SELECT count(*) FROM users`).Scan(&n); n != 1 {
 		t.Fatalf("users in the copy: %d", n)
+	}
+}
+
+// Where the library's music is, for the manage script (review #326): each place and how many songs.
+func TestPlaces(t *testing.T) {
+	ctx := context.Background()
+	cfg := config.Config{DataDir: filepath.Join(t.TempDir(), "data")}
+	if err := cfg.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(ctx, cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if _, err := d.Exec(`INSERT INTO stores (id, kind, name, mode, config, created_at) VALUES
+		(1, 'local', 'My	disk', 'managed', '{"root":"/srv/music","mark":"x"}', 0), (2, 's3', 'R2', 'managed', '{"bucket":"b"}', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	for i, ref := range []string{"local:1:library/a.flac", "local:1:library/b.flac", "drivefile"} {
+		if _, err := d.Exec(`INSERT INTO assets (sha256, size, format, codec, file_ref, state, created_at) VALUES (?, 1, 'flac', 'flac', ?, 'verified', 0)`,
+			strconv.Itoa(i), ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out strings.Builder
+	if err := placesCmd(ctx, cfg, &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "drive\tmanaged\t1\tGoogle Drive\t\nlocal\tmanaged\t2\tMy disk\t/srv/music\ns3\tmanaged\t0\tR2\t\n"; out.String() != want {
+		t.Fatalf("%q", out.String())
 	}
 }

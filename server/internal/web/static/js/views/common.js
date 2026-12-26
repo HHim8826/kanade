@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { get } from '../api.js';
 import { favs, trackMenu } from '../actions.js';
 import { fromEntry, fromTrack, intent, playQueue, player, warmStarts } from '../player.js';
-import { href } from '../router.js';
+import { href, reaching } from '../router.js';
 import { useStore } from '../store.js';
-import { Cover, Empty, Icon, IconButton, fmtQuality, fmtTime, html } from '../ui.js';
+import { Cover, Empty, Icon, IconButton, fmtQuality, fmtTime, html, memo } from '../ui.js';
 
 // Lists shared by the library, playlist, favorites and history pages.
 
@@ -37,6 +37,59 @@ function scrollParent(el) {
   return null;
 }
 
+// LoadMore loads the next page when it scrolls into view, or when tapped: only then after one failed,
+// not again and again while the button stays in view.
+export function LoadMore({ onMore, busy, failed }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || failed || typeof IntersectionObserver === 'undefined') return;
+    // The page scrolls inside .content (the queue in its own panel), so that is where to look ahead from.
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && onMore(),
+      { root: el.closest('.content') || scrollParent(el), rootMargin: '600px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [onMore, failed]);
+  return html`<div class="actions center" ref=${ref}>
+    <button class="btn tonal" disabled=${busy} onClick=${onMore}>${busy ? '載入中…' : failed ? '沒能載入，再試一次' : '載入更多'}</button></div>`;
+}
+
+// useDrawn is which rows of a long list are drawn (review #332): the first hundred, a hundred more
+// each time the end comes near (the more element, after the list), and as many as it takes when the
+// page is put back where it was. A list with a row that matters (at: the song playing in the queue)
+// begins a little before it, with a button for those earlier (the before element). A list half as
+// long again is drawn whole. What the list does (playing, selecting, moving) is for all its songs.
+const STEP = 100;
+export function useDrawn(n, at = 0) {
+  const [count, setCount] = useState(STEP);
+  const from = useRef(n > STEP * 1.5 ? Math.max(0, at - 10) : 0);
+  const first = from.current = Math.min(from.current, Math.max(at, 0)); // the row that matters is always drawn
+  const to = n - first <= count + STEP / 2 ? n : first + count;
+  const left = to < n;
+  const more = () => setCount((c) => c + STEP);
+  useEffect(() => {
+    if (!left || !reaching()) return;
+    const frame = requestAnimationFrame(more);
+    return () => cancelAnimationFrame(frame);
+  });
+  // Rows drawn before the first leave it where it is on the screen.
+  const held = useRef(null); // { row, top }
+  useLayoutEffect(() => {
+    const h = held.current;
+    held.current = null;
+    const box = h && scrollParent(h.row);
+    if (box) box.scrollTop += h.row.getBoundingClientRect().top - h.top;
+  }, [first]);
+  const earlier = (e) => {
+    const row = e.currentTarget.parentElement.nextElementSibling.firstElementChild;
+    held.current = { row, top: row.getBoundingClientRect().top };
+    from.current = Math.max(0, first - STEP);
+    setCount((c) => c + Math.min(first, STEP));
+  };
+  return { first, to, more: left && html`<${LoadMore} onMore=${more} />`,
+    before: first > 0 && html`<div class="actions center"><button class="btn text" onClick=${earlier}>前面還有 ${first} 首</button></div>` };
+}
+
 // useReorder drags list rows to a new place: by a row's handle with a mouse, a pen or a finger, or
 // by the row itself with a mouse or a pen (a finger on a row scrolls the list). The rows stay where
 // they are in the page while one is dragged: it follows the pointer and the rows it passes make
@@ -44,8 +97,9 @@ function scrollParent(el) {
 // is held near the edge of its scrolling area. keys are the rows' keys; onReorder(from, to) runs on
 // release. Escape, a canceled touch, a lost pointer or a change to the list puts the row back.
 // start(e, i) goes on a handle's pointerdown, press(e, i) on a row's; lift(i) is a row's look.
-// Keyboard users have the rows' move entries.
-export function useReorder(keys, onReorder) {
+// Keyboard users have the rows' move entries. The rows drawn begin at the list's row first; more can
+// be drawn after them while one is dragged down to them.
+export function useReorder(keys, onReorder, first = 0) {
   const [drag, setDrag] = useState(null); // { from, to, dy, h } while a row is being dragged
   const stop = useRef(null); // ends the drag under way; stop(true) drops the row where it is
   const list = keys.join('\n');
@@ -57,17 +111,20 @@ export function useReorder(keys, onReorder) {
     const scroller = scrollParent(ol);
     const scrolled = () => (scroller ? scroller.scrollTop : 0);
     const top0 = scrolled();
-    // Rows in the scrolling area's own coordinates, so scrolling while dragging keeps them right.
-    const boxes = [...ol.children].map((li) => li.getBoundingClientRect()).map((r) => ({ top: r.top + top0, bottom: r.bottom + top0 }));
-    const h = boxes[from].bottom - boxes[from].top;
-    const lo = boxes[0].top - boxes[from].top, hi = boxes[boxes.length - 1].bottom - boxes[from].bottom;
+    // Rows by where they are in the list, wherever it is scrolled and whatever room they make now.
+    const measure = () => [...ol.children].map((li) => ({ top: li.offsetTop, bottom: li.offsetTop + li.offsetHeight }));
+    const at = from - first; // among the rows drawn
+    let boxes = measure();
+    const h = boxes[at].bottom - boxes[at].top;
     let to = from;
     // A row makes room once the dragged row's middle is past its near edge: dropped over a row, the
     // dragged one takes its place.
     const place = () => {
+      if (ol.children.length !== boxes.length) boxes = measure();
+      const lo = boxes[0].top - boxes[at].top, hi = boxes[boxes.length - 1].bottom - boxes[at].bottom;
       const dy = Math.min(hi, Math.max(lo, y - y0 + scrolled() - top0));
-      const mid = (boxes[from].top + boxes[from].bottom) / 2 + dy;
-      to = dy >= 0 ? from + boxes.filter((b, k) => k > from && b.top < mid).length : from - boxes.filter((b, k) => k < from && b.bottom > mid).length;
+      const mid = (boxes[at].top + boxes[at].bottom) / 2 + dy;
+      to = dy >= 0 ? from + boxes.filter((b, k) => k > at && b.top < mid).length : from - boxes.filter((b, k) => k < at && b.bottom > mid).length;
       setDrag({ from, to, dy, h });
     };
     const edge = setInterval(() => {
@@ -168,43 +225,60 @@ export const DragHandle = ({ onStart, label = '拖曳排序' }) => html`<span cl
 // entry's on an album page), and a click checks a row instead of playing it (review #83). A right
 // click opens a row's menu. hideArtist: the artist whose page this is, not said again on each row
 // it is the artist of (review 2.7).
+// whole: the page loads the list part by part itself; else a long one is drawn so (useDrawn).
 // warm: the songs are likely to be played from here (an album, a playlist): the server reads ahead
 // the starts of the first ones (warmStarts).
-export function TrackList({ items, queue, showNumber, showAlbum, menuExtra, onReorder, meta, sel, selKey = (it) => it.trackId, hideArtist, warm }) {
-  const playingId = useStore(player, (s) => s.queue[s.index]?.assetId);
+export function TrackList({ items, queue, showNumber, showAlbum, menuExtra, onReorder, meta, sel, selKey = (it) => it.trackId, hideArtist, warm, whole }) {
   const warmKey = warm ? items.slice(0, 24).map((it) => it.assetId).join(',') : '';
   useEffect(() => { if (warmKey) warmStarts(items.slice(0, 24)); }, [warmKey]);
-  const favTracks = useStore(favs, (s) => s.tracks);
   const key = (it, i) => it.key || it.assetId + '-' + i;
   const { drag, start, press, lift } = useReorder(items.map(key), onReorder);
+  const drawn = useDrawn(whole ? 0 : items.length);
   const keys = sel ? items.map(selKey) : [];
-  const play = (e, it, i) => {
-    if (sel && sel.click(e, keys, i)) return;
-    queue ? playQueue(queue, Math.max(queue.indexOf(it), 0)) : playQueue(items, i);
-  };
+  const selecting = !!(sel && sel.on);
+  // What the rows do, by their place in the list: the same object, so a row is drawn again only when
+  // what it shows changes.
+  const act = useRef({}).current;
+  Object.assign(act, {
+    start, press, meta,
+    select: (e, i) => sel.click(e, keys, i),
+    play: (e, i) => {
+      if (sel && sel.click(e, keys, i)) return;
+      queue ? playQueue(queue, Math.max(queue.indexOf(items[i]), 0)) : playQueue(items, i);
+    },
+    menu: (e, i) => trackMenu(e, items[i], menuExtra ? menuExtra(items[i], i) : []),
+  });
 
-  return html`<ol class=${'tracks' + (drag ? ' dragging' : '') + (sel && sel.on ? ' selecting' : '')}>
-    ${items.map((it, i) => html`<li key=${key(it, i)} ...${lift(i)}>
-      <div class=${'track' + (it.assetId === playingId ? ' current' : '') + (sel && sel.has(keys[i]) ? ' selected' : '')}>
-        ${sel && sel.on && html`<input type="checkbox" class="row-check" checked=${sel.has(keys[i])} aria-label=${`選取「${it.title}」`}
-          onClick=${(e) => sel.click(e, keys, i)} />`}
-        ${onReorder && !(sel && sel.on) && html`<${DragHandle} onStart=${(e) => start(e, i)} />`}
-        <button class="track-main" onPointerDown=${onReorder && ((e) => press(e, i))} onClick=${(e) => play(e, it, i)}
-          onContextMenu=${(e) => trackMenu(e, it, menuExtra ? menuExtra(it, i) : [])}
-          aria-pressed=${sel && sel.on ? sel.has(keys[i]) : undefined}>
-          ${showNumber ? html`<span class="num">${it.number || ''}</span>` : html`<${Cover} id=${it.coverId} size=${96} className="thumb" />`}
-          <span class="track-text">
-            <span class="title">${it.title}</span>
-            <span class="sub">${it.tags && it.tags.map((t) => html`<span class="track-tag" title=${t.title}>${t.label}</span>`)}${[hideArtist && it.artist === hideArtist ? '' : it.artist || '未知歌手', showAlbum && it.album].filter(Boolean).join(' · ')}</span>
-          </span>
-          <span class="meta">${meta ? meta(it) : html`<span class="quality">${fmtQuality(it.asset)}</span><span>${fmtTime(it.durationMs)}</span>`}</span>
-        </button>
-        ${favTracks.has(it.trackId) && html`<span class="fav-mark" title="已收藏"><${Icon} name="favorite" size=${16} /></span>`}
-        <${IconButton} icon="more" label="更多" className="row-more" onClick=${(e) => trackMenu(e, it, menuExtra ? menuExtra(it, i) : [])} />
-      </div>
+  return html`<ol class=${'tracks' + (drag ? ' dragging' : '') + (selecting ? ' selecting' : '')}>
+    ${(whole ? items : items.slice(0, drawn.to)).map((it, i) => html`<li key=${key(it, i)} ...${lift(i)}>
+      <${TrackRow} it=${it} i=${i} act=${act} selecting=${selecting} selected=${!!(sel && sel.has(keys[i]))} drags=${!!onReorder}
+        numbered=${!!showNumber} album=${!!showAlbum} hideArtist=${hideArtist} />
     </li>`)}
-  </ol>`;
+  </ol>${drawn.more}`;
 }
+
+// TrackRow follows by itself whether its song is the one playing and a favourite: another song
+// starting draws two rows again, not the list.
+const TrackRow = memo(({ it, i, act, selecting, selected, drags, numbered, album, hideArtist }) => {
+  const playing = useStore(player, (s) => s.queue[s.index]?.assetId === it.assetId);
+  const fav = useStore(favs, (s) => s.tracks.has(it.trackId));
+  return html`<div class=${'track' + (playing ? ' current' : '') + (selected ? ' selected' : '')}>
+    ${selecting && html`<input type="checkbox" class="row-check" checked=${selected} aria-label=${`選取「${it.title}」`}
+      onClick=${(e) => act.select(e, i)} />`}
+    ${drags && !selecting && html`<${DragHandle} onStart=${(e) => act.start(e, i)} />`}
+    <button class="track-main" onPointerDown=${drags ? (e) => act.press(e, i) : undefined} onClick=${(e) => act.play(e, i)}
+      onContextMenu=${(e) => act.menu(e, i)} aria-pressed=${selecting ? selected : undefined}>
+      ${numbered ? html`<span class="num">${it.number || ''}</span>` : html`<${Cover} id=${it.coverId} size=${96} className="thumb" />`}
+      <span class="track-text">
+        <span class="title">${it.title}</span>
+        <span class="sub">${it.tags && it.tags.map((t) => html`<span class="track-tag" title=${t.title}>${t.label}</span>`)}${[hideArtist && it.artist === hideArtist ? '' : it.artist || '未知歌手', album && it.album].filter(Boolean).join(' · ')}</span>
+      </span>
+      <span class="meta">${act.meta ? act.meta(it) : html`<span class="quality">${fmtQuality(it.asset)}</span><span>${fmtTime(it.durationMs)}</span>`}</span>
+    </button>
+    ${fav && html`<span class="fav-mark" title="已收藏"><${Icon} name="favorite" size=${16} /></span>`}
+    <${IconButton} icon="more" label="更多" className="row-more" onClick=${(e) => act.menu(e, i)} />
+  </div>`;
+});
 
 // playInAlbum plays a track inside the album it came from, so the queue continues with the album.
 // position_ms resumes a half-heard track; finished moves on to the next one (the album's start

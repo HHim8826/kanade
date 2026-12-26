@@ -44,10 +44,19 @@ func TestLinksStayOffThisMachine(t *testing.T) {
 }
 
 // aria2 fetches a direct download's file itself: through Kanade's proxy, so that a link Kanade
-// checked cannot send it on to this machine by a redirect (review T1). A file it may reach still
-// downloads.
+// checked cannot send it on to this machine by a redirect (review T1), whatever the environment says
+// of hosts to connect to without a proxy (review #329). A file it may reach still downloads.
 func TestDirectRedirectKeptOff(t *testing.T) {
-	t.Parallel()
+	for _, off := range []string{"", "127.0.0.1,localhost"} {
+		t.Run("no_proxy="+off, func(t *testing.T) {
+			t.Setenv("no_proxy", off)
+			t.Setenv("NO_PROXY", off)
+			redirectKeptOff(t)
+		})
+	}
+}
+
+func redirectKeptOff(t *testing.T) {
 	var mu sync.Mutex
 	hit := false
 	private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

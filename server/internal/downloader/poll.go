@@ -161,7 +161,8 @@ func (s *Service) beginRound(ctx context.Context, r *row, pick []int, need, work
 		r.uploadedBefore = r.UploadedBytes // a new task counts from zero
 	}
 	if r.Kind != KindDirect { // its one file is the task
-		if err := s.aria.RPC.Call(ctx, "changeOption", nil, gid, map[string]string{"select-file": strings.Join(list, ",")}); err != nil {
+		r.cutNames() // those of a download from before they were cut, or that failed for it
+		if err := s.aria.RPC.Call(ctx, "changeOption", nil, gid, r.taskOptions(list)); err != nil {
 			return err
 		}
 	}
@@ -264,6 +265,8 @@ func (s *Service) pollMetadata(ctx context.Context, r *row) {
 	if name == "" && len(views) > 0 {
 		name = strings.SplitN(views[0].Path, "/", 2)[0]
 	}
+	r.files = views
+	r.cutNames()
 	data, _ := json.Marshal(views)
 	r.State = StateSelecting
 	s.db.ExecContext(ctx, `UPDATE downloads SET name = ?, info_hash = ?, files = ?, state = ?, updated_at = ? WHERE id = ?`,

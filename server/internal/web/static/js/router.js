@@ -4,7 +4,16 @@ import { useEffect, useState } from '../vendor/hooks.module.js';
 export function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
   const [path, query = ''] = raw.split('?');
-  return { raw, parts: path.split('/').filter(Boolean).map(decodeURIComponent), query: new URLSearchParams(query) };
+  return { raw, parts: path.split('/').filter(Boolean).map(decoded), query: new URLSearchParams(query) };
+}
+
+// decoded is a part of an address as written, when it is not one an address can have (a lone %).
+function decoded(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
 }
 
 // keepInAddress puts a page's state in its address without going to it again (no hashchange): a
@@ -81,7 +90,7 @@ function place(top, wait) {
     content?.scrollTo(0, 0);
     return;
   }
-  const until = Date.now() + wait;
+  let until = Date.now() + wait, height = 0;
   let frame = 0;
   const stop = () => {
     cancelAnimationFrame(frame);
@@ -96,12 +105,20 @@ function place(top, wait) {
       el.scrollTo(0, top);
       return stop();
     }
+    if (el && el.scrollHeight > height) { // still growing (a long list, drawn part by part: reaching)
+      if (height) until = Math.max(until, Date.now() + 1000);
+      height = el.scrollHeight;
+    }
     if (Date.now() > until) return stop();
     frame = requestAnimationFrame(tryNow);
   };
   content?.scrollTo(0, 0);
   tryNow();
 }
+
+// reaching says whether the page shown is being put back in place and is not long enough for it yet:
+// a list that draws only its first rows goes on drawing.
+export const reaching = () => placing !== null;
 
 export function useRoute() {
   const [route, setRoute] = useState(settled);

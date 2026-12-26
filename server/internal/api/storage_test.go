@@ -193,7 +193,12 @@ func TestStorageSource(t *testing.T) {
 			t.Errorf("albums?%s: %s, want %s", query, got, want)
 		}
 	}
-	rec := do(t, h, "DELETE", "/api/v1/storage/1", token, nil)
+	// Asked when it had none yet, removing it is refused: the song would go unseen (review #334).
+	rec := do(t, h, "DELETE", "/api/v1/storage/1?songs=0", token, nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"reason":"changed","songs":1`) || albums("") != "1" {
+		t.Fatalf("remove, a song come since: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(t, h, "DELETE", "/api/v1/storage/1?songs=1", token, nil)
 	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"songs":1}` {
 		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
 	}

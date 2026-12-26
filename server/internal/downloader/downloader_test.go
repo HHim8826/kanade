@@ -13,8 +13,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -59,20 +61,29 @@ func bencode(w *bytes.Buffer, v any) {
 // makeTorrent builds a multi-file torrent of dir/name whose only source is a web seed (BEP 19).
 func makeTorrent(t *testing.T, dir, name, webseed string, files []string) []byte {
 	t.Helper()
+	data := make([][]byte, len(files))
+	for i, f := range files {
+		var err error
+		if data[i], err = os.ReadFile(filepath.Join(dir, name, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return torrentOf(name, webseed, files, data)
+}
+
+// torrentOf is makeTorrent for files given by what is in them: their names may be longer than a
+// file's can be here.
+func torrentOf(name, webseed string, files []string, data [][]byte) []byte {
 	const pieceLen = 32 << 10
 	var all bytes.Buffer
 	var list []any
-	for _, f := range files {
-		data, err := os.ReadFile(filepath.Join(dir, name, f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		all.Write(data)
+	for i, f := range files {
+		all.Write(data[i])
 		var parts []any
 		for _, p := range strings.Split(f, "/") {
 			parts = append(parts, p)
 		}
-		list = append(list, map[string]any{"length": len(data), "path": parts})
+		list = append(list, map[string]any{"length": len(data[i]), "path": parts})
 	}
 	var pieces bytes.Buffer
 	for b := all.Bytes(); len(b) > 0; {
@@ -496,4 +507,163 @@ func TestLargeSelectionDownloadsInRounds(t *testing.T) {
 	}
 	svc.Cancel(ctx, id)
 	waitFor(t, "files removed", 10*time.Second, func() bool { v, _ = svc.Get(ctx, id); return v.FilesRemoved })
+}
+
+// Names longer than a file's may be here, the torrent's folder's too: they are cut, told apart when
+// only their ends differ, a song and its lyrics still alike; shown as they were to choose from. The
+// download goes on where it was after aria2 restarted, and imports (review #330).
+func TestLongNames(t *testing.T) {
+	t.Parallel()
+	bin := aria2Path(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tmp := t.TempDir()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join("../media/testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	long := strings.Repeat("歌", 86)
+	files := []string{"01 short.flac", long + " 1.flac", long + " 1.lrc", long + " 2.mp3", "video.mkv"}
+	data := [][]byte{read("tone.flac"), nil, []byte("[00:00.00]Light through paper\n"), read("tone-cbr.mp3"), bytes.Repeat([]byte{7}, 100<<10)}
+	data[1] = append(slices.Clone(data[0]), make([]byte, 200<<10)...) // larger, as aria2 restarts once part is there
+	var held atomic.Bool                                              // the last song is not sent yet
+	held.Store(true)
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		i := slices.Index(files, strings.TrimPrefix(r.URL.Path, "/"+long+"/"))
+		if i < 0 {
+			http.NotFound(w, r)
+			return
+		}
+		for i == 3 && held.Load() && r.Context().Err() == nil {
+			time.Sleep(20 * time.Millisecond)
+		}
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data[i]))
+	}))
+	defer web.Close()
+
+	d, err := db.Open(ctx, filepath.Join(tmp, "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	lib := library.New(d)
+	imp := importer.New(d, lib, &localDrive{}, filepath.Join(tmp, "staging"), log)
+	for _, sub := range []string{"aria2", "downloads", "staging"} {
+		os.MkdirAll(filepath.Join(tmp, sub), 0o700)
+	}
+	aria, err := NewAria2(bin, filepath.Join(tmp, "aria2"), filepath.Join(tmp, "downloads"), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(d, aria, imp, filepath.Join(tmp, "downloads"), 2<<30, 0, log)
+	go imp.Run(ctx)
+	run := func(ctx context.Context) func() {
+		ctx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { aria.Run(ctx); close(done) }()
+		return func() { stop(); <-done }
+	}
+	stop := run(ctx)
+	defer func() { stop() }()
+	go svc.Run(ctx)
+	waitFor(t, "aria2", 10*time.Second, aria.Ready)
+
+	id, err := svc.Add(ctx, "", torrentOf(long, web.URL+"/", files, data), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v *View
+	waitFor(t, "file list", 20*time.Second, func() bool {
+		v, _ = svc.Get(ctx, id)
+		return v != nil && v.State == StateSelecting
+	})
+	seen := map[string]bool{}
+	var pick []int
+	for i, f := range v.Files {
+		if f.Name != long+"/"+files[i] || seen[f.Path] {
+			t.Fatalf("file %d: %+v", i, f)
+		}
+		seen[f.Path] = true
+		for _, part := range strings.Split(f.Path, "/") {
+			if len(part) > nameMaxAria2 {
+				t.Fatalf("%d bytes: %s", len(part), part)
+			}
+		}
+		if f.Suggested != (files[i] != "video.mkv") {
+			t.Fatalf("suggested %v: %s", f.Suggested, files[i])
+		}
+		if f.Suggested {
+			pick = append(pick, f.Index)
+		}
+	}
+	if strings.TrimSuffix(v.Files[1].Path, ".flac") != strings.TrimSuffix(v.Files[2].Path, ".lrc") {
+		t.Fatalf("the song and its lyrics: %s, %s", v.Files[1].Path, v.Files[2].Path)
+	}
+	if err := svc.Select(ctx, id, pick); err != nil {
+		t.Fatal(err)
+	}
+	// Restarted halfway: what is there is found again.
+	waitFor(t, "part of it", 30*time.Second, func() bool {
+		v, _ = svc.Get(ctx, id)
+		if v.State == StateFailed {
+			t.Fatalf("download failed: %s", v.Error)
+		}
+		return v.DoneBytes > 100<<10
+	})
+	stop()
+	held.Store(false)
+	stop = run(ctx)
+	waitFor(t, "download and import", 60*time.Second, func() bool {
+		v, _ = svc.Get(ctx, id)
+		if v.State == StateFailed {
+			t.Fatalf("download failed: %s", v.Error)
+		}
+		if v.ImportBatchID == 0 {
+			return false
+		}
+		b, _ := imp.Batch(ctx, v.ImportBatchID)
+		return b != nil && b.State == "done"
+	})
+	if v.Round != 1 || strings.Contains(v.Note, "lost") {
+		t.Fatalf("started again: %+v", v)
+	}
+	var paths []string
+	for _, i := range []int{0, 1, 2, 3} {
+		b, err := os.ReadFile(filepath.Join(tmp, "downloads", fmt.Sprint(id), v.Files[i].Path))
+		if err != nil || !bytes.Equal(b, data[i]) {
+			t.Fatalf("%s: %d bytes, %v", v.Files[i].Path, len(b), err)
+		}
+		paths = append(paths, v.Files[i].Path)
+	}
+	var failed int
+	d.QueryRow(`SELECT count(*) FROM import_items WHERE state = 'failed'`).Scan(&failed)
+	if tracks, _ := lib.Tracks(ctx, 10, 0, ""); len(tracks) == 0 || failed > 0 {
+		t.Fatalf("%d songs, %d failed: %v", len(tracks), failed, paths)
+	}
+}
+
+// A download from before names were cut, or that failed for one: cut when a round starts, except
+// what is there or came by its own name.
+func TestCutNames(t *testing.T) {
+	dir := t.TempDir()
+	long, close := strings.Repeat("歌", 86)+".flac", strings.Repeat("a", 240)+".flac"
+	r := &row{dir: dir, files: []FileView{{Index: 1, Path: "A/" + long}, {Index: 2, Path: "A/" + close}, {Index: 3, Path: "A/b.flac"}}}
+	r.cutNames()
+	if r.files[0].Name != "A/"+long || r.files[1].Name != "A/"+close || r.files[2].Name != "" {
+		t.Fatalf("%+v", r.files)
+	}
+	opts := r.taskOptions([]string{"1", "3"})
+	if out, _ := opts["index-out"].([]string); len(out) != 2 || out[0] != "1="+r.files[0].Path || opts["select-file"] != "1,3" {
+		t.Fatalf("%v", opts)
+	}
+	r = &row{dir: dir, files: []FileView{{Index: 1, Path: "A/" + close, Batch: 4, Round: 1}, {Index: 2, Path: "A/" + close[1:]}}}
+	r.cutNames()
+	if r.files[0].Name != "" || r.files[1].Name != "" || len(r.taskOptions(nil)) != 1 {
+		t.Fatalf("%+v", r.files)
+	}
 }

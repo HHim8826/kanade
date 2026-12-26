@@ -56,8 +56,9 @@ var (
 )
 
 type FileView struct {
-	Index     int    `json:"index"` // aria2's 1-based file index
-	Path      string `json:"path"`  // relative to the download folder
+	Index     int    `json:"index"`          // aria2's 1-based file index
+	Path      string `json:"path"`           // relative to the download folder
+	Name      string `json:"name,omitempty"` // its path in the torrent, when a name in it was too long: Path is cut
 	Length    int64  `json:"length"`
 	Selected  bool   `json:"selected"`
 	Suggested bool   `json:"suggested"`       // default choice by the D2 table
@@ -1344,7 +1345,7 @@ func (s *Service) reseed(ctx context.Context, r *row) error {
 	if err != nil {
 		return err
 	}
-	if err = s.aria.RPC.Call(ctx, "changeOption", nil, gid, map[string]string{"select-file": strings.Join(pick, ",")}); err == nil {
+	if err = s.aria.RPC.Call(ctx, "changeOption", nil, gid, r.taskOptions(pick)); err == nil {
 		err = s.aria.RPC.Call(ctx, "unpause", nil, gid)
 	}
 	if err != nil {
