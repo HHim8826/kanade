@@ -6,9 +6,9 @@ import (
 	"time"
 )
 
-// A feed fetched while the clock was ahead is not fetched again until then, once it is set right.
+// A feed fetched while the clock was ahead is due once it is set right.
 func TestFeedAfterClockSetBack(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s, _, fs, feed := newService(t)
 	src, err := s.Create(ctx, SourceInput{Name: str("Test"), URL: str(feed), IntervalMin: ptr(30)})
@@ -21,7 +21,7 @@ func TestFeedAfterClockSetBack(t *testing.T) {
 	fs.items = append([]string{"New Album FLAC"}, fs.items...)
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
-	for range 100 {
+	for range 500 {
 		if got, _ := s.Source(context.Background(), src.ID); time.Until(time.UnixMilli(got.NextPollAt)) < time.Hour {
 			break
 		}

@@ -143,6 +143,13 @@ function CollectionDialog({ album, close }) {
     setBoth(({ form: f, was: w }) => ({ was: now,
       form: !f ? now : w ? Object.fromEntries(Object.keys(now).map((k) => [k, f[k] === w[k] ? now[k] : f[k]])) : f }));
   }, [data]);
+  const taken = useRef(draft);
+  useEffect(() => { // a save that failed while this one was open: what it left, but for what is typed here
+    if (!draft || draft === taken.current) return;
+    taken.current = draft;
+    setBoth(({ form: f, was: w }) => ({ was: draft.was,
+      form: f && w ? Object.fromEntries(Object.keys(draft.form).map((k) => [k, f[k] === w[k] ? draft.form[k] : f[k]])) : draft.form }));
+  }, [draft]);
   // The tags to pick from are asked for apart (review #185): the answer waits for Bangumi's.
   const linked = !!data && data.linked;
   useEffect(() => {

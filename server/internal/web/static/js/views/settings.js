@@ -177,18 +177,25 @@ function DriveSync({ first, conf }) {
 // notes what goes out and returns it.
 function useForm(saved) {
   const [v, setV] = useState(saved);
-  const was = useRef(saved), sent = useRef({});
+  const was = useRef(saved), sent = useRef([]); // what was sent and not answered yet, the oldest first
   useEffect(() => {
-    const old = was.current, out = sent.current;
+    const old = was.current, waiting = sent.current.filter((b) => !refused.has(b));
     was.current = saved;
-    sent.current = {};
+    // The one these are the answer to; the server may have made something else of it.
+    const n = Math.max(0, waiting.findIndex((b) => Object.keys(b).every((k) => String(b[k]) === String(saved[k]))));
+    const out = waiting[n] || {};
+    sent.current = waiting.slice(n + 1);
     const typed = (x, k) => k in old && String(x[k]) !== String(old[k]) && !(k in out && String(x[k]) === String(out[k]));
     setV((x) => Object.fromEntries(Object.entries(saved).map(([k, s]) => [k, typed(x, k) ? x[k] : s])));
   }, [JSON.stringify(saved)]);
-  const sends = (body) => (sent.current = body);
+  const sends = (body) => {
+    sent.current = [...sent.current, body];
+    return body;
+  };
   return [v, (patch) => setV((x) => ({ ...x, ...patch })), JSON.stringify(v) !== JSON.stringify(saved), sends];
 }
 
+const refused = new WeakSet(); // what was sent and not saved
 // saveSection PUTs a settings group and shows the answer (the settings now) in the page.
 async function saveSection(conf, path, body, done) {
   try {
@@ -196,6 +203,7 @@ async function saveSection(conf, path, body, done) {
     conf.reload(r);
     toast(done);
   } catch (e) {
+    refused.add(body);
     toast(e.message, 'error');
   }
 }

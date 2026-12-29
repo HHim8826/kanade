@@ -156,11 +156,13 @@ export function takeBack() {
   history.back();
 }
 // go leads to a page. From a dialog or now playing (a layer, ui.js) it takes the place of their entry:
-// else going back would stop at that one first, showing the same page as the one before it.
+// else going back would stop at that one first, showing the same page as the one before it. To the page
+// under it, the layer closes.
 export const go = (path) => {
   const to = href(path);
   if (taking) waiting = to;
-  else if (layered() && to !== location.hash) location.replace(to);
+  else if (layered() && to === location.hash) history.back();
+  else if (layered()) location.replace(to);
   else location.hash = to;
 };
 const layered = () => !!(history.state && history.state.kanadeLayer);

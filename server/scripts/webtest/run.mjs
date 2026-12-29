@@ -670,7 +670,7 @@ async function slowBangumi(page, token) {
   let saved = { type: 2, rate: 0, comment: '', private: false, tags: ['OST'] };
   const now = { ...saved, type: 3, comment: 'said elsewhere' };
   const answer = (collection, stale) => ({ linked: true, username: 'demo', known: true, read_at: Date.now(), stale, collection, subject_tags: ['OST'], my_tags: [], subject });
-  let fresh = 0, plain = 0, refuse = false, old = null;
+  let fresh = 0, plain = 0, refuse = 0, old = null;
   const puts = [];
   const stop = await answers(page, (r) => {
     const u = new URL(r.url());
@@ -680,7 +680,7 @@ async function slowBangumi(page, token) {
     if (r.method() === 'PUT') {
       const body = JSON.parse(r.postData());
       puts.push(body);
-      if (refuse) return [418, { error: 'not now' }, 300];
+      if (refuse) return [418, { error: 'not now' }, refuse];
       saved = { ...now, ...body };
       setTimeout(() => { old = null; }, 850); // read from then on, it is as saved
       return [200, { collection: saved, read_at: Date.now() }, 900];
@@ -716,7 +716,7 @@ async function slowBangumi(page, token) {
   await sleep(1300);
   ok(!saving.open && saving.chip.includes('儲存中') && (await chip()).includes('在聽 ★8') && JSON.stringify(puts) === '[{"type":3,"rate":8}]',
     `saving closes the dialog and sends what was changed: ${JSON.stringify({ saving, puts })}, then ${await chip()}`);
-  refuse = true;
+  refuse = 300;
   await page.evaluate(() => document.querySelector('.work-chip + button').click());
   await sleep(2900);
   await press('5 分');
@@ -745,7 +745,7 @@ async function slowBangumi(page, token) {
     `and later, from the page's button, until let go of: ${JSON.stringify({ toastLeft, unsaved, letGo })}`);
   // The page left and come back to while a change is being saved: what is read then may be from before
   // it, and does not take its place.
-  refuse = false;
+  refuse = 0;
   await press('9 分');
   await sleep(2600);
   old = { ...saved };
@@ -756,6 +756,18 @@ async function slowBangumi(page, token) {
   await page.goBack();
   await sleep(5000);
   ok((await chip()).includes('★9'), `read while it was being saved, it stays as saved: ${await chip()}`);
+  // Opened again while a change is being saved that then fails: the change comes back to it.
+  refuse = 1500;
+  await openForm();
+  await sleep(2600);
+  await press('3 分');
+  await press('儲存到 Bangumi');
+  await sleep(300);
+  const meanwhile = await openForm();
+  await sleep(4500);
+  const given = await form();
+  ok(given?.rate === 3, `one that failed with the form open again: what was filled in is back in it: ${JSON.stringify({ meanwhile, given })}`);
+  await press('取消');
   await stop();
   expected.length = 0;
   await at(page, '');
@@ -976,8 +988,46 @@ async function lateLinks(page, token) {
   await page.goForward();
   await sleep(500);
   const forward = await hash();
+  await page.click('.player-bar .now'); // the page under it is the one it leads to
+  await sleep(700);
+  await page.evaluate(() => document.querySelector('.np-info a.link').click());
+  await sleep(700);
+  const same = { at: await hash(), open: await page.evaluate(() => !!document.querySelector('.now-playing:not(.leaving *)')) };
+  await page.goBack();
+  await sleep(500);
+  const backAgain = await hash();
   await module(page, 'player.js', 'm.resetPlayer()');
   ok(there.at === '#/album/' + one.id && !there.open && back === '#/settings' && forward === there.at, `a link of now playing, and one step back: ${JSON.stringify({ there, back, forward })}`);
+  ok(same.at === there.at && !same.open && backAgain === '#/settings', `and one to the page under it closes now playing: ${JSON.stringify({ same, backAgain })}`);
+
+  // Saved twice before the first answer, the second refused: what was typed last stays in the form.
+  expected.push(/\/settings\/resources$/);
+  const settings = await api('GET', '/settings', undefined, token), res = settings.resources.saved;
+  let puts = 0;
+  const stopSaving = await answers(page, (r) => {
+    if (r.method() !== 'PUT' || !r.url().endsWith('/settings/resources')) return null;
+    return ++puts === 1 ? [200, { ...settings, resources: { ...settings.resources, saved: { ...res, cache_mib: 2200 } } }, 900] : [418, { error: 'not now' }, 1800];
+  });
+  await at(page, 'settings?s=service');
+  const field = '.settings-form input[type=number]';
+  const fill = async (value) => {
+    await page.evaluate((s, was, v) => {
+      const e = [...document.querySelectorAll(s)].find((x) => was.includes(x.value));
+      e.id = 'cache-size';
+      e.value = v;
+      e.dispatchEvent(new Event('input', { bubbles: true }));
+    }, field, [String(res.cache_mib), '2200'], value);
+    await sleep(100);
+    await page.evaluate(() => [...document.querySelector('#cache-size').closest('.settings-form').querySelectorAll('button')].find((b) => b.textContent.trim() === '儲存').click());
+    await sleep(100);
+  };
+  await fill('2200');
+  await fill('2300');
+  await sleep(3500);
+  const kept = await page.evaluate(() => document.querySelector('#cache-size').value);
+  await stopSaving();
+  expected.length = 0;
+  ok(puts === 2 && kept === '2300', `saved twice, the second time refused: the form says ${kept} (${puts} saves)`);
 
   await api('PUT', '/favorites/tracks/' + (await api('GET', '/albums/' + one.id, undefined, token)).entries[0].track_id, undefined, token);
   expected.push(/\/favorites\/ids$/);

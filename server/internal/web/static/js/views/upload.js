@@ -123,7 +123,7 @@ function Unfinished({ rev, sending, onChange }) {
     return groups.map((g) => ({ ...g, elsewhere: locks.includes(lockOf(g.group)) }));
   }, [rev]);
   const groups = (list.data || []).filter((g) => !g.importing && g.group !== sending);
-  const others = groups.some((g) => g.elsewhere);
+  const others = !!list.error || groups.some((g) => g.elsewhere);
   useEffect(() => { // how far another tab is
     if (!others) return;
     const t = setInterval(list.reload, 5000);
