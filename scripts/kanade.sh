@@ -42,7 +42,6 @@ set -o pipefail
 
 # The language this script speaks: Traditional Chinese, as its texts are written, or the one of the
 # texts_… below that speak loads into T. What m is not told of is said in Traditional Chinese.
-LANGS="zh-Hant zh-Hans en ja"
 KLANG="zh-Hant"
 declare -A T=()
 
@@ -1861,6 +1860,7 @@ EOF
 
 # ---- the other languages ----
 
+# shellcheck disable=SC1112 # the ’ in English texts is meant
 texts_en() {
   T=(
     ['無法建立暫存目錄。']='Could not make a temporary directory.'
