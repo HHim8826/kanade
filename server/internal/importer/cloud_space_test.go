@@ -282,6 +282,55 @@ func TestCloudBatchesWaitForEachOther(t *testing.T) {
 	}
 }
 
+// Files of an import that ended, not saved (made here, or a download's), stay until the user tries them
+// again or discards them: a song there is no room for beside them fails, rather than waiting for ever.
+func TestCloudDoesNotWaitForEndedImports(t *testing.T) {
+	for _, kind := range []string{"download", "store"} {
+		t.Run(kind, func(t *testing.T) {
+			im, batch := selfSource(t, 1<<20, map[string][]byte{"Album/01.mp3": song(t, "One", "Album", 600<<10)})
+			r, err := im.db.Exec(`INSERT INTO import_batches (kind, source, state, created_at) VALUES (?, 'A', 'done', 0)`, kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ended, _ := r.LastInsertId()
+			im.Budget.Dir = t.TempDir()
+			im.Budget.Use(staging.OnDisk(func(context.Context) int64 { return dirSize(im.Budget.Dir) }))
+			dir := im.Budget.Dir
+			if kind == "store" {
+				dir = im.workDir(ended)
+			}
+			kept := filepath.Join(dir, "kept.flac")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(kept, make([]byte, 700<<10), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := im.db.Exec(`INSERT INTO import_items (batch_id, local_path, rel_path, state, role, error, updated_at)
+				VALUES (?, ?, 'A/01.flac', 'failed', 'audio', 'no space left on device', 0)`, ended, kept); err != nil {
+				t.Fatal(err)
+			}
+			for range 8 { // as after a restart each time
+				clear(im.passed)
+				run, cancel := context.WithTimeout(context.Background(), time.Second)
+				im.Run(run)
+				cancel()
+				b, err := im.Batch(context.Background(), batch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if b.State == BatchDone {
+					if b.Counts[StateFailed] != 1 {
+						t.Errorf("done: %v", b.Counts)
+					}
+					return
+				}
+			}
+			t.Error("it waits for ever")
+		})
+	}
+}
+
 // noiseAlbum is a disc image of noise (a FLAC as large as its PCM) of seconds, and its sheet.
 func noiseAlbum(t *testing.T, seconds int) (flac, cue []byte) {
 	ff, err := exec.LookPath("ffmpeg")

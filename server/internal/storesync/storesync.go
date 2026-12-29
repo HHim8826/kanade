@@ -6,6 +6,7 @@
 package storesync
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -123,7 +124,7 @@ func (s *Syncer) round(ctx context.Context) {
 				s.Log.Info("source scan", "store", st.Name, "new", res.New, "changed", res.Changed, "moved", res.Moved,
 					"gone", res.Gone, "back", res.Back, "held", res.Held)
 			}
-		case st.Mode == storage.Managed && due(now, max(last, st.CreatedAt), every(s.ReconcileEvery, 24*time.Hour)):
+		case st.Mode == storage.Managed && due(now, cmp.Or(last, st.CreatedAt), every(s.ReconcileEvery, 24*time.Hour)):
 			if _, err := s.Reconcile(ctx, st.ID); err != nil && !errors.Is(err, ErrRunning) && ctx.Err() == nil {
 				s.Log.Warn("storage check", "store", st.Name, "err", err)
 			}

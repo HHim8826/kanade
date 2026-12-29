@@ -25,6 +25,11 @@ func TestFoldersMadeOnce(t *testing.T) {
 	paths := []string{"inbox", "inbox", "covers"}
 	got := make([]string, len(paths))
 	var wg sync.WaitGroup
+	wg.Go(func() { // the settings page, for its link
+		if _, err := c.Root(ctx); err != nil {
+			t.Error(err)
+		}
+	})
 	for i, p := range paths {
 		wg.Add(1)
 		go func() {

@@ -839,7 +839,8 @@ const roomAgain = 15 * time.Second
 
 // roomComes says whether waiting can get a cloud source's song need bytes of staging: once others let go
 // of theirs, or songs in staging already are imported, its batch's or those of others that wait (next
-// takes them meanwhile). What else a batch that waits keeps there, it keeps to its end.
+// takes them meanwhile). What else a batch that waits keeps there, it keeps to its end, and what one that
+// ended keeps, until the user sees to it.
 func (im *Importer) roomComes(ctx context.Context, it *item, need int64) bool {
 	if !im.mayFit(need) {
 		return false
@@ -850,7 +851,7 @@ func (im *Importer) roomComes(ctx context.Context, it *item, need int64) bool {
 			waiting = append(waiting, batch)
 		}
 	}
-	kept := need
+	kept := need + im.endedStaging(ctx)
 	for _, batch := range waiting {
 		if here, err := im.nextOf(ctx, batch, nextHere); err == nil && here != nil {
 			return true
@@ -997,6 +998,34 @@ func (im *Importer) ownStaging(ctx context.Context, batchID int64, src string, s
 		own += size
 	}
 	return own
+}
+
+// endedStaging is what imports that ended keep in staging for their files not saved, until the user tries
+// them again or discards them.
+func (im *Importer) endedStaging(ctx context.Context) (n int64) {
+	rows, err := im.db.QueryContext(ctx, `SELECT DISTINCT i.batch_id, coalesce(nullif(i.source_path, ''), i.local_path)
+		FROM import_items i JOIN import_batches b ON b.id = i.batch_id WHERE b.state = ? AND `+KeepsSource("i"), BatchDone)
+	if err != nil {
+		return 0
+	}
+	files := map[int64][]string{}
+	for rows.Next() {
+		var batch int64
+		var path string
+		if rows.Scan(&batch, &path) == nil {
+			files[batch] = append(files[batch], path)
+		}
+	}
+	rows.Close()
+	for batch, paths := range files {
+		n += im.ownStaging(ctx, batch, "", 0)
+		for _, p := range paths { // a download's
+			if st, err := os.Stat(p); err == nil && p != "" {
+				n += im.ownStaging(ctx, batch, p, st.Size()) - im.ownStaging(ctx, batch, "", 0)
+			}
+		}
+	}
+	return n
 }
 
 // ready reports whether the batch has songs whose import would free staging space (songs), and may

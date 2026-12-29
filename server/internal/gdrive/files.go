@@ -98,6 +98,27 @@ func (c *Client) createFolder(ctx context.Context, parent, name string) (string,
 // Root returns the platform folder, creating it on first use. If it was trashed or deleted
 // in Drive, a new one is found or created.
 func (c *Client) Root(ctx context.Context) (string, error) {
+	give, err := c.takeFolders(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer give()
+	return c.root(ctx)
+}
+
+// takeFolders waits for the turn to look for folders and make them: two that need one at once would both
+// make it, as Drive takes two of one name.
+func (c *Client) takeFolders(ctx context.Context) (give func(), err error) {
+	select {
+	case c.folders <- struct{}{}:
+		return func() { <-c.folders }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// root is Root for one whose turn it is.
+func (c *Client) root(ctx context.Context) (string, error) {
 	id, err := db.GetSetting(ctx, c.db, settingRootID)
 	if err != nil {
 		return "", err
@@ -139,13 +160,12 @@ func (c *Client) Root(ctx context.Context) (string, error) {
 // it, and the path is found or made again under the right parent, so nothing is ever written
 // outside the platform folder (decision D1, review #7).
 func (c *Client) Folder(ctx context.Context, path string) (string, error) {
-	select { // two that need a folder at once would both make it: Drive takes two of one name
-	case c.folders <- struct{}{}:
-		defer func() { <-c.folders }()
-	case <-ctx.Done():
-		return "", ctx.Err()
+	give, err := c.takeFolders(ctx)
+	if err != nil {
+		return "", err
 	}
-	parent, err := c.Root(ctx)
+	defer give()
+	parent, err := c.root(ctx)
 	if err != nil {
 		return "", err
 	}

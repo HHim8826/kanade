@@ -1152,13 +1152,13 @@ Leo：「開兩個 sub agents 持續來找問題，然後你來優化這個專�
 - 上傳完成後，「建立匯入」的回答遺失，再按一次會一直失敗。現在同一批上傳再要求一次，得到的是同一個匯入。
 - 透明背景的封面和掃描圖（PNG、TIFF），縮圖原本整張變黑；現在墊白底。已經做好的縮圖不會自己重做，換一次封面才會更新。
 - 整軌檔案（CUE）遇上暫存空間不夠：會把自己當成「先匯入就能空出位置的歌」，一直重新分析，其他匯入也全部停住。已修正。
-- 兩個雲端來源同時匯入、各自佔著暫存空間等對方：現在放不下的那一首標為失敗，可以重試，兩批都會結束。
+- 兩個雲端來源同時匯入、各自佔著暫存空間等對方：現在放不下的那一首標為失敗，可以重試，兩批都會結束。空間被先前結束的匯入留著（沒存好的檔案，等使用者重試或捨棄）時也一樣，不再一直等。
 - 剛連結 Google Drive 時，幾個工作同時需要資料夾，會建出好幾個同名的「Kanade」和「inbox」。現在一個一個來。收件匣同時掃描兩次，也不再匯入兩次。
 - 主機的時鐘曾經走快、之後調回來：資料庫備份、RSS、儲存位置的檢查會停到那個時間才恢復，Bangumi 收藏也一直顯示那時的內容。現在立刻恢復。
 - 日光節約時間從午夜開始的地區（例如智利、古巴），「我的聆聽」那一天會列出兩次，連續天數也會中斷。已修正。
 - Discord 狀態：讀取資料庫失敗一次就不再更新，要重新啟動才會恢復。現在會再試。
 - 取消上傳的匯入時剛好關機，上傳的檔案會一直留在伺服器上。現在下次啟動時清掉。
-- 測試：`TestCancelSourceCutShort`、`TestImportQueriesIndexed`、`TestBackslashNames`、`TestCueLongImageNames`、`TestConvertedNotImportedAgain`、`TestCloudPicturesLeaveStaging`、`TestCloudSongsWaitForStaging`、`TestCloudWaitsForPicturesOfLogs`、`TestCloudPicturesOfConvertedLeaveStaging`、`TestCloudPicturesOfCutLeaveStaging`、`TestUploadImportedOnce`、`TestClearPlacesAreWhite`、`TestImageDoesNotWaitForItself`、`TestCloudWaitsForRoomForPictures`、`TestCloudBatchesWaitForEachOther`、`TestRetriedConvertedKeepsCover`、`TestCancelOlderBatchOfConverted`、`TestInboxScannedTwiceAtOnce`、`TestStopWhileUploadCanceled`、`TestFoldersMadeOnce`、`TestClockSetBack`、`TestNewerCopies`、`TestKeptWhileClockAhead`、`TestFeedAfterClockSetBack`、`TestStoreAfterClockSetBack`、`TestMidnightSummerTime`、`TestFollowAfterOneFailedRead`、`TestCacheDiskFull`、`TestHostileTags`、`TestUndoneRemovalFollowsMerge`、`TestUndoneCategoryFollowsMerge`、`TestSessionGoneMidUpload`、`TestBackupLeavesNoHalfCopy`、`scripts/restore_test.sh`（進 CI）。
+- 測試：`TestCancelSourceCutShort`、`TestImportQueriesIndexed`、`TestBackslashNames`、`TestCueLongImageNames`、`TestConvertedNotImportedAgain`、`TestCloudPicturesLeaveStaging`、`TestCloudSongsWaitForStaging`、`TestCloudWaitsForPicturesOfLogs`、`TestCloudPicturesOfConvertedLeaveStaging`、`TestCloudPicturesOfCutLeaveStaging`、`TestCloudDoesNotWaitForEndedImports`、`TestStoreAddedWhileClockAhead`、`TestUploadImportedOnce`、`TestClearPlacesAreWhite`、`TestImageDoesNotWaitForItself`、`TestCloudWaitsForRoomForPictures`、`TestCloudBatchesWaitForEachOther`、`TestRetriedConvertedKeepsCover`、`TestCancelOlderBatchOfConverted`、`TestInboxScannedTwiceAtOnce`、`TestStopWhileUploadCanceled`、`TestFoldersMadeOnce`、`TestClockSetBack`、`TestNewerCopies`、`TestKeptWhileClockAhead`、`TestFeedAfterClockSetBack`、`TestStoreAfterClockSetBack`、`TestMidnightSummerTime`、`TestFollowAfterOneFailedRead`、`TestCacheDiskFull`、`TestHostileTags`、`TestUndoneRemovalFollowsMerge`、`TestUndoneCategoryFollowsMerge`、`TestSessionGoneMidUpload`、`TestBackupLeavesNoHalfCopy`、`scripts/restore_test.sh`（進 CI）。
 
 網頁端：
 

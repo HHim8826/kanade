@@ -44,3 +44,41 @@ func TestStoreAfterClockSetBack(t *testing.T) {
 		}
 	}
 }
+
+// One added while the clock was ahead is reconciled once it is set right, and then every so often, not
+// each round until the time it was added comes.
+func TestStoreAddedWhileClockAhead(t *testing.T) {
+	ctx := context.Background()
+	d, err := db.Open(ctx, filepath.Join(t.TempDir(), "db.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	set := &storage.Set{DB: d, Log: log, DataDir: t.TempDir()}
+	cfg, _ := json.Marshal(map[string]string{"root": t.TempDir()})
+	st, err := set.Add(ctx, storage.NewStore{Kind: storage.KindLocal, Name: "NAS", Mode: storage.Managed, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`UPDATE stores SET created_at = ? WHERE id = ?`, time.Now().Add(40*24*time.Hour).UnixMilli(), st.ID); err != nil {
+		t.Fatal(err)
+	}
+	s := &Syncer{Set: set, Lib: library.New(d), Log: log}
+	at := func() int64 {
+		s.round(ctx)
+		list, err := set.Stores(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lastAt(list[0].Scan)
+	}
+	first := at()
+	if first == 0 {
+		t.Fatal("not reconciled")
+	}
+	time.Sleep(5 * time.Millisecond)
+	if again := at(); again != first {
+		t.Error("reconciled again the next round")
+	}
+}
