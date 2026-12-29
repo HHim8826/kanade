@@ -101,10 +101,24 @@ func (t *Tool) run(ctx context.Context, args ...string) error { return t.runIn(c
 
 // Picture makes a JPEG of the picture at src (a scan as a TIFF, a BMP, or one too large to decode in
 // the server: #134) at dst, at most longest pixels on its longest side and never larger than it is.
+// What is clear in it is white: a JPEG has no clear places, and black would be made of them.
 func (t *Tool) Picture(ctx context.Context, src, dst string, longest int) error {
-	return t.run(ctx, "-i", src, "-frames:v", "1", "-vf",
-		fmt.Sprintf("scale=w='min(iw,%[1]d)':h='min(ih,%[1]d)':force_original_aspect_ratio=decrease", longest),
-		"-q:v", "3", "-f", "mjpeg", dst)
+	filter := fmt.Sprintf("[0:v]scale=w='min(iw,%[1]d)':h='min(ih,%[1]d)':force_original_aspect_ratio=decrease", longest)
+	if !isJPEG(src) {
+		filter += ",format=rgba,split[a][b];[a]drawbox=c=white:t=fill:replace=1[w];[w][b]overlay=format=gbrp"
+	}
+	return t.run(ctx, "-i", src, "-frames:v", "1", "-filter_complex", filter, "-q:v", "3", "-f", "mjpeg", dst)
+}
+
+func isJPEG(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var b [2]byte
+	_, err = io.ReadFull(f, b[:])
+	return err == nil && b == [2]byte{0xFF, 0xD8}
 }
 
 // runIn runs FFmpeg reading in as its standard input (pipe:0).

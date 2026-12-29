@@ -689,7 +689,10 @@ func settleSource(ctx context.Context, q execer, batchID int64, canceled bool) e
 func forgetConverted(ctx context.Context, q execer, batchID int64) error {
 	_, err := q.ExecContext(ctx, `DELETE FROM source_files WHERE state = 'queued'
 		AND store_id = (SELECT json_extract(options, '$.store') FROM import_batches WHERE id = ?1)
-		AND path IN (SELECT rel_path FROM import_items WHERE batch_id = ?1 AND ref = '' AND source_kind = ?2)`, batchID, SourceConverted)
+		AND path IN (SELECT rel_path FROM import_items WHERE batch_id = ?1 AND ref = '' AND source_kind = ?2 AND drive_size > 0)
+		AND path NOT IN (SELECT i.rel_path FROM import_items i JOIN import_batches b ON b.id = i.batch_id JOIN import_batches me ON me.id = ?1
+			WHERE b.id != ?1 AND b.state NOT IN (?3, ?4) AND b.kind = 'source'
+			AND json_extract(b.options, '$.store') = json_extract(me.options, '$.store'))`, batchID, SourceConverted, BatchDone, BatchCanceled)
 	return err
 }
 

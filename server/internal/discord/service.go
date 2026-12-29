@@ -509,7 +509,18 @@ func (s *Service) follow(ctx context.Context, user int64) {
 	clearDue := false // and waited long enough
 	for {
 		l, err := s.Link(ctx, user)
-		if err != nil || l == nil || l.Error != "" {
+		if err != nil { // the database, for a moment: looked at again
+			if ctx.Err() == nil {
+				s.Log.Warn("discord: link", "user", user, "err", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			continue
+		}
+		if l == nil || l.Error != "" {
 			return
 		}
 		p := s.Hub.Pick(user, l.Follow)

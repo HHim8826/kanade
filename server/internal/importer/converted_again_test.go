@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/HHim8826/kanade/server/internal/storage"
 )
@@ -133,4 +134,47 @@ func TestConvertedNotImportedAgain(t *testing.T) {
 			t.Errorf("canceled, and the next scan finds %d of the 3 files; known: %s", again.New, rows(im))
 		}
 	})
+}
+
+// A file changed at its source while an older batch waits for review is the newer batch's: canceling
+// the older one leaves it known.
+func TestCancelOlderBatchOfConverted(t *testing.T) {
+	wav, _ := os.ReadFile("../media/testdata/tone.wav")
+	ctx := context.Background()
+	for _, kind := range []string{"mp3", "wav"} {
+		t.Run(kind, func(t *testing.T) {
+			im, _, _ := setup(t)
+			withFFmpeg(t, im)
+			set := withStores(t, im)
+			addFolder(t, set, t.TempDir(), storage.Managed)
+			set.SetDefault(ctx, "1")
+			src := t.TempDir()
+			p := filepath.Join(src, "01."+kind)
+			write := func(n byte) {
+				b := append([]byte{}, wav...)
+				if kind == "mp3" {
+					b = song(t, fmt.Sprint("Song ", n), "Album", 100)
+				}
+				b[len(b)-1] = n
+				os.WriteFile(p, b, 0o644)
+				at := time.Now().Add(time.Duration(n) * time.Hour)
+				os.Chtimes(p, at, at)
+			}
+			write(1)
+			st := addFolder(t, set, src, storage.Source)
+			startWorker(t, im)
+			first, _ := im.ScanSource(ctx, set, st.ID, true)
+			waitState(t, im, first.Batch, BatchReview)
+			write(2)
+			second, _ := im.ScanSource(ctx, set, st.ID, true)
+			waitState(t, im, second.Batch, BatchReview)
+			if err := im.Cancel(ctx, first.Batch); err != nil {
+				t.Fatal(err)
+			}
+			third, err := im.ScanSource(ctx, set, st.ID, true)
+			if third.New+third.Changed > 0 {
+				t.Errorf("%+v %v: batch %d still has the file, and batch %d has it too", third, err, second.Batch, third.Batch)
+			}
+		})
+	}
 }

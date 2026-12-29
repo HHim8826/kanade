@@ -75,6 +75,12 @@ func (im *Importer) df() (driveFiles, bool) {
 // ScanInbox queues the inbox's new files as one batch and says how many there were. Files under
 // a top-level entry that changed in the last few minutes wait for the next scan (InboxWaiting).
 func (im *Importer) ScanInbox(ctx context.Context) (int, error) {
+	select { // one at a time: two would both find the same files new
+	case im.inboxScan <- struct{}{}:
+		defer func() { <-im.inboxScan }()
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
 	df, ok := im.df()
 	if !ok {
 		return 0, nil

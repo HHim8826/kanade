@@ -17,6 +17,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/image/tiff"
+
+	"github.com/HHim8826/kanade/server/internal/ffmpeg"
 )
 
 func pngData(t *testing.T, w, h int) []byte {
@@ -423,32 +427,54 @@ func TestPictureReadWhileMade(t *testing.T) {
 	}
 }
 
-// A picture's clear places are white in its sizes, which are JPEGs: black drawings on nothing came
-// out all black.
+// A picture's clear places are white in its sizes, which are JPEGs (black drawings on nothing came out
+// all black), whether made here or by FFmpeg (a TIFF, or a PNG
+// too large to decode here).
 func TestClearPlacesAreWhite(t *testing.T) {
-	img := image.NewNRGBA(image.Rect(0, 0, 200, 200))
-	for x := range 200 {
-		for y := range 100 {
-			img.Set(x, y, color.NRGBA{A: 255}) // black above, nothing below
+	halves := func(w, h int) image.Image {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for x := range w {
+			for y := range h / 2 {
+				img.Set(x, y, color.NRGBA{A: 255}) // black above, nothing below
+			}
+		}
+		return img
+	}
+	check := func(t *testing.T, data []byte, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := got.Bounds()
+		above, _, _, _ := got.At(b.Dx()/2, b.Dy()/4).RGBA()
+		below, _, _, _ := got.At(b.Dx()/2, b.Dy()*3/4).RGBA()
+		if above > 0x1000 || below < 0xf000 {
+			t.Errorf("above %#x, below %#x", above, below)
 		}
 	}
-	var orig bytes.Buffer
-	if err := png.Encode(&orig, img); err != nil {
+	var small, tif, large bytes.Buffer
+	if err := errors.Join(png.Encode(&small, halves(200, 200)), tiff.Encode(&tif, halves(200, 200), nil), png.Encode(&large, halves(4200, 400))); err != nil {
 		t.Fatal(err)
 	}
 	var opens atomic.Int32
-	data, err := newStore(t, 1<<30).Get(context.Background(), "clear", Size(96), source(orig.Bytes(), &opens))
-	if err != nil {
-		t.Fatal(err)
+	data, err := newStore(t, 1<<30).Get(context.Background(), "clear", Size(96), source(small.Bytes(), &opens))
+	check(t, data, err)
+	ff := ffmpeg.Find(t.TempDir())
+	if ff == nil {
+		t.Skip("no ffmpeg")
 	}
-	got, err := jpeg.Decode(bytes.NewReader(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := got.Bounds()
-	above, _, _, _ := got.At(b.Dx()/2, b.Dy()/4).RGBA()
-	below, _, _, _ := got.At(b.Dx()/2, b.Dy()*3/4).RGBA()
-	if above > 0x1000 || below < 0xf000 {
-		t.Errorf("above %#x, below %#x", above, below)
+	for name, orig := range map[string][]byte{"tiff": tif.Bytes(), "large png": large.Bytes()} {
+		for _, size := range []int{Size(300), ViewSize} {
+			t.Run(fmt.Sprint(name, " at ", size), func(t *testing.T) {
+				s := newStore(t, 1<<30)
+				s.SetPictures(ff.Picture)
+				data, err := s.Picture(context.Background(), "clear", size, source(orig, &opens))
+				check(t, data, err)
+			})
+		}
 	}
 }

@@ -268,6 +268,16 @@ func (s *Store) fillTracks(ctx context.Context, items []TopItem) error {
 	return nil
 }
 
+// DayStart is when a day begins in loc: at 1:00 where summer time begins at midnight, for which
+// time.Date may say 23:00 of the day before. A day past the end of its month is one of the next.
+func DayStart(year int, month time.Month, day int, loc *time.Location) time.Time {
+	t := time.Date(year, month, day, 0, 0, 0, 0, loc)
+	for noon := time.Date(year, month, day, 12, 0, 0, 0, loc); t.Day() != noon.Day(); {
+		t = t.Add(15 * time.Minute)
+	}
+	return t
+}
+
 // DayDetail is what one day's listening was.
 type DayDetail struct {
 	DayTotal
@@ -276,11 +286,11 @@ type DayDetail struct {
 }
 
 func (s *Store) ListeningDay(ctx context.Context, loc *time.Location, date, kind string) (*DayDetail, error) {
-	day, err := time.ParseInLocation(time.DateOnly, date, loc)
+	day, err := time.Parse(time.DateOnly, date)
 	if err != nil {
 		return nil, invalid("date is YYYY-MM-DD")
 	}
-	from, to := day.UnixMilli(), day.AddDate(0, 0, 1).UnixMilli()
+	from, to := DayStart(day.Year(), day.Month(), day.Day(), loc).UnixMilli(), DayStart(day.Year(), day.Month(), day.Day()+1, loc).UnixMilli()
 	out := &DayDetail{DayTotal: DayTotal{Date: date}}
 	days, err := s.ListeningDays(ctx, loc, from, to, kind)
 	if err != nil {
@@ -330,9 +340,9 @@ func (s *Store) ListeningTrends(ctx context.Context, loc *time.Location, from, t
 	for _, d := range days {
 		have[d.Date] = d
 	}
-	end := time.UnixMilli(to).In(loc)
-	for d := time.UnixMilli(from).In(loc); d.Before(end); d = d.AddDate(0, 0, 1) {
-		k := d.Format(time.DateOnly)
+	year, month, day := time.UnixMilli(from).In(loc).Date()
+	for i := 0; DayStart(year, month, day+i, loc).UnixMilli() < to; i++ {
+		k := time.Date(year, month, day+i, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
 		t, ok := have[k]
 		if !ok {
 			t = DayTotal{Date: k}
@@ -379,10 +389,13 @@ func (s *Store) streaks(ctx context.Context, loc *time.Location, kind string, no
 			dates = append(dates, d.Date)
 		}
 	}
-	run, prev := 0, time.Time{}
+	beside := func(date string, days int) string { // in UTC: a day may have no 00:00 in loc
+		d, _ := time.Parse(time.DateOnly, date)
+		return d.AddDate(0, 0, days).Format(time.DateOnly)
+	}
+	run, prev := 0, ""
 	for _, k := range dates {
-		d, _ := time.ParseInLocation(time.DateOnly, k, loc)
-		if !prev.IsZero() && prev.AddDate(0, 0, 1).Format(time.DateOnly) == k {
+		if prev != "" && beside(prev, 1) == k {
 			run++
 		} else {
 			run = 1
@@ -390,15 +403,14 @@ func (s *Store) streaks(ctx context.Context, loc *time.Location, kind string, no
 		if run > longest {
 			longest, longestTo = run, k
 		}
-		prev = d
+		prev = k
 	}
-	day := now.In(loc)
-	if !active[day.Format(time.DateOnly)] {
-		day = day.AddDate(0, 0, -1)
+	day := now.In(loc).Format(time.DateOnly)
+	if !active[day] {
+		day = beside(day, -1)
 	}
-	for active[day.Format(time.DateOnly)] {
+	for ; active[day]; day = beside(day, -1) {
 		current++
-		day = day.AddDate(0, 0, -1)
 	}
 	return current, longest, longestTo, nil
 }

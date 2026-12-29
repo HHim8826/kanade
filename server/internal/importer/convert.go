@@ -77,7 +77,7 @@ func (im *Importer) local(ctx context.Context, batchID int64, a *audioItem) erro
 	if a.driveID != "" {
 		p, err = im.fetchDrive(ctx, batchID, a.id, a.driveID, a.rel, a.driveSize)
 	} else {
-		songs, first, _ := im.ready(ctx, batchID) // with its pictures, after the songs before it (errLater), rather than without
+		songs, first, _ := im.ready(ctx, batchID, a.id) // with its pictures, after the songs before it (errLater), rather than without
 		p, err = im.fetchRef(ctx, batchID, a.id, a.ref, a.rel, a.driveSize, a.fetch, songs && first)
 	}
 	if err != nil {
@@ -256,7 +256,7 @@ func (im *Importer) splitImage(ctx context.Context, batchID int64, img *audioIte
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if im.afterOthers(ctx, batchID, err) {
+		if im.afterOthers(ctx, batchID, img.id, err) {
 			return errLater
 		}
 		return fail("cannot fetch the disc image from Drive: " + err.Error())
@@ -479,11 +479,11 @@ func (im *Importer) convertAll(ctx context.Context, batchID int64, later []int64
 
 // afterOthers reports whether a file that could not be fetched for want of staging space has only to
 // wait for the batch's songs made so far to be imported.
-func (im *Importer) afterOthers(ctx context.Context, batchID int64, err error) bool {
+func (im *Importer) afterOthers(ctx context.Context, batchID, itemID int64, err error) bool {
 	if !noRoom(err) {
 		return false
 	}
-	songs, first, _ := im.ready(ctx, batchID)
+	songs, first, _ := im.ready(ctx, batchID, itemID)
 	return songs && first
 }
 
@@ -496,7 +496,7 @@ func (im *Importer) convert(ctx context.Context, batchID int64, a audioItem) err
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if im.afterOthers(ctx, batchID, err) {
+		if im.afterOthers(ctx, batchID, a.id, err) {
 			return errLater
 		}
 		return fail("cannot fetch it from Drive: " + err.Error())

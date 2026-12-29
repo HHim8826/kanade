@@ -53,6 +53,7 @@ type Token struct {
 }
 
 type Client struct {
+	folders     chan struct{} // held by the one looking up or making a folder path
 	db          *sql.DB
 	redirectURI string
 	http        *http.Client
@@ -88,7 +89,7 @@ func New(d *sql.DB, redirectURI string) *Client {
 	t.DialContext = (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext
 	t.TLSHandshakeTimeout = connectTimeout
 	t.ResponseHeaderTimeout = answerTimeout
-	return &Client{db: d, redirectURI: redirectURI, http: &http.Client{Transport: t}}
+	return &Client{db: d, redirectURI: redirectURI, http: &http.Client{Transport: t}, folders: make(chan struct{}, 1)}
 }
 
 func (c *Client) readCredential(ctx context.Context, name string, v any) (bool, error) {

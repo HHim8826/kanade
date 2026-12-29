@@ -51,9 +51,10 @@ const (
 	Folder    = "backups" // in Kanade's folder in Drive, at the root of a storage location
 	prefix    = "kanade-db-"
 	suffix    = ".sqlite"
-	lastKey   = "backup.last"   // when the last copy was kept (ms) and its name
-	placeKey  = "backup.place"  // where copies go: storage.DriveID (the default) or a managed location's ID
-	copiesKey = "backup.copies" // the copies kept in storage locations, to let the old ones go: []stored
+	nameTime  = "20060102-150405" // in UTC
+	lastKey   = "backup.last"     // when the last copy was kept (ms) and its name
+	placeKey  = "backup.place"    // where copies go: storage.DriveID (the default) or a managed location's ID
+	copiesKey = "backup.copies"   // the copies kept in storage locations, to let the old ones go: []stored
 )
 
 // stored is a copy in a storage location. Drive's are found by looking in its folder.
@@ -172,7 +173,8 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		if last, _ := s.last(ctx); time.Since(time.UnixMilli(last)) >= s.Every {
+		last, _ := s.last(ctx)
+		if since := time.Since(time.UnixMilli(last)); since >= s.Every || since < 0 { // less than none: the clock was ahead then
 			s.Now(ctx)
 		}
 		t.Reset(time.Hour)
@@ -291,7 +293,7 @@ func (s *Service) copy(ctx context.Context) (name string, kept int, err error) {
 		return "", -1, err
 	}
 	now := time.Now().UTC()
-	name = prefix + now.Format("20060102-150405") + suffix
+	name = prefix + now.Format(nameTime) + suffix
 	path := filepath.Join(s.Dir, name)
 	os.Remove(path) // VACUUM INTO wants a new file
 	defer os.Remove(path)
@@ -347,6 +349,16 @@ func hashFile(path string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, err
 }
 
+// newer says whether copy a was made after b: their names sort by time, but one of a time to come was
+// made while the clock was ahead, before all made since.
+func newer(a, b string, now time.Time) bool {
+	next := prefix + now.UTC().Add(time.Hour).Format(nameTime)
+	if early := a > next; early != (b > next) {
+		return !early
+	}
+	return a > b
+}
+
 // rotate moves the copies beyond the Keep latest to Drive's trash, and says how many are kept.
 // Only copies by their name: other files in the folder stay.
 func (s *Service) rotate(ctx context.Context, folder string) (int, error) {
@@ -360,7 +372,8 @@ func (s *Service) rotate(ctx context.Context, folder string) (int, error) {
 			copies = append(copies, f)
 		}
 	}
-	sort.Slice(copies, func(i, j int) bool { return copies[i].Name > copies[j].Name }) // the names sort by time
+	now := time.Now()
+	sort.Slice(copies, func(i, j int) bool { return newer(copies[i].Name, copies[j].Name, now) })
 	for _, f := range copies[min(s.Keep, len(copies)):] {
 		if err := s.Drive.Trash(ctx, f.ID); err != nil {
 			return -1, err
@@ -439,7 +452,8 @@ func (s *Service) rotateKept(ctx context.Context, place string, dest storage.Des
 			}
 		}
 	}
-	sort.Slice(here, func(i, j int) bool { return here[i].Name > here[j].Name }) // the names sort by time
+	now := time.Now()
+	sort.Slice(here, func(i, j int) bool { return newer(here[i].Name, here[j].Name, now) })
 	keep := here[:min(s.Keep, len(here))]
 	for _, c := range here[len(keep):] {
 		if err := s.Places.Trash(ctx, c.Ref); err != nil {

@@ -86,6 +86,7 @@ type Importer struct {
 	covers       map[coverKey]int64       // a batch's folders -> their cover ID
 	folderAlbums map[coverKey]int64       // a batch's folders -> the album imported from there (its pictures go with it)
 	driveDirs    map[string][]gdrive.File // inbox folder -> its files, for the current batch
+	inboxScan    chan struct{}            // held by the scan of the inbox
 	inboxWaiting atomic.Int64             // new inbox files the last scan left for later
 	settle       atomic.Int64             // SetInboxSettle's wait (ns); 0: the default; -1: none
 	albumArtists map[string]string        // batch|album folder|album -> decided album artist
@@ -189,7 +190,7 @@ func (im *Importer) destination(ctx context.Context, assetID int64) (storage.Des
 func New(d *sql.DB, lib *library.Store, drive Drive, stagingDir string, log *slog.Logger) *Importer {
 	return &Importer{db: d, lib: lib, drive: drive, staging: stagingDir, log: log,
 		wake: make(chan struct{}, 1), progress: map[int64][2]int64{}, covers: map[coverKey]int64{}, folderAlbums: map[coverKey]int64{}, albumArtists: map[string]string{},
-		driveDirs: map[string][]gdrive.File{}, scanning: map[int64]bool{}, passed: map[int64]time.Time{},
+		driveDirs: map[string][]gdrive.File{}, scanning: map[int64]bool{}, passed: map[int64]time.Time{}, inboxScan: make(chan struct{}, 1),
 		removing: map[int64]bool{}, stopItem: map[int64]func(){}}
 }
 
@@ -713,9 +714,18 @@ func (im *Importer) tidyUp(ctx context.Context) {
 			im.clearWork(ctx, id)
 		}
 	}
-	for _, id := range im.batchIDs(ctx, `SELECT id FROM import_batches b WHERE kind = 'upload' AND state = ?
-		AND EXISTS (SELECT 1 FROM uploads u WHERE u.grp = b.source)`, BatchDone) {
+	// Their files, that is: not those sent since under the same name, nor what a later batch has of them.
+	const uploaded = `SELECT id FROM import_batches b WHERE kind = 'upload' AND state = ? AND EXISTS (SELECT 1 FROM uploads u WHERE u.grp = b.source)
+		AND NOT EXISTS (SELECT 1 FROM uploads u WHERE u.grp = b.source AND u.state != 'imported')
+		AND NOT EXISTS (SELECT 1 FROM import_batches o WHERE o.kind = 'upload' AND o.source = b.source AND o.id > b.id)`
+	for _, id := range im.batchIDs(ctx, uploaded, BatchDone) {
 		im.batchDone(ctx, id)
+	}
+	for _, id := range im.batchIDs(ctx, uploaded, BatchCanceled) {
+		var source string
+		if im.OnBatchDone != nil && im.db.QueryRowContext(ctx, `SELECT source FROM import_batches WHERE id = ?`, id).Scan(&source) == nil {
+			im.OnBatchDone(ctx, "upload", source, 0)
+		}
 	}
 }
 
@@ -827,15 +837,40 @@ func (e *waitsForRoom) Unwrap() error { return e.err }
 
 const roomAgain = 15 * time.Second
 
-// roomComes says whether waiting can get a cloud source's song its staging space: once others let go of
-// theirs, or the batch's own songs in staging are imported (next takes them meanwhile). What else the
-// batch keeps there, it keeps to its end.
-func (im *Importer) roomComes(ctx context.Context, it *item) bool {
-	if im.mayFit(it.driveSize + im.ownStaging(ctx, it.batchID, "", 0)) {
-		return true
+// roomComes says whether waiting can get a cloud source's song need bytes of staging: once others let go
+// of theirs, or songs in staging already are imported, its batch's or those of others that wait (next
+// takes them meanwhile). What else a batch that waits keeps there, it keeps to its end.
+func (im *Importer) roomComes(ctx context.Context, it *item, need int64) bool {
+	if !im.mayFit(need) {
+		return false
 	}
-	here, err := im.nextOf(ctx, it.batchID, nextHere)
-	return err == nil && here != nil && im.mayFit(it.driveSize)
+	waiting := []int64{it.batchID}
+	for batch := range im.passed {
+		if batch != it.batchID {
+			waiting = append(waiting, batch)
+		}
+	}
+	kept := need
+	for _, batch := range waiting {
+		if here, err := im.nextOf(ctx, batch, nextHere); err == nil && here != nil {
+			return true
+		}
+		kept += im.ownStaging(ctx, batch, "", 0)
+	}
+	return im.mayFit(kept)
+}
+
+// withBeside is the staging a cloud source's song takes with what is still to be fetched beside it.
+func (im *Importer) withBeside(it *item) int64 {
+	var fi fetchInfo
+	json.Unmarshal([]byte(it.fetch), &fi)
+	need := it.driveSize
+	for _, x := range fi.With {
+		if st, err := os.Stat(im.workPath(it.batchID, x.Path)); err != nil || st.Size() != x.Size {
+			need += x.Size
+		}
+	}
+	return need
 }
 
 func (im *Importer) handle(ctx context.Context, it *item) {
@@ -896,8 +931,10 @@ func (im *Importer) handle(ctx context.Context, it *item) {
 	if it.ref != "" {
 		im.noteSource(ctx, it, out)
 	}
-	im.letBesideGo(ctx, it) // converted here, a cloud source's song has no ref any more
-	if saved(out.state) {   // only what is safely in the library; everything else stays for a retry or a decision (review #1)
+	if it.ref != "" || saved(out.state) { // one converted here has no ref any more: not saved, it is tried again from its copy, with these
+		im.letBesideGo(ctx, it)
+	}
+	if saved(out.state) { // only what is safely in the library; everything else stays for a retry or a decision (review #1)
 		switch {
 		case it.temp:
 			im.removeUnder(im.workDir(it.batchID), it.path) // extracted from an archive, or made by FFmpeg
@@ -965,11 +1002,11 @@ func (im *Importer) ownStaging(ctx context.Context, batchID int64, src string, s
 // ready reports whether the batch has songs whose import would free staging space (songs), and may
 // import them before the rest of it is made (first): not one that waits for the user's word on all of
 // it.
-func (im *Importer) ready(ctx context.Context, batchID int64) (songs, first bool, kind string) {
+func (im *Importer) ready(ctx context.Context, batchID, but int64) (songs, first bool, kind string) {
 	im.db.QueryRowContext(ctx, `SELECT b.kind, b.preview = 0 OR coalesce(json_extract(nullif(b.options, ''), '$.rerun'), 0),
-		EXISTS (SELECT 1 FROM import_items i WHERE i.batch_id = b.id AND i.role = ? AND i.state = 'pending'
+		EXISTS (SELECT 1 FROM import_items i WHERE i.batch_id = b.id AND i.role = ? AND i.state = 'pending' AND i.id != ?
 			AND (i.temp = 1 OR b.kind = 'upload') AND (i.source_kind != '' OR json_extract(i.info, '$.playable')))
-		FROM import_batches b WHERE b.id = ?`, RoleAudio, batchID).Scan(&kind, &first, &songs)
+		FROM import_batches b WHERE b.id = ?`, RoleAudio, but, batchID).Scan(&kind, &first, &songs)
 	return songs, first, kind
 }
 
@@ -983,7 +1020,7 @@ func (im *Importer) holdOutput(ctx context.Context, batchID, itemID, need int64,
 	if im.Budget == nil {
 		return func() {}, nil
 	}
-	songs, first, kind := im.ready(ctx, batchID)
+	songs, first, kind := im.ready(ctx, batchID, itemID)
 	whole := !first && kind == "upload"
 	var own int64
 	if !songs || whole {
@@ -1129,10 +1166,13 @@ func (im *Importer) process(ctx context.Context, it *item) (outcome, error) {
 	if it.ref != "" && it.path == "" { // in a cloud source: fetched now
 		p, err := im.fetchRef(ctx, it.batchID, it.id, it.ref, it.rel, it.driveSize, it.fetch, true)
 		if err != nil && noRoom(err) {
-			if im.roomComes(ctx, it) {
+			if im.roomComes(ctx, it, im.withBeside(it)) {
 				return outcome{}, &waitsForRoom{err}
 			}
 			p, err = im.fetchRef(ctx, it.batchID, it.id, it.ref, it.rel, it.driveSize, it.fetch, false) // without what is beside it, then
+			if err != nil && noRoom(err) && im.roomComes(ctx, it, it.driveSize) {
+				return outcome{}, &waitsForRoom{err}
+			}
 		}
 		if err != nil {
 			return outcome{}, fmt.Errorf("cannot fetch it: %w", err)

@@ -398,3 +398,36 @@ func TestInboxFolderWithDiscarded(t *testing.T) {
 		t.Errorf("the folder stays in %q", p)
 	}
 }
+
+// Kanade stops as an upload's import is canceled, before the uploaded files are cleared: the next start
+// clears them, but not files sent since under the same name.
+func TestStopWhileUploadCanceled(t *testing.T) {
+	ctx := context.Background()
+	for _, again := range []bool{false, true} {
+		im, _, _ := setup(t)
+		dir := filepath.Join(im.staging, "uploads", "group-1")
+		os.MkdirAll(dir, 0o700)
+		os.WriteFile(filepath.Join(dir, "1.mp3"), song(t, "One", "Album", 100), 0o600)
+		batch, _, err := im.CreateBatchDir(ctx, "upload", "group-1", dir, true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := im.db.Exec(`INSERT INTO uploads (grp, path, size, received, state, created_at, updated_at) VALUES ('group-1', '1.mp3', 1, 1, 'imported', 1, 1)`); err != nil {
+			t.Fatal(err)
+		}
+		if err := im.Cancel(ctx, batch); err != nil { // OnBatchDone is not called: the stop
+			t.Fatal(err)
+		}
+		if again {
+			im.db.Exec(`INSERT INTO uploads (grp, path, size, received, state, created_at, updated_at) VALUES ('group-1', '2.mp3', 2, 1, 'receiving', 1, 1)`)
+		}
+		cleared := false
+		im.OnBatchDone = func(_ context.Context, kind, source string, unsaved int) {
+			cleared = cleared || kind == "upload" && source == "group-1" && unsaved == 0
+		}
+		im.tidyUp(ctx)
+		if cleared == again {
+			t.Errorf("sent again %v: cleared %v", again, cleared)
+		}
+	}
+}

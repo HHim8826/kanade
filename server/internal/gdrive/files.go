@@ -139,6 +139,12 @@ func (c *Client) Root(ctx context.Context) (string, error) {
 // it, and the path is found or made again under the right parent, so nothing is ever written
 // outside the platform folder (decision D1, review #7).
 func (c *Client) Folder(ctx context.Context, path string) (string, error) {
+	select { // two that need a folder at once would both make it: Drive takes two of one name
+	case c.folders <- struct{}{}:
+		defer func() { <-c.folders }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 	parent, err := c.Root(ctx)
 	if err != nil {
 		return "", err

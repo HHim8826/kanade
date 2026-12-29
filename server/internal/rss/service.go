@@ -345,11 +345,14 @@ func (s *Service) Wake() {
 	}
 }
 
+// due is when a source is next to be fetched: at once when it was last while the clock was ahead.
+const due = `CASE WHEN last_poll_at > ? THEN 0 ELSE next_poll_at END`
+
 // Run polls due sources one at a time until ctx ends.
 func (s *Service) Run(ctx context.Context) {
 	for {
 		var id, next int64
-		err := s.db.QueryRowContext(ctx, `SELECT id, next_poll_at FROM rss_sources WHERE enabled = 1 ORDER BY next_poll_at, id LIMIT 1`).
+		err := s.db.QueryRowContext(ctx, `SELECT id, `+due+` AS due FROM rss_sources WHERE enabled = 1 ORDER BY due, id LIMIT 1`, db.Now()+60_000).
 			Scan(&id, &next)
 		wait := 5 * time.Minute
 		if err == nil {
@@ -359,7 +362,7 @@ func (s *Service) Run(ctx context.Context) {
 				}
 				// Not put off (the database cannot be written: the disk is full, say), it is due still:
 				// the feed is not to be asked again and again.
-				if s.db.QueryRowContext(ctx, `SELECT next_poll_at FROM rss_sources WHERE id = ?`, id).Scan(&next) == nil && time.Until(time.UnixMilli(next)) <= 0 {
+				if s.db.QueryRowContext(ctx, `SELECT `+due+` FROM rss_sources WHERE id = ?`, db.Now()+60_000, id).Scan(&next) == nil && time.Until(time.UnixMilli(next)) <= 0 {
 					select {
 					case <-ctx.Done():
 						return

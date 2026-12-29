@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -288,5 +289,40 @@ func TestInboxSettleSetting(t *testing.T) {
 	fresh, _, _ := setup(t)
 	if fresh.inboxSettle() != defaultInboxSettle {
 		t.Fatal("default")
+	}
+}
+
+type slowInbox struct{ *inboxDrive }
+
+func (d slowInbox) Children(ctx context.Context, folder string) ([]gdrive.File, error) {
+	time.Sleep(20 * time.Millisecond) // Drive answers
+	return d.inboxDrive.Children(ctx, folder)
+}
+
+// "Look now" pressed while the round looks too: the files are queued once.
+func TestInboxScannedTwiceAtOnce(t *testing.T) {
+	ctx := context.Background()
+	im, _, _ := setup(t)
+	dd := newInboxDrive()
+	im.drive = slowInbox{dd}
+	inbox, _ := im.drive.Folder(ctx, InboxFolder)
+	album := dd.add(inbox, "Band - Album", nil)
+	for n := range 3 {
+		dd.add(album, fmt.Sprintf("%02d.mp3", n+1), song(t, fmt.Sprintf("Song %d", n+1), "Album", 10*n))
+	}
+	var wg sync.WaitGroup
+	var queued atomic.Int64
+	for range 2 {
+		wg.Go(func() {
+			n, err := im.ScanInbox(ctx)
+			if err != nil {
+				t.Error(err)
+			}
+			queued.Add(int64(n))
+		})
+	}
+	wg.Wait()
+	if queued.Load() != 3 {
+		t.Errorf("%d files queued of 3", queued.Load())
 	}
 }

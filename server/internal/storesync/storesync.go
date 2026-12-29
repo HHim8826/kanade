@@ -90,6 +90,12 @@ func lastAt(raw json.RawMessage) int64 {
 	return v.At
 }
 
+// due says whether every has gone by since last, which may be ahead of now: the clock was, and was
+// set right.
+func due(now, last int64, every time.Duration) bool {
+	return now-last >= every.Milliseconds() || last > now
+}
+
 func (s *Syncer) round(ctx context.Context) {
 	stores, err := s.Set.Stores(ctx)
 	if err != nil {
@@ -101,7 +107,7 @@ func (s *Syncer) round(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if now-st.CheckedAt >= every(s.CheckEvery, 10*time.Minute).Milliseconds() {
+		if due(now, st.CheckedAt, every(s.CheckEvery, 10*time.Minute)) {
 			was := st.State
 			if checked, err := s.Set.Check(ctx, st.ID); err == nil && checked.State != was && was != "" {
 				s.Log.Info("storage location", "store", st.Name, "state", checked.State, "error", checked.Error)
@@ -109,7 +115,7 @@ func (s *Syncer) round(ctx context.Context) {
 		}
 		last := lastAt(st.Scan)
 		switch {
-		case st.Mode == storage.Source && st.AutoScan && last > 0 && now-last >= every(s.ScanEvery, 6*time.Hour).Milliseconds():
+		case st.Mode == storage.Source && st.AutoScan && last > 0 && due(now, last, every(s.ScanEvery, 6*time.Hour)):
 			res, err := s.Imp.ScanSource(ctx, s.Set, st.ID, false)
 			if err != nil && !errors.Is(err, importer.ErrScanning) && ctx.Err() == nil {
 				s.Log.Warn("source scan", "store", st.Name, "err", err)
@@ -117,7 +123,7 @@ func (s *Syncer) round(ctx context.Context) {
 				s.Log.Info("source scan", "store", st.Name, "new", res.New, "changed", res.Changed, "moved", res.Moved,
 					"gone", res.Gone, "back", res.Back, "held", res.Held)
 			}
-		case st.Mode == storage.Managed && now-max(last, st.CreatedAt) >= every(s.ReconcileEvery, 24*time.Hour).Milliseconds():
+		case st.Mode == storage.Managed && due(now, max(last, st.CreatedAt), every(s.ReconcileEvery, 24*time.Hour)):
 			if _, err := s.Reconcile(ctx, st.ID); err != nil && !errors.Is(err, ErrRunning) && ctx.Err() == nil {
 				s.Log.Warn("storage check", "store", st.Name, "err", err)
 			}

@@ -27,7 +27,8 @@ const (
 )
 
 // keep keeps what Bangumi said to a person asked at (ms), unless something asked, or saved, later
-// is kept; nor for a link undone or made again since.
+// is kept (not counting a time still to come: the clock was ahead then); nor for a link undone or made
+// again since.
 func (a *Accounts) keep(ctx context.Context, s *Session, at int64, said map[string]any) error {
 	tx, err := a.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -42,20 +43,27 @@ func (a *Accounts) keep(ctx context.Context, s *Session, at int64, said map[stri
 		if _, err := tx.ExecContext(ctx, `INSERT INTO bangumi_kept (user_id, key, data, read_at)
 			SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM bangumi_links WHERE user_id = ?1 AND linked_at = ?5)
 			ON CONFLICT (user_id, key) DO UPDATE SET data = excluded.data, read_at = excluded.read_at
-			WHERE excluded.read_at >= bangumi_kept.read_at`, s.user, key, string(data), at, s.linkedAt); err != nil {
+			WHERE excluded.read_at >= bangumi_kept.read_at OR bangumi_kept.read_at > ?6`, s.user, key, string(data), at, s.linkedAt, db.Now()+aheadMS); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-// recall reads what is kept under key into v, and says when it was asked (ms; 0: nothing kept).
+// aheadMS is how far ahead a time kept may be, for the clock being put right by a little.
+const aheadMS = 60_000
+
+// recall reads what is kept under key into v, and says when it was asked (ms; 0: nothing kept); what
+// was asked while the clock was ahead is too old to go by.
 func (a *Accounts) recall(ctx context.Context, user int64, key string, v any) int64 {
 	var data string
 	var at int64
 	if a.DB.QueryRowContext(ctx, `SELECT data, read_at FROM bangumi_kept WHERE user_id = ? AND key = ?`, user, key).Scan(&data, &at) != nil ||
 		json.Unmarshal([]byte(data), v) != nil {
 		return 0
+	}
+	if now := db.Now(); at > now+aheadMS {
+		at = now - tagsRecent.Milliseconds()
 	}
 	return at
 }

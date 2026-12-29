@@ -40,18 +40,18 @@ func statsRange(r *http.Request, loc *time.Location) (int64, int64, error) {
 	q := r.URL.Query()
 	from, to := int64(0), time.Now().Add(24*time.Hour).UnixMilli()
 	if v := q.Get("from"); v != "" {
-		d, err := time.ParseInLocation(time.DateOnly, v, loc)
+		d, err := time.Parse(time.DateOnly, v)
 		if err != nil {
 			return 0, 0, errors.New("from is YYYY-MM-DD")
 		}
-		from = d.UnixMilli()
+		from = library.DayStart(d.Year(), d.Month(), d.Day(), loc).UnixMilli()
 	}
 	if v := q.Get("to"); v != "" {
-		d, err := time.ParseInLocation(time.DateOnly, v, loc)
+		d, err := time.Parse(time.DateOnly, v)
 		if err != nil {
 			return 0, 0, errors.New("to is YYYY-MM-DD")
 		}
-		to = d.AddDate(0, 0, 1).UnixMilli()
+		to = library.DayStart(d.Year(), d.Month(), d.Day()+1, loc).UnixMilli()
 	}
 	if to <= from {
 		return 0, 0, errors.New("to is before from")
@@ -70,7 +70,7 @@ func (s *Server) statsDays(w http.ResponseWriter, r *http.Request) {
 	if err != nil || year < 1970 || year > 9999 {
 		year = time.Now().In(loc).Year()
 	}
-	from, to := time.Date(year, 1, 1, 0, 0, 0, 0, loc), time.Date(year+1, 1, 1, 0, 0, 0, 0, loc)
+	from, to := library.DayStart(year, 1, 1, loc), library.DayStart(year+1, 1, 1, loc)
 	days, err := s.lib.ListeningDays(r.Context(), loc, from.UnixMilli(), to.UnixMilli(), statsKind(r))
 	if err != nil {
 		s.internal(w, r, err)
@@ -111,11 +111,11 @@ func (s *Server) statsSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().In(loc)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	week := today.AddDate(0, 0, -((int(today.Weekday()) + 6) % 7))
-	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc)
-	year := time.Date(now.Year(), 1, 1, 0, 0, 0, 0, loc)
-	end := today.AddDate(0, 0, 1).UnixMilli()
+	today := library.DayStart(now.Year(), now.Month(), now.Day(), loc)
+	week := library.DayStart(now.Year(), now.Month(), now.Day()-(int(now.Weekday())+6)%7, loc)
+	month := library.DayStart(now.Year(), now.Month(), 1, loc)
+	year := library.DayStart(now.Year(), 1, 1, loc)
+	end := library.DayStart(now.Year(), now.Month(), now.Day()+1, loc).UnixMilli()
 	out := map[string]*library.Summary{}
 	for k, from := range map[string]time.Time{"today": today, "week": week, "month": month, "year": year} {
 		if out[k], err = s.lib.ListeningSummary(r.Context(), loc, from.UnixMilli(), end, statsKind(r)); err != nil {
