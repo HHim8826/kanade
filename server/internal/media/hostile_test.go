@@ -43,7 +43,7 @@ func TestHostileTags(t *testing.T) {
 		t.Error("an M4A without a song in it was read")
 	}
 	runtime.ReadMemStats(&b)
-	if used := b.TotalAlloc - a.TotalAlloc; used > 2*size {
+	if used := b.TotalAlloc - a.TotalAlloc; used > 6*size { // the race detector alone takes three times the size
 		t.Errorf("%d MB of boxes took %d MB", size>>20, used>>20)
 	}
 }
