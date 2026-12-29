@@ -102,11 +102,11 @@ DIR/
 | `lyrics` | 每首歌曲一份歌詞：來源（內嵌／LRC／手動）、是否有時間軸 |
 | `lyric_index` | 搜尋用的歌詞（每句正規化後一行，#319）：和歌詞一起寫；歌詞另外被改過、或正規化方式換了版本的，啟動後在背景重做 |
 | `aliases` | 歌手、專輯、歌曲的其他名稱，建入搜尋索引 |
-| `edit_groups`、`edits` | 修改紀錄：每個操作一組，逐欄記舊值與新值，供撤回 |
+| `edit_groups`、`edits` | 修改紀錄：每個操作一組，逐欄記舊值與新值，供撤回。做了什麼記成 `code` 與 `params`（D17，遷移 62；更早的沒有），`summary` 是繁體中文的同一句話 |
 | `sidecars` | 與專輯一起保存的 CUE、LOG：檔案位置、SHA-256、所屬專輯 |
 | `import_sources` | 轉換或分軌的來源檔（SHA-256＋大小）與由它產生的音檔，用於再次匯入時略過 |
 | `rss_sources`、`rss_items` | RSS 來源（網址、間隔、規則、自動下載、認證、輪詢狀態）與條目（GUID、下載連結、info hash、大小、做種數、對應的下載） |
-| `passkeys`、`oauth_states` | passkey（公開金鑰、名稱、最後使用）；OAuth 授權進行中的 state |
+| `passkeys`、`oauth_states` | passkey（公開金鑰、名稱、最後使用）；OAuth 授權進行中的 state，與開始時的語言（`locale`，D17） |
 | `uploads` | 客戶端上傳：群組、路徑、大小、已收到的位元組、SHA-256、狀態 |
 | `file_trash` | 移到垃圾桶（Drive、OneDrive 的回收筒，或資料夾與 bucket 的 `.kanade-trash`）的檔案，供撤回時找回；還沒移成功的在背景重試。記下它原本的大小、SHA-256 與最後確認的時間：移動時原位置已是別的檔案就不動它（#322） |
 | `stores` | 儲存位置（#99）：種類（`local`、`s3`、`onedrive`）、名稱、用途（`managed` 存放位置、`source` 只讀來源）、設定（JSON，不含祕密）、`secret`（金鑰、用戶端密碼與 refresh token）、上次檢查的狀態、錯誤與用量、來源是否自動匯入、上次掃描、來源匯入的專輯放進的分類（`category`，分類刪除時清空）。ID 是 AUTOINCREMENT，絕不重複使用 |
@@ -140,6 +140,8 @@ DIR/
 ## API（`/api/v1`，JSON，`Authorization: Bearer <token>`）
 
 以下是主要的端點；完整的路由在 `server/internal/api/server.go`。
+
+錯誤（D17）：`{"error": "英文句子", "reason": "代碼", "params": {…}, "detail": "外部的訊息"}`。`error` 一直都有；認得的錯誤另有 `reason` 與句子裡的值，用戶端依代碼用自己的語言說，不認得的代碼就顯示 `error`。存在資料庫裡、之後才讀出來的錯誤（匯入的檔案、下載、儲存位置、搬移、分析、備份、Bangumi 與 Discord 連結）旁邊有同樣形狀的 `error_is`（匯入的警告是 `warn_is`）。代碼與它認得的句子在 `server/internal/reason/table.go`。
 
 | 方法與路徑 | 用途 |
 |---|---|
@@ -205,7 +207,7 @@ DIR/
 | `GET`／`POST /organize/folders` | 沒有專輯的歌曲中，資料夾說明了專輯的（見下；每個資料夾有 `key` 與來源 `source`）；`{"folders": [{key, title, album_artist}]}` 依資料夾整理，一次可撤回 |
 | `GET`／`PATCH /artists/{id}` | 歌手：類型、別名、演唱的歌，以及配音演唱、作曲、作詞、編曲的歌（配音的歌帶 `as`：飾演的角色）、角色的聲優或聲優飾演的角色；改名（`name`，所有角色的原文與拆分決定一起改）、別名（`aliases`） |
 | `GET`／`POST /artists/splits` | 看起來是多位歌手的名稱（`proposals`，附建議的拆法）與已決定的（`decided`）；`{"items": [{"name", "parts"}]}` 決定怎麼拆（`parts: []` 保持完整、`null` 取消），一次是一筆可撤回的修改（D13） |
-| `GET /edits?limit&before`、`GET /edits/{id}`、`POST /edits/{id}/undo` | 修改紀錄、單筆明細、撤回（部分欄位保留時回傳 `conflicts`；全部無法撤回為 409） |
+| `GET /edits?limit&before`、`GET /edits/{id}`、`POST /edits/{id}/undo` | 修改紀錄（`summary`，以及 `code`、`params`；明細的舊值與新值若是一句話，另有 `old_is`、`new_is`）、單筆明細、撤回（部分欄位保留時回傳 `conflicts`；全部無法撤回為 409） |
 | `GET /drive/sync` | 同步狀態：上次變更檢查、上次完整對帳與結果、是否進行中、基準對帳是否未完成、收件匣上次檢查 |
 | `POST /drive/reconcile` | 在背景開始完整對帳（202；已在進行時 409） |
 | `POST /drive/inbox` | 立即檢查收件匣：`{"files": 排入匯入的數量, "waiting": 剛放進來、等下次的數量}` |

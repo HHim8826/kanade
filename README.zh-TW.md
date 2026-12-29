@@ -7,7 +7,7 @@
 
 # Kanade（奏）
 
-私人、自架的音樂庫：透過 BitTorrent 找到資源、選好檔案、下載、整理，存進你自己的 Google Drive（或伺服器上的資料夾或 NAS、Cloudflare R2 bucket、OneDrive），再從電腦或手機的瀏覽器播放（Android App 之後才做）。介面是繁體中文。
+私人、自架的音樂庫：透過 BitTorrent 找到資源、選好檔案、下載、整理，存進你自己的 Google Drive（或伺服器上的資料夾或 NAS、Cloudflare R2 bucket、OneDrive），再從電腦或手機的瀏覽器播放（Android App 之後才做）。介面有繁體中文、简体中文、English 和日本語。
 
 ![首頁：繼續播放、最近播放、未聽完的廣播劇](docs/images/home.webp)
 
@@ -20,7 +20,7 @@
 - **收藏**：我的最愛、歌單、依規則挑歌的智慧歌單（分類、歌手、作曲、播放次數、上次播放…）。這些都在「我的」頁，和書籤、播放記錄、聆聽統計（可以做成年度回顧圖卡）與 Bangumi 收藏放在一起；曲庫只放音樂本身。
 - **尋找**：搜尋把最符合的結果放在最上面，歌曲、歌手、專輯、作品分組列出，在任何頁面按 `/` 或 Ctrl+K 就能搜尋，並記住最近的搜尋；曲庫的專輯、歌曲、歌手可以就地排序和篩選。
 - **我的聆聽**：每天實際聽了多久的年度熱圖、任意期間的排行與趨勢，可匯出 CSV 或 JSON。
-- **你的網站**：用密碼或 passkey 登入；三種介面風格（經典、Material 3 Expressive，或光暈跟著封面變色的 Neural Expressive），三種配色，淺色、深色或跟隨系統；站名和圖示可以自訂（分頁、安裝的 App、登入頁和 Discord 狀態都跟著改），分頁標題也可以顯示正在播的歌和進度。單一個 Go 執行檔，以 1.5 GB 記憶體的 VPS 為準設計。
+- **你的網站**：用密碼或 passkey 登入；三種介面風格（經典、Material 3 Expressive，或光暈跟著封面變色的 Neural Expressive），三種配色，淺色、深色或跟隨系統，以及語言；站名和圖示可以自訂（分頁、安裝的 App、登入頁和 Discord 狀態都跟著改），分頁標題也可以顯示正在播的歌和進度。單一個 Go 執行檔，以 1.5 GB 記憶體的 VPS 為準設計。
 
 | | |
 |---|---|
@@ -62,8 +62,9 @@ curl -fsSL https://github.com/HHim8826/kanade/releases/latest/download/kanade.sh
 | `kanade-manager config` | 修改公開網址、監聽位址，以及前面的代理（Cloudflare，或同一台機器上的 Nginx、Caddy）：只相信這裡指定的代理所轉送的用戶端位址，登入節流依這個位址計算。 |
 | `kanade-manager backup` / `restore` | 備份放在 `data/backups/`；還原前會先備份目前的資料庫。伺服器每天也會把資料庫複製到 Google Drive 的 `Kanade/backups`，或在「設定 → 音樂存放 → 資料庫備份」選的儲存位置的 `backups` 資料夾。保留最近 14 份，以那個資料夾裡實際有的備份為準（資料夾裡的其他檔案不動），所以還原舊的資料庫後，之後做的備份也照樣輪替；備份存到某個儲存位置時，不能移除那個位置。要還原其中一份，下載到 `data/backups/` 再執行 `restore`。更新前自動做的備份保留最近 5 份。 |
 | `kanade-manager tools` | 之後再安裝 aria2 與 FFmpeg（安裝時跳過，或系統套件裡沒有時）。 |
+| `kanade-manager language [zh-Hant\|zh-Hans\|en\|ja]` | 腳本自己的語言。新安裝時用系統的語言，系統沒有指定（只有 `C`）時是繁體中文；任何指令加上 `--lang en` 只有那一次用別的語言。 |
 
-不詢問的安裝（自動化用）：`sudo env KANADE_YES=1 KANADE_PUBLIC_URL=https://music.example.com KANADE_TRUSTED_PROXY=cloudflare bash kanade.sh install`；其他設定（例如 `KANADE_INIT=systemd|openrc|sysv|none`）列在 `scripts/kanade.sh` 的開頭。
+不詢問的安裝（自動化用）：`sudo env KANADE_YES=1 KANADE_PUBLIC_URL=https://music.example.com KANADE_TRUSTED_PROXY=cloudflare bash kanade.sh install`；其他設定（例如 `KANADE_INIT=systemd|openrc|sysv|none`、`KANADE_LANG=en`）列在 `scripts/kanade.sh` 的開頭。
 
 **連線 Google Drive。** Kanade 用你自己在 Google Cloud 建立的 OAuth 用戶端存取 Drive；「設定 → 音樂存放」會一步步帶你建立，並顯示要登記的重新導向 URI。Google 只會把瀏覽器導回 https 網域（或 localhost）：網站在有 https 的網域後面（Cloudflare Tunnel、Caddy、Nginx）時會自動回到 Kanade；用 IP 位址連線時，Kanade 會登記 `http://localhost/oauth/google/callback`，你再把瀏覽器最後停住的網址貼回來。passkey 一定要 https，用純 http 時密碼也是明文傳送。
 
@@ -74,6 +75,8 @@ curl -fsSL https://github.com/HHim8826/kanade/releases/latest/download/kanade.sh
 **Bangumi。** 在 [bgm.tv/dev/app](https://bgm.tv/dev/app) 建立應用程式，回調地址填 `https://<你的網址>/oauth/bangumi/callback`，把 App ID 與 App Secret 填到「設定 → 連結的帳號」，再連結你的 Bangumi 帳號。只有在專輯的收藏對話框按下儲存，或綁定條目時勾選「綁定時加入我的 Bangumi 收藏」，Kanade 才會改動你的 Bangumi 收藏；播放和瀏覽都不會。
 
 每個服務的回調網址都不同（`/oauth/google/…`、`/oauth/discord/…`、`/oauth/bangumi/…`、`/oauth/onedrive/…`），設定頁會分別顯示，可以直接複製。
+
+**語言。** 每個瀏覽器各自選，在登入頁或「設定 → 外觀 → 語言」：繁體中文、简体中文、English、日本語，或跟隨瀏覽器。沒選過的瀏覽器是繁體中文。切換時不會重新載入頁面、不會中斷播放，正在輸入的內容也會留著。不翻譯的：你的曲庫本身（歌名、歌手、歌單、`inbox/重複` 這類資料夾名稱）、v0.4.0 以前的修改紀錄，以及 aria2、FFmpeg 或雲端服務傳回的技術訊息。某個語言缺少的文字會顯示繁體中文。
 
 **儲存位置。** 在「設定 → 音樂存放 → 儲存位置」新增：可以當「存放位置」（選為新匯入的位置後，新匯入的音樂存在這裡），也可以當「只讀來源」（原位匯入已經在那裡的收藏：Kanade 絕不寫入、移動或刪除裡面的任何檔案，在 Kanade 刪除歌曲時原檔也留在原處）。每種服務都由 Kanade 自己連線，不需要另外安裝任何東西。
 
@@ -96,7 +99,7 @@ curl -fsSL https://github.com/HHim8826/kanade/releases/latest/download/kanade.sh
 | `scripts/kanade.sh` | 安裝與管理腳本（`kanade-manager`） |
 | `.github/workflows/ci.yml` | 推送到 main 與 pull request 的 CI：gofmt、vet、開 race detector 的測試（含 aria2 與 FFmpeg）、網頁端檢查（`server/scripts/check-web.mjs`）、瀏覽器測試、shellcheck 與 actionlint |
 | `.github/workflows/release.yml` | 每個版本標籤先跑 CI，再建置並發佈 release |
-| `docs/` | 決策（D1–D16）、含 API 的現行後端設計、記錄每一版做了什麼與怎麼驗證的變更紀錄；`docs/images/` 是上面的封面與截圖 |
+| `docs/` | 決策（D1–D17）、含 API 的現行後端設計、記錄每一版做了什麼與怎麼驗證的變更紀錄；`docs/images/` 是上面的封面與截圖 |
 
 ## 建置與執行
 
