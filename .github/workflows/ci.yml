@@ -123,6 +123,9 @@ jobs:
       - name: what uninstalling removes
         run: bash scripts/uninstall_test.sh
 
+      - name: restoring when the database cannot be read
+        run: bash scripts/restore_test.sh
+
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: server/go.mod

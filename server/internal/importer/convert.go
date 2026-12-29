@@ -77,7 +77,7 @@ func (im *Importer) local(ctx context.Context, batchID int64, a *audioItem) erro
 	if a.driveID != "" {
 		p, err = im.fetchDrive(ctx, batchID, a.id, a.driveID, a.rel, a.driveSize)
 	} else {
-		p, err = im.fetchRef(ctx, batchID, a.id, a.ref, a.rel, a.driveSize, a.fetch)
+		p, err = im.fetchRef(ctx, batchID, a.id, a.ref, a.rel, a.driveSize, a.fetch, false)
 	}
 	if err != nil {
 		return err
@@ -194,17 +194,22 @@ func (im *Importer) splitCues(ctx context.Context, batchID int64) (later []int64
 
 // resolveCueFile finds the audio a CUE FILE line means: the named file; else the same name with
 // another extension (EAC writes .wav for what was saved as .flac); else, for a sheet with one FILE,
-// the only audio in its folder.
+// the only audio in its folder. A name too long for a file was cut when it was unpacked, uploaded or
+// downloaded, and is looked for as that too.
 func resolveCueFile(dir, name string, audio []audioItem, single bool) *audioItem {
-	want := path.Join(dir, strings.ReplaceAll(name, `\`, "/"))
-	stem := strings.TrimSuffix(want, path.Ext(want))
+	name = strings.ReplaceAll(name, `\`, "/")
+	wants, stems := map[string]bool{}, map[string]bool{}
+	for _, n := range []string{name, names.DistinctPath(name), names.DistinctPathIn(name, names.Downloaded)} {
+		want := path.Join(dir, n)
+		wants[want], stems[strings.TrimSuffix(want, path.Ext(want))] = true, true
+	}
 	var sameStem, inDir []*audioItem
 	for i := range audio {
 		a := &audio[i]
-		if a.rel == want {
+		if wants[a.rel] {
 			return a
 		}
-		if strings.TrimSuffix(a.rel, path.Ext(a.rel)) == stem {
+		if stems[strings.TrimSuffix(a.rel, path.Ext(a.rel))] {
 			sameStem = append(sameStem, a)
 		}
 		if path.Dir(a.rel) == dir {

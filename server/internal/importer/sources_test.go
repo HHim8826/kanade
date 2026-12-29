@@ -556,3 +556,84 @@ func TestSourceHeldBySongs(t *testing.T) {
 		t.Fatalf("not all there: %+v, %d missing, %d listed", res, missing(), listed())
 	}
 }
+
+// A source's batch canceled leaves all its files for the next scan, or, cut short (the page closed),
+// is not canceled at all; and files left queued by a batch that ended are found again too.
+func TestCancelSourceCutShort(t *testing.T) {
+	ctx := context.Background()
+	im, _, _ := setup(t)
+	set := withStores(t, im)
+	src := t.TempDir()
+	const files = 60
+	for i := range files {
+		dir := filepath.Join(src, fmt.Sprintf("Album %d", i/10))
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("%02d.mp3", i%10)), fmt.Appendf(nil, "not really music %d", i), 0o644)
+	}
+	st := addFolder(t, set, src, storage.Source)
+	scan := func(want int) int64 {
+		t.Helper()
+		res, err := im.ScanSource(ctx, set, st.ID, true)
+		if err != nil || res.New != want {
+			t.Fatalf("scan: %+v %v, want %d new", res, err, want)
+		}
+		return res.Batch
+	}
+	queued := func() (n int) {
+		im.db.QueryRow(`SELECT count(*) FROM source_files WHERE state = 'queued'`).Scan(&n)
+		return
+	}
+	batch := scan(files)
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := im.Cancel(gone, batch); err == nil || queued() != files {
+		t.Fatalf("a request that is gone: %v, %d files queued", err, queued())
+	}
+	scan(0) // still in review
+	if err := im.Cancel(ctx, batch); err != nil || queued() != 0 {
+		t.Fatalf("cancel: %v, %d files queued", err, queued())
+	}
+	batch = scan(files)
+	// As a stop between a batch's end and its files' left them, one canceled and one done.
+	if _, err := im.db.Exec(`UPDATE import_batches SET state = 'canceled' WHERE id = ?`, batch); err != nil {
+		t.Fatal(err)
+	}
+	batch = scan(files)
+	im.db.Exec(`UPDATE import_batches SET state = 'done' WHERE id = ?`, batch)
+	im.db.Exec(`UPDATE import_items SET state = CASE WHEN id % 2 = 0 THEN 'excluded' ELSE 'failed' END WHERE batch_id = ?`, batch)
+	scan(0)
+	var ignored, failed int
+	im.db.QueryRow(`SELECT sum(state = 'ignored'), sum(state = 'failed') FROM source_files`).Scan(&ignored, &failed)
+	if ignored != files/2 || failed != files/2 {
+		t.Fatalf("%d ignored and %d failed of %d", ignored, failed, files)
+	}
+}
+
+// What the import asks for each song is read along an index: a batch of tens of thousands would take
+// hours otherwise.
+func TestImportQueriesIndexed(t *testing.T) {
+	im, _, _ := setup(t)
+	for query, index := range map[string]string{
+		`SELECT i.id` + nextAudio: "import_items_batch",
+		`SELECT i.id` + nextOther: "import_items_later",
+		groupAlbumQuery:           "import_items_group",
+		folderQuery:               "import_items_folder",
+	} {
+		args := []any{1, "a/", "a0", RoleAudio}[:strings.Count(query, "?")]
+		rows, err := im.db.Query(`EXPLAIN QUERY PLAN `+query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := ""
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			rows.Scan(&id, &parent, &unused, &detail)
+			plan += detail + "\n"
+		}
+		rows.Close()
+		if !strings.Contains(plan, index) || strings.Contains(plan, "SCAN i") || strings.Contains(plan, "TEMP B-TREE") {
+			t.Errorf("not along %s:\n%s%s", index, query, plan)
+		}
+	}
+}

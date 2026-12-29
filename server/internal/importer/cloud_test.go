@@ -522,3 +522,97 @@ func webpOf(w, h int) []byte {
 	out = binary.LittleEndian.AppendUint32(out, 5)
 	return append(out, chunk...)
 }
+
+// albumsInCloud is a cloud source of albums, each a song of 48 to 128 KB and pictures of 20 KB.
+func albumsInCloud(t *testing.T, albums int, pictures ...string) (*Importer, *storage.Set, *storage.Store) {
+	t.Helper()
+	im, _, _ := setup(t)
+	set := withStores(t, im)
+	fake := storagetest.NewS3(t)
+	for a := range albums {
+		p := filepath.Join(t.TempDir(), "song.mp3")
+		taggedMP3(t, p, map[string]string{"TIT2": fmt.Sprintf("Song %d", a), "TPE1": "Band", "TALB": fmt.Sprintf("Album %02d", a), "TRCK": "1"})
+		b, _ := os.ReadFile(p)
+		fake.Put(fmt.Sprintf("music/Album %02d/01.mp3", a), append(b, make([]byte, a%5*20<<10)...))
+		for n, name := range pictures {
+			fake.Put(fmt.Sprintf("music/Album %02d/%s.jpg", a, name), append(append(append([]byte{}, jpeg...), make([]byte, 20<<10)...), byte(a), byte(n)))
+		}
+	}
+	cfg, _ := json.Marshal(storage.S3Config{Endpoint: fake.URL, Bucket: fake.Bucket, Prefix: "music"})
+	sec, _ := json.Marshal(storage.S3Secret{AccessKey: fake.AccessKey, SecretKey: fake.SecretKey})
+	st, err := set.Add(context.Background(), storage.NewStore{Kind: storage.KindS3, Name: "R2", Mode: storage.Source, Config: cfg, Secret: sec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	im.Budget = &staging.Budget{Limit: 1 << 20}
+	im.Budget.Use(staging.OnDisk(im.WorkCommitted))
+	return im, set, st
+}
+
+// The pictures fetched beside a cloud source's songs go as their folders are done with: those of many
+// albums, more than staging holds, leave room for each other.
+func TestCloudPicturesLeaveStaging(t *testing.T) {
+	im, set, st := albumsInCloud(t, 25, "cover", "back", "disc", "inside") // 2 MB of pictures, in 1 MB
+	res, err := im.ScanSource(context.Background(), set, st.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := ""
+	for _, it := range runUntilDone(t, im, res.Batch).Items {
+		if it.State != StatePublished && filepath.Ext(it.RelPath) == ".mp3" { // the pictures are not real ones
+			t.Errorf("%s: %s %s", it.RelPath, it.State, it.Error)
+		}
+		if it.RelPath < last {
+			t.Errorf("%s comes after %s: not by their paths", it.RelPath, last)
+		}
+		last = it.RelPath
+	}
+	var bare int
+	im.db.QueryRow(`SELECT count(*) FROM albums WHERE cover_id IS NULL`).Scan(&bare)
+	if bare > 0 {
+		t.Errorf("%d albums have no cover, though each has a cover.jpg", bare)
+	}
+}
+
+// While others hold staging (a download's round), a cloud source's songs wait in the queue, and the
+// files of another batch go before them: the download may wait for just those.
+func TestCloudSongsWaitForStaging(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	im, set, st := albumsInCloud(t, 3)
+	release, err := im.Budget.Hold(ctx, 1<<20-1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := im.ScanSource(ctx, set, st.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	copyFixture(t, "tone-cbr.mp3", filepath.Join(src, "one.mp3"))
+	other, _, err := im.CreateBatch(ctx, "local", "", src, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runUntilDone(t, im, other)
+	v, _ := im.Batch(ctx, res.Batch)
+	waiting := 0
+	for _, it := range v.Items {
+		if it.State != "pending" {
+			t.Errorf("%s: %s %s", it.RelPath, it.State, it.Error)
+		}
+		if strings.HasPrefix(it.Error, "waiting for staging space") {
+			waiting++
+		}
+	}
+	if waiting != 1 {
+		t.Errorf("%d songs say what they wait for", waiting)
+	}
+	release()
+	clear(im.passed) // now rather than in a while
+	for _, it := range runUntilDone(t, im, res.Batch).Items {
+		if it.State != StatePublished || it.Error != "" {
+			t.Errorf("with room: %s: %s %q", it.RelPath, it.State, it.Error)
+		}
+	}
+}

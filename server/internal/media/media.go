@@ -183,6 +183,9 @@ func (info *Info) setPicture(p Picture) {
 	}
 }
 
+// maxCredit is the most text, in bytes, taken for a song's composers, lyricists or arrangers.
+const maxCredit = 4 << 10
+
 // applyField maps a Vorbis-style field name onto Tags. ID3 and MP4 fields are translated
 // to these names before calling it.
 func (t *Tags) applyField(key, value string) {
@@ -195,9 +198,11 @@ func (t *Tags) applyField(key, value string) {
 			*dst = value
 		}
 	}
-	// A credit can be given more than once (two composers): each value is kept.
+	// A credit can be given more than once (two composers): each value is kept, up to more than any
+	// song has (a file of a few hundred KB can name tens of thousands).
 	add := func(dst *string) {
 		switch {
+		case len(*dst)+len(value) > maxCredit:
 		case *dst == "":
 			*dst = value
 		case !slices.Contains(strings.Split(*dst, "、"), value):

@@ -14,6 +14,8 @@ const (
 	longest = 255
 	// extMax is the longest ending taken for an extension, kept when a name is cut.
 	extMax = 16
+	// Downloaded is the longest name of a file of a torrent: aria2 adds an ending of its own to it.
+	Downloaded = 240
 )
 
 func split(name string) (base, ext string) {

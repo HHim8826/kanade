@@ -224,9 +224,10 @@ func (l *Local) sweep(r *os.Root) {
 	}
 }
 
-// checkKey refuses keys that are not a plain path below the root.
+// checkKey refuses keys that are not a plain path below the root. A backslash is a character of a name
+// like others here (os.Root keeps the rest below the root anyway).
 func checkKey(key string) error {
-	if key == "" || strings.Contains(key, "\\") || !filepath.IsLocal(filepath.FromSlash(key)) {
+	if key == "" || !filepath.IsLocal(filepath.FromSlash(key)) {
 		return fmt.Errorf("bad file key %q", key)
 	}
 	return nil

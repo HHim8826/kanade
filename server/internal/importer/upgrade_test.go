@@ -74,7 +74,10 @@ func toVersion22(t *testing.T, d *sql.DB) {
 		}
 	}
 	exec(`PRAGMA foreign_keys = OFF`)
-	exec(`DROP TRIGGER lyric_index_stale`) // migration 59's: tables go one at a time
+	exec(`DROP TRIGGER lyric_index_stale`)                              // migration 59's: tables go one at a time
+	for _, index := range []string{"ref", "later", "group", "folder"} { // migration 61's: so do columns
+		exec(`DROP INDEX import_items_` + index)
+	}
 	// Folded into credits by migration 49: back as it was, from the credits that came of it.
 	exec(`CREATE TABLE track_artists (
 		track_id  INTEGER NOT NULL REFERENCES tracks (id) ON DELETE CASCADE,

@@ -94,6 +94,7 @@ type Importer struct {
 	stopItem     map[int64]func()         // source -> stops the file of it being imported
 	analyzing    int64                    // the batch being analyzed
 	stopAnalysis func()                   // stops that
+	passed       map[int64]time.Time      // batches that wait for staging space -> when to look again (Run's own)
 	// finishing counts batches marked done whose clearing up (batchDone) has not ended: counted
 	// before the batch looks done, so whoever sees it done can wait for what it leaves to go.
 	finishing atomic.Int64
@@ -188,7 +189,7 @@ func (im *Importer) destination(ctx context.Context, assetID int64) (storage.Des
 func New(d *sql.DB, lib *library.Store, drive Drive, stagingDir string, log *slog.Logger) *Importer {
 	return &Importer{db: d, lib: lib, drive: drive, staging: stagingDir, log: log,
 		wake: make(chan struct{}, 1), progress: map[int64][2]int64{}, covers: map[coverKey]int64{}, folderAlbums: map[coverKey]int64{}, albumArtists: map[string]string{},
-		driveDirs: map[string][]gdrive.File{}, scanning: map[int64]bool{},
+		driveDirs: map[string][]gdrive.File{}, scanning: map[int64]bool{}, passed: map[int64]time.Time{},
 		removing: map[int64]bool{}, stopItem: map[int64]func(){}}
 }
 
@@ -750,15 +751,36 @@ type item struct {
 // audio, so they can join the album it made. Files still to be converted or cut (later) wait for the
 // next analysis, and those with them.
 func (im *Importer) next(ctx context.Context) (*item, error) {
+	for _, batch := range im.batchIDs(ctx, `SELECT id FROM import_batches WHERE state = ? ORDER BY id`, BatchRunning) {
+		if again, ok := im.passed[batch]; ok {
+			if time.Now().Before(again) {
+				continue
+			}
+			delete(im.passed, batch)
+		}
+		for _, which := range []string{nextAudio, nextOther} {
+			if it, err := im.nextOf(ctx, batch, which); it != nil || err != nil {
+				return it, err
+			}
+		}
+	}
+	return nil, nil
+}
+
+// What next takes, in the order of IDs: read along an index (import_items_batch, import_items_later),
+// as it is asked for each song of a batch that may have tens of thousands.
+const (
+	nextFrom  = ` FROM import_items i JOIN import_batches b ON b.id = i.batch_id WHERE i.batch_id = ? AND i.state = 'pending' AND i.later = 0 AND i.role`
+	nextAudio = nextFrom + ` = '` + RoleAudio + `' ORDER BY i.id LIMIT 1`
+	nextOther = nextFrom + ` IN ('` + RoleSidecar + `', '` + RoleImage + `') AND NOT EXISTS (SELECT 1 FROM import_items l
+		WHERE l.batch_id = i.batch_id AND l.state = 'pending' AND l.later = 1) ORDER BY i.id LIMIT 1`
+)
+
+func (im *Importer) nextOf(ctx context.Context, batch int64, which string) (*item, error) {
 	var it item
 	var plan string
 	err := im.db.QueryRowContext(ctx, `SELECT i.id, i.batch_id, i.local_path, i.rel_path, b.kind, i.role, coalesce(i.plan, ''), i.temp,
-		i.source_path, i.source_kind, i.source_sha256, i.source_size, i.source_piece, i.source_cut, i.drive_id, i.drive_parent, i.sha256, i.drive_size, i.ref, i.fetch
-		FROM import_items i JOIN import_batches b ON b.id = i.batch_id
-		WHERE i.state = 'pending' AND b.state = ?2 AND i.role IN (?1, ?3, ?4) AND i.later = 0
-		AND (i.role = ?1 OR NOT EXISTS (SELECT 1 FROM import_items l WHERE l.batch_id = i.batch_id AND l.state = 'pending' AND l.later = 1))
-		ORDER BY i.batch_id, i.role != ?1, i.id LIMIT 1`,
-		RoleAudio, BatchRunning, RoleSidecar, RoleImage).
+		i.source_path, i.source_kind, i.source_sha256, i.source_size, i.source_piece, i.source_cut, i.drive_id, i.drive_parent, i.sha256, i.drive_size, i.ref, i.fetch`+which, batch).
 		Scan(&it.id, &it.batchID, &it.path, &it.rel, &it.kind, &it.role, &plan, &it.temp,
 			&it.sourcePath, &it.sourceKind, &it.sourceSHA, &it.sourceSize, &it.sourcePiece, &it.sourceCut, &it.driveID, &it.driveParent, &it.sha, &it.driveSize, &it.ref, &it.fetch)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -783,6 +805,16 @@ type outcome struct {
 	assetID, trackID, entry int64
 }
 
+// waitsForRoom is a cloud source's song there is no staging space for while others hold it: a download's
+// round, for hours at times, which may wait for the import of its own files. The song stays queued, and
+// its batch is passed over for a while (roomAgain): failing, all of a large batch would within seconds.
+type waitsForRoom struct{ err error }
+
+func (e *waitsForRoom) Error() string { return "waiting for staging space: " + e.err.Error() }
+func (e *waitsForRoom) Unwrap() error { return e.err }
+
+const roomAgain = 15 * time.Second
+
 func (im *Importer) handle(ctx context.Context, it *item) {
 	ictx, done, removed := im.itemContext(ctx, it)
 	defer done()
@@ -793,6 +825,12 @@ func (im *Importer) handle(ctx context.Context, it *item) {
 	}
 	if ctx.Err() != nil {
 		return // shutting down: the item stays resumable
+	}
+	var waits *waitsForRoom
+	if !removed && ictx.Err() == nil && errors.As(err, &waits) {
+		im.db.ExecContext(ctx, `UPDATE import_items SET error = ?, updated_at = ? WHERE id = ?`, waits.Error(), db.Now(), it.id)
+		im.passed[it.batchID] = time.Now().Add(roomAgain)
+		return
 	}
 	if removed || ictx.Err() != nil || errors.Is(err, library.ErrStoreGone) { // its source was removed (RemoveSource)
 		out, err = outcome{state: StateExcluded, msg: library.ErrStoreGone.Error()}, nil
@@ -834,6 +872,7 @@ func (im *Importer) handle(ctx context.Context, it *item) {
 	}
 	if it.ref != "" {
 		im.noteSource(ctx, it, out)
+		im.letBesideGo(ctx, it)
 	}
 	if saved(out.state) { // only what is safely in the library; everything else stays for a retry or a decision (review #1)
 		switch {
@@ -1028,7 +1067,9 @@ func (im *Importer) batchDone(ctx context.Context, batchID int64) {
 	im.mu.Unlock()
 	im.forgetCovers(batchID)
 	if kind == "source" {
-		im.settleSource(ctx, batchID, false)
+		if err := settleSource(ctx, im.db, batchID, false); err != nil { // the next scan does (settleLeft)
+			im.log.Warn("settle a source's files", "batch", batchID, "err", err)
+		}
 	}
 	if kind == "inbox" {
 		if err := im.tidyInbox(ctx, batchID); err != nil {
@@ -1063,7 +1104,10 @@ func (im *Importer) process(ctx context.Context, it *item) (outcome, error) {
 		return im.processImage(ctx, it) // a picture is read where it is (#134)
 	}
 	if it.ref != "" && it.path == "" { // in a cloud source: fetched now
-		p, err := im.fetchRef(ctx, it.batchID, it.id, it.ref, it.rel, it.driveSize, it.fetch)
+		p, err := im.fetchRef(ctx, it.batchID, it.id, it.ref, it.rel, it.driveSize, it.fetch, true)
+		if err != nil && noRoom(err) && im.mayFit(it.driveSize) {
+			return outcome{}, &waitsForRoom{err}
+		}
 		if err != nil {
 			return outcome{}, fmt.Errorf("cannot fetch it: %w", err)
 		}
@@ -1146,7 +1190,7 @@ func (im *Importer) process(ctx context.Context, it *item) (outcome, error) {
 	} else if asset.State != library.AssetVerified {
 		im.setState(ctx, it.id, StateUploading)
 		if err := im.keep(ctx, asset.ID, storage.PutFile{
-			Path: it.path, Dir: libraryDir(in), Name: filepath.Base(it.path), MIME: mimeOf(info),
+			Path: it.path, Dir: libraryDir(in), Name: unsafeChars.Replace(filepath.Base(it.path)), MIME: mimeOf(info),
 			Size: st.Size(), SHA256: out.sha,
 			Progress: func(sent, total int64) {
 				im.mu.Lock()
@@ -1229,7 +1273,7 @@ var (
 	discDir     = regexp.MustCompile(`(?i)^(?:disc|disk|cd)\s*0*(\d{1,2})$`)
 	leadingNum  = regexp.MustCompile(`^(\d{1,3})(?:[\s._\-]+|$)`)
 	trailingNum = regexp.MustCompile(`^[A-Za-z]{1,12}[\s._\-]*0*(\d{1,3})$`) // "DUE01", "tri14", "Track 05"
-	unsafeChars = strings.NewReplacer("/", "／", "\x00", "")
+	unsafeChars = strings.NewReplacer("/", "／", "\\", "＼", "\x00", "")
 )
 
 // Folder names as album names: downloads put the release date in front and format notes behind

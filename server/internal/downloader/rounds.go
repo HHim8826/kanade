@@ -32,7 +32,7 @@ func companion(f FileView) bool {
 // where other systems count characters. aria2 adds its own ending to some (.aria2__temp).
 const (
 	nameMax      = 255
-	nameMaxAria2 = 240
+	nameMaxAria2 = names.Downloaded
 )
 
 // cutNames gives the files with names too long shorter ones, those of a song and its lyrics or CUE

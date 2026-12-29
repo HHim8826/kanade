@@ -749,6 +749,11 @@ func settle(plans []planned) {
 	}
 }
 
+// groupAlbumQuery reads along the index import_items_group: it is asked for each song of a batch.
+const groupAlbumQuery = `SELECT e.album_id FROM import_items i JOIN album_entries e ON e.id = i.entry_id
+	WHERE i.batch_id = ? AND CASE WHEN json_valid(i.plan) THEN json_extract(i.plan, '$.group') END = ? AND i.entry_id IS NOT NULL
+	AND i.role = '` + RoleAudio + `' ORDER BY i.id LIMIT 1`
+
 // groupAlbum is the album an earlier file of the same group went to, so the whole group lands in
 // one album whatever its files' own tags say.
 func (im *Importer) groupAlbum(ctx context.Context, batchID int64, group string) int64 {
@@ -756,8 +761,7 @@ func (im *Importer) groupAlbum(ctx context.Context, batchID int64, group string)
 		return 0
 	}
 	var id int64
-	err := im.db.QueryRowContext(ctx, `SELECT e.album_id FROM import_items i JOIN album_entries e ON e.id = i.entry_id
-		WHERE i.batch_id = ? AND i.role = ? AND json_extract(i.plan, '$.group') = ? ORDER BY i.id LIMIT 1`, batchID, RoleAudio, group).Scan(&id)
+	err := im.db.QueryRowContext(ctx, groupAlbumQuery, batchID, group).Scan(&id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		im.log.Warn("group album", "batch", batchID, "group", group, "err", err)
 	}

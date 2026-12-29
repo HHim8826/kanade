@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -168,6 +169,9 @@ func (im *Importer) ScanSource(ctx context.Context, stores SourceStores, id int6
 		return res, err
 	}
 	res.Files = len(walked)
+	if err := im.settleLeft(ctx, st); err != nil {
+		return res, err
+	}
 	rows, err := im.sourceRows(ctx, id)
 	if err != nil {
 		return res, err
@@ -339,6 +343,9 @@ func (im *Importer) ScanSource(ctx context.Context, stores SourceStores, id int6
 	for _, o := range queue {
 		res.Bytes += o.Size
 	}
+	// By their paths, as they are imported: an album's songs after each other, a folder's pictures
+	// in staging only while its songs are (letBesideGo).
+	slices.SortFunc(queue, func(a, b storage.Object) int { return strings.Compare(a.Path, b.Path) })
 	res.Batch, err = im.queueSource(ctx, st, root, queue, beside, preview)
 	return res, err
 }
@@ -643,42 +650,79 @@ func (im *Importer) RemoveSource(ctx context.Context, id int64, prefix string, r
 // files unknown, for the next scan to find again; one imported remembers the files left out of it
 // as let go of (as songs deleted from the library: not imported again until they change). A file
 // queued again by a later scan is that one's.
-func (im *Importer) settleSource(ctx context.Context, batchID int64, canceled bool) {
-	rows, err := im.db.QueryContext(ctx, `SELECT ref, state FROM import_items WHERE batch_id = ? AND ref != ''`, batchID)
-	if err != nil {
-		im.log.Warn("settle a source's files", "batch", batchID, "err", err)
-		return
-	}
-	type file struct{ ref, state string }
-	var files []file
-	for rows.Next() {
-		var f file
-		if rows.Scan(&f.ref, &f.state) == nil {
-			files = append(files, f)
+func settleSource(ctx context.Context, q execer, batchID int64, canceled bool) error {
+	var ref string
+	if err := q.QueryRowContext(ctx, `SELECT ref FROM import_items WHERE batch_id = ? AND ref != '' LIMIT 1`, batchID).Scan(&ref); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
 		}
+		return err
 	}
-	rows.Close()
-	became := map[string]string{StateExcluded: "ignored", StateSkipped: "skipped", StateFailed: "failed", StateDiscarded: "failed",
-		StatePublished: "imported", StateDuplicate: "imported"}
-	for _, f := range files {
-		_, store, key, ok := storage.Parse(f.ref)
-		state := became[f.state]
-		if !ok || (state == "" && !canceled) {
+	kind, store, _, ok := storage.Parse(ref) // a batch is of one source
+	if !ok {
+		return nil
+	}
+	const its = `FROM import_items i WHERE i.ref = ?2 || source_files.key AND i.batch_id = ?3`
+	const which = ` WHERE store_id = ?1 AND state = 'queued' AND NOT EXISTS (SELECT 1 FROM import_items o JOIN import_batches b ON b.id = o.batch_id
+		WHERE o.ref = ?2 || source_files.key AND o.batch_id != ?3 AND b.state NOT IN (?4, ?5)) AND EXISTS (SELECT 1 ` + its
+	args := []any{store, storage.Ref(kind, store, ""), batchID, BatchDone, BatchCanceled}
+	if canceled {
+		_, err := q.ExecContext(ctx, `DELETE FROM source_files`+which+`)`, args...)
+		return err
+	}
+	const became = ` AND i.state IN ('` + StateExcluded + `', '` + StateSkipped + `', '` + StateFailed + `', '` + StateDiscarded + `', '` +
+		StatePublished + `', '` + StateDuplicate + `')`
+	_, err := q.ExecContext(ctx, `UPDATE source_files SET state = (SELECT CASE i.state WHEN '`+StateExcluded+`' THEN 'ignored'
+		WHEN '`+StateSkipped+`' THEN 'skipped' WHEN '`+StateFailed+`' THEN 'failed' WHEN '`+StateDiscarded+`' THEN 'failed' ELSE 'imported' END
+		`+its+became+` ORDER BY i.id LIMIT 1)`+which+became+`)`, args...)
+	return err
+}
+
+// settleLeft settles a source's files still queued though the batches they were in have ended (a stop
+// came between the two, or the write failed): queued for ever, no scan would take them up again.
+func (im *Importer) settleLeft(ctx context.Context, st *storage.Store) error {
+	rows, err := im.db.QueryContext(ctx, `SELECT DISTINCT coalesce((SELECT max(i.batch_id) FROM import_items i WHERE i.ref = ?2 || f.key), 0)
+		FROM source_files f WHERE f.store_id = ?1 AND f.state = 'queued' AND NOT EXISTS (SELECT 1 FROM import_items i
+		JOIN import_batches b ON b.id = i.batch_id WHERE i.ref = ?2 || f.key AND b.state NOT IN (?3, ?4)) ORDER BY 1 DESC`,
+		st.ID, storage.Ref(st.Kind, st.ID, ""), BatchDone, BatchCanceled)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ended []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ended = append(ended, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ended {
+		if id == 0 { // its batch is not there any more
+			if _, err := im.db.ExecContext(ctx, `DELETE FROM source_files WHERE store_id = ?1 AND state = 'queued'
+				AND NOT EXISTS (SELECT 1 FROM import_items i WHERE i.ref = ?2 || source_files.key)`, st.ID, storage.Ref(st.Kind, st.ID, "")); err != nil {
+				return err
+			}
 			continue
 		}
-		mine := ` AND state = 'queued' AND NOT EXISTS (SELECT 1 FROM import_items i JOIN import_batches b ON b.id = i.batch_id
-			WHERE i.ref = ? AND i.batch_id != ? AND b.state NOT IN (?, ?))`
-		args := []any{store, key, f.ref, batchID, BatchDone, BatchCanceled}
-		var err error
-		if canceled {
-			_, err = im.db.ExecContext(ctx, `DELETE FROM source_files WHERE store_id = ? AND key = ?`+mine, args...)
-		} else {
-			_, err = im.db.ExecContext(ctx, `UPDATE source_files SET state = ? WHERE store_id = ? AND key = ?`+mine, append([]any{state}, args...)...)
+		var state string
+		if err := im.db.QueryRowContext(ctx, `SELECT state FROM import_batches WHERE id = ?`, id).Scan(&state); err != nil {
+			return err
 		}
-		if err != nil {
-			im.log.Warn("settle a source's file", "ref", f.ref, "err", err)
+		if err := settleSource(ctx, im.db, id, state == BatchCanceled); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+// execer is the database, or a transaction on it.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // ForgetSource leaves a source's file the library let go of out of the scans until it changes.

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"iter"
 	"strings"
 )
 
@@ -14,34 +15,34 @@ type box struct {
 	body []byte
 }
 
-// boxes splits a byte slice into its child boxes.
-func boxes(b []byte) []box {
-	var out []box
-	for len(b) >= 8 {
-		size := int64(binary.BigEndian.Uint32(b))
-		typ := string(b[4:8])
-		hdr := int64(8)
-		switch size {
-		case 0:
-			size = int64(len(b))
-		case 1:
-			if len(b) < 16 {
-				return out
+// boxes goes through the child boxes in a byte slice. They are not listed: a file can have millions
+// of empty ones.
+func boxes(b []byte) iter.Seq[box] {
+	return func(yield func(box) bool) {
+		for len(b) >= 8 {
+			size := int64(binary.BigEndian.Uint32(b))
+			typ := string(b[4:8])
+			hdr := int64(8)
+			switch size {
+			case 0:
+				size = int64(len(b))
+			case 1:
+				if len(b) < 16 {
+					return
+				}
+				size = int64(binary.BigEndian.Uint64(b[8:]))
+				hdr = 16
 			}
-			size = int64(binary.BigEndian.Uint64(b[8:]))
-			hdr = 16
+			if size < hdr || size > int64(len(b)) || !yield(box{typ: typ, body: b[hdr:size]}) {
+				return
+			}
+			b = b[size:]
 		}
-		if size < hdr || size > int64(len(b)) {
-			return out
-		}
-		out = append(out, box{typ: typ, body: b[hdr:size]})
-		b = b[size:]
 	}
-	return out
 }
 
 func child(b []byte, typ string) []byte {
-	for _, bx := range boxes(b) {
+	for bx := range boxes(b) {
 		if bx.typ == typ {
 			return bx.body
 		}
@@ -86,7 +87,7 @@ func probeMP4(r io.ReaderAt, size int64, info *Info) error {
 		return errors.New("mp4: no moov box")
 	}
 
-	for _, trak := range boxes(moov) {
+	for trak := range boxes(moov) {
 		if trak.typ != "trak" {
 			continue
 		}
@@ -103,11 +104,13 @@ func probeMP4(r io.ReaderAt, size int64, info *Info) error {
 		if len(stsd) < 8 {
 			continue
 		}
-		entries := boxes(stsd[8:])
-		if len(entries) == 0 {
+		var e box
+		for e = range boxes(stsd[8:]) {
+			break
+		}
+		if e.typ == "" {
 			continue
 		}
-		e := entries[0]
 		switch e.typ {
 		case "mp4a":
 			info.Codec = "aac"
@@ -165,7 +168,7 @@ var ilstNames = map[string]string{
 }
 
 func parseIlst(ilst []byte, info *Info) {
-	for _, item := range boxes(ilst) {
+	for item := range boxes(ilst) {
 		data := child(item.body, "data")
 		if len(data) < 8 {
 			continue

@@ -105,8 +105,11 @@ func (im *Importer) files() (Files, bool) {
 	return f, ok
 }
 
-// fetchRef fetches a cloud source's file to staging and records the copy as the item's local file.
-func (im *Importer) fetchRef(ctx context.Context, batchID, itemID int64, ref, rel string, size int64, raw string) (string, error) {
+// fetchRef fetches a cloud source's file to staging and records the copy as the item's local file, with
+// what is beside it: staging space for all of it is held first. whole says that without it nothing is
+// fetched (the caller waits for room, noRoom); else, or when it is more than staging may ever have,
+// the file is fetched alone.
+func (im *Importer) fetchRef(ctx context.Context, batchID, itemID int64, ref, rel string, size int64, raw string, whole bool) (string, error) {
 	files, ok := im.files()
 	if !ok {
 		return "", errors.New("storage locations are not available")
@@ -120,7 +123,22 @@ func (im *Importer) fetchRef(ctx context.Context, batchID, itemID int64, ref, re
 	if fi.Version != "" && (o.Version != fi.Version || o.Size != size) {
 		im.log.Info("source: file changed since the scan; fetching it as it is now", "ref", ref)
 	}
-	release, err := im.hold(ctx, o.Size)
+	var beside []extra
+	need := o.Size
+	for _, x := range fi.With {
+		if st, err := os.Stat(im.workPath(batchID, x.Path)); err == nil && st.Size() == x.Size {
+			continue // fetched with another song of the folder
+		}
+		if strings.EqualFold(path.Ext(x.Path), ".lrc") && x.Size > maxLrcFile {
+			continue // recorded before the limit
+		}
+		beside = append(beside, x)
+		need += x.Size
+	}
+	release, err := im.hold(ctx, need)
+	if err != nil && len(beside) > 0 && noRoom(err) && (!whole || !im.mayFit(need)) {
+		release, err = im.hold(ctx, o.Size)
+	}
 	if err != nil {
 		return "", fmt.Errorf("not enough staging space to fetch it: %w", err)
 	}
@@ -138,14 +156,8 @@ func (im *Importer) fetchRef(ctx context.Context, batchID, itemID int64, ref, re
 		return "", errors.New("the file changed while it was being fetched; it is imported again on the next scan")
 	}
 	kind, store, _, _ := storage.Parse(ref)
-	for _, x := range fi.With {
+	for _, x := range beside {
 		p := im.workPath(batchID, x.Path)
-		if st, err := os.Stat(p); err == nil && st.Size() == x.Size {
-			continue // fetched with another song of the folder
-		}
-		if strings.EqualFold(path.Ext(x.Path), ".lrc") && x.Size > maxLrcFile {
-			continue // recorded before the limit
-		}
 		// Each picture and the lyrics hold their own staging space, until they are on disk where
 		// WorkCommitted counts them; without room they are left out, the song goes on (review #217).
 		release, err := im.hold(ctx, x.Size)
@@ -163,6 +175,47 @@ func (im *Importer) fetchRef(ctx context.Context, batchID, itemID int64, ref, re
 	_, err = im.db.ExecContext(ctx, `UPDATE import_items SET local_path = ?, temp = 1, updated_at = ? WHERE id = ?`, dst, db.Now(), itemID)
 	return dst, err
 }
+
+// mayFit says whether staging has room for need bytes when nothing else is there.
+func (im *Importer) mayFit(need int64) bool {
+	if im.Budget == nil {
+		return true
+	}
+	limit, _ := im.Budget.Limits()
+	return need <= limit
+}
+
+// letBesideGo deletes the pictures and lyrics fetched with a cloud source's song just done with, but for
+// those of a folder that has songs still to come (which follow it: a scan queues files by their paths).
+// Kept to the end of a batch of thousands of albums, they would fill staging. A song tried again has
+// them fetched again.
+func (im *Importer) letBesideGo(ctx context.Context, it *item) {
+	var fi fetchInfo
+	if it.fetch == "" || json.Unmarshal([]byte(it.fetch), &fi) != nil {
+		return
+	}
+	needed := map[string]bool{}
+	for _, x := range fi.With {
+		dir := path.Dir(x.Path)
+		in, asked := needed[dir]
+		if !asked {
+			from, to := dir+"/", dir+"0" // the character after a slash
+			if dir == "." {
+				from, to = "", "\U0010FFFF"
+			}
+			if err := im.db.QueryRowContext(ctx, folderQuery, it.batchID, from, to, RoleAudio).Scan(&in); err != nil {
+				return
+			}
+			needed[dir] = in
+		}
+		if !in {
+			im.removeUnder(im.workDir(it.batchID), im.workPath(it.batchID, x.Path))
+		}
+	}
+}
+
+// folderQuery reads along the index import_items_folder.
+const folderQuery = `SELECT EXISTS (SELECT 1 FROM import_items WHERE batch_id = ? AND state = 'pending' AND rel_path >= ? AND rel_path < ? AND role = ?)`
 
 // fetchObject copies o to dst, checked against its size and the store's own checksum.
 func fetchObject(ctx context.Context, files Files, ref string, o storage.Object, dst string) error {
@@ -233,7 +286,7 @@ func (im *Importer) fetchSourceLocal(ctx context.Context, batchID int64) error {
 			im.itemFailed(ctx, it.id, StateSkipped, "larger than 16 MB: not a CUE sheet or rip log")
 			continue
 		}
-		if _, err := im.fetchRef(ctx, batchID, it.id, it.ref, it.rel, it.size, it.fetch); err != nil {
+		if _, err := im.fetchRef(ctx, batchID, it.id, it.ref, it.rel, it.size, it.fetch, false); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

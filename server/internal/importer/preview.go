@@ -598,7 +598,12 @@ func (im *Importer) Start(ctx context.Context, batchID int64) error {
 // Cancel drops a batch that has not started: nothing was uploaded; extracted archives and, for
 // client uploads, the uploaded files are deleted.
 func (im *Importer) Cancel(ctx context.Context, batchID int64) error {
-	r, err := im.db.ExecContext(ctx, `UPDATE import_batches SET state = ?, finished_at = ? WHERE id = ? AND state IN (?, ?)`,
+	tx, err := im.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, `UPDATE import_batches SET state = ?, finished_at = ? WHERE id = ? AND state IN (?, ?)`,
 		BatchCanceled, db.Now(), batchID, BatchReview, BatchAnalyzing)
 	if err != nil {
 		return err
@@ -606,15 +611,25 @@ func (im *Importer) Cancel(ctx context.Context, batchID int64) error {
 	if n, _ := r.RowsAffected(); n == 0 {
 		return ErrNotInReview
 	}
-	im.db.ExecContext(ctx, `UPDATE import_items SET state = ?, updated_at = ? WHERE batch_id = ? AND state = 'pending'`,
-		StateExcluded, db.Now(), batchID)
+	if _, err := tx.ExecContext(ctx, `UPDATE import_items SET state = ?, updated_at = ? WHERE batch_id = ? AND state = 'pending'`,
+		StateExcluded, db.Now(), batchID); err != nil {
+		return err
+	}
+	var kind, source string
+	if err := tx.QueryRowContext(ctx, `SELECT kind, source FROM import_batches WHERE id = ?`, batchID).Scan(&kind, &source); err != nil {
+		return err
+	}
+	if kind == "source" { // with the batch: a file left queued is found by no scan again
+		if err := settleSource(ctx, tx, batchID, true); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx)
 	im.endAnalysis(batchID)
 	os.RemoveAll(im.workDir(batchID))
-	var kind, source string
-	im.db.QueryRowContext(ctx, `SELECT kind, source FROM import_batches WHERE id = ?`, batchID).Scan(&kind, &source)
-	if kind == "source" {
-		im.settleSource(ctx, batchID, true)
-	}
 	if im.OnBatchDone != nil {
 		im.OnBatchDone(ctx, kind, source, 0)
 	}

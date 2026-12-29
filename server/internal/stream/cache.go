@@ -775,7 +775,8 @@ func (cf *file) await(ctx context.Context, blk int64) error {
 			return err
 		}
 		if !cf.coveredLocked(blk) {
-			if cf.failures >= 3 {
+			var disk *diskError // trying again soon does not help: the caller reads the source itself
+			if cf.failures >= 3 || cf.failures > 0 && errors.As(cf.lastErr, &disk) {
 				err := cf.lastErr
 				cf.failures = 0 // let a later request try again
 				return &sourceError{err}
@@ -794,17 +795,27 @@ type sourceError struct{ err error }
 func (e *sourceError) Error() string { return "reading the file keeps failing: " + e.err.Error() }
 func (e *sourceError) Unwrap() error { return e.err }
 
-// copyRange writes bytes [start, end] to w as they become available.
+// copyRange writes bytes [start, end] to w as they become available; the rest straight from the source
+// once this server's disk fails (full: the files are sparse, so only a block's write says so).
 // The caller holds the file (acquire).
 func (cf *file) copyRange(ctx context.Context, w io.Writer, start, end int64) error {
 	buf := make([]byte, blockSize)
 	for off := start; off <= end; {
 		blk := off / blockSize
-		if err := cf.await(ctx, blk); err != nil {
-			return err
-		}
 		n := min((blk+1)*blockSize, end+1) - off
-		if _, err := cf.f.ReadAt(buf[:n], off); err != nil {
+		err := cf.await(ctx, blk)
+		if err == nil {
+			if _, rerr := cf.f.ReadAt(buf[:n], off); rerr != nil {
+				err = &diskError{rerr}
+			}
+		}
+		cf.mu.Lock()
+		id := cf.id // Moved renames it
+		cf.mu.Unlock()
+		if err != nil && cf.c.uncached(id, err) {
+			return cf.c.direct(ctx, w, id, off, end)
+		}
+		if err != nil {
 			return err
 		}
 		if _, err := w.Write(buf[:n]); err != nil {
@@ -929,7 +940,9 @@ func (c *Cache) serve(w http.ResponseWriter, r *http.Request, id string, size in
 	// The answer waits for its first bytes (review #167): Drive failing is a 503 that says why,
 	// not a 200 cut short.
 	if err := cf.await(r.Context(), start/blockSize); err != nil {
-		if r.Context().Err() == nil {
+		if r.Context().Err() == nil && c.uncached(id, err) {
+			c.passThrough(w, r, id, start, end, status)
+		} else if r.Context().Err() == nil {
 			c.log.Warn("stream", "file", id, "err", err)
 			c.Unavailable(w, err)
 		}
@@ -941,9 +954,10 @@ func (c *Cache) serve(w http.ResponseWriter, r *http.Request, id string, size in
 	}
 }
 
-// Copy writes the whole of file id (content version) to w as it arrives, through the cache (left there for the next
-// time), or straight from Drive when the cache has no room: an original read to be re-encoded for
-// lite mode. Drive failing again and again ends it, as it does a request.
+// Copy writes the whole of file id (content version) to w as it arrives, through the cache (left there
+// for the next time), or straight from its source when the cache has no room or cannot be written: an
+// original read to be re-encoded for lite mode. The source failing again and again ends it, as it does
+// a request; other content than version's ends it in ErrChanged, as what is made of it is kept.
 func (c *Cache) Copy(ctx context.Context, w io.Writer, id, version string, size int64) error {
 	if f, ok, err := c.localFile(ctx, id, size); ok {
 		if err != nil {
@@ -953,40 +967,35 @@ func (c *Cache) Copy(ctx context.Context, w io.Writer, id, version string, size 
 		_, err := copyChecked(w, f, size, version)
 		return err
 	}
+	h := sha256.New()
+	out := io.MultiWriter(w, h)
 	cf, err := c.acquire(id, version, size)
 	if c.uncached(id, err) {
-		c.Stats.SourceRequests.Add(1)
-		resp, err := c.src.OpenRange(ctx, id, 0, -1)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		n, err := copyChecked(w, resp.Body, size, version)
-		c.Stats.SourceBytes.Add(n)
-		if err == nil && n < size {
-			err = io.ErrUnexpectedEOF
-		}
-		return err
+		err = c.direct(ctx, out, id, 0, size-1)
+	} else if err == nil {
+		err = cf.copyRange(ctx, out, 0, size-1)
+		c.release(cf)
 	}
+	if err == nil && isSHA256(version) && hex.EncodeToString(h.Sum(nil)) != version {
+		err = ErrChanged
+	}
+	return err
+}
+
+// direct writes bytes [start, end] of file id to w straight from its source.
+func (c *Cache) direct(ctx context.Context, w io.Writer, id string, start, end int64) error {
+	c.Stats.SourceRequests.Add(1)
+	resp, err := c.src.OpenRange(ctx, id, start, end)
 	if err != nil {
 		return err
 	}
-	defer c.release(cf)
-	if err := cf.copyRange(ctx, w, 0, size-1); err != nil {
-		return err
+	defer resp.Body.Close()
+	n, err := io.Copy(w, io.LimitReader(resp.Body, end-start+1))
+	c.Stats.SourceBytes.Add(n)
+	if err == nil && n < end-start+1 {
+		err = io.ErrUnexpectedEOF
 	}
-	// All of it went through the cache: it ends once checked (verify), as what is made of it is kept.
-	select {
-	case <-cf.checked:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	cf.mu.Lock()
-	defer cf.mu.Unlock()
-	if !cf.whole {
-		return ErrChanged
-	}
-	return nil
+	return err
 }
 
 // Unavailable answers 503 for a file that cannot be read now, with why as JSON ({"error",

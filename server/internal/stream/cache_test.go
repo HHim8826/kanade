@@ -842,3 +842,50 @@ func TestCacheNotWritable(t *testing.T) {
 		t.Fatalf("said %s", rec.Body)
 	}
 }
+
+// The disk fills up while a song is cached: its file is made (they are sparse), and a block cannot be
+// written. The rest is read from the source, by a request playing on, by one from the middle, and by
+// lite mode, which still checks the content.
+func TestCacheDiskFull(t *testing.T) {
+	const size = 8 * blockSize
+	c, src := newCache(t, size, 64<<20, 0)
+	sum := sha256.Sum256(src.data)
+	version := hex.EncodeToString(sum[:])
+	full := func(id, version string) { // two blocks there, and no more to be written
+		t.Helper()
+		cf, err := c.acquire(id, version, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.release(cf)
+		cf.mu.Lock()
+		defer cf.mu.Unlock()
+		if _, err := cf.f.WriteAt(src.data[:2*blockSize], 0); err != nil {
+			t.Fatal(err)
+		}
+		cf.have[0], cf.have[1], cf.missing = true, true, cf.missing-2
+		ro, err := os.Open(cf.f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cf.f.Close()
+		cf.f = ro
+	}
+	full("f", "abc")
+	for _, from := range []int{0, 3*blockSize + 7} {
+		rec := get(c, "f", size, fmt.Sprintf("bytes=%d-", from))
+		if rec.Code != 206 || !bytes.Equal(rec.Body.Bytes(), src.data[from:]) {
+			t.Errorf("from %d: status %d, %d of %d bytes", from, rec.Code, rec.Body.Len(), size-from)
+		}
+	}
+	full("g", version)
+	var out bytes.Buffer
+	if err := c.Copy(context.Background(), &out, "g", version, size); err != nil || !bytes.Equal(out.Bytes(), src.data) {
+		t.Errorf("copy: %v, %d bytes", err, out.Len())
+	}
+	src.data[size-1]++
+	full("h", version)
+	if err := c.Copy(context.Background(), io.Discard, "h", version, size); !errors.Is(err, ErrChanged) {
+		t.Errorf("copy of other content: %v", err)
+	}
+}

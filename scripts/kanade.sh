@@ -913,14 +913,22 @@ stop_service() {
   return 1
 }
 
-# wait_up: until the service answers, for up to 30 seconds.
+# wait_up: until the service answers, for up to 30 seconds; or 5 minutes while it is the same process
+# still starting: a new version may have a large library's database to upgrade, on a slow disk.
 wait_up() {
-  local url i
+  local url began=$SECONDS pid="" now said=""
   url="$(local_url)/api/v1/passkeys/available"
-  for i in $(seq 1 30); do
+  while [ $((SECONDS - began)) -lt 300 ]; do
     if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$url")" = "200" ]; then
       return 0
     fi
+    now=$(pgrep -o -f "$(pattern)" 2>/dev/null)
+    if [ $((SECONDS - began)) -ge 30 ]; then
+      [ -n "$now" ] && [ "$now" = "$pid" ] || return 1
+      [ -n "$said" ] || echo "還在啟動（可能正在升級資料庫），繼續等…"
+      said=1
+    fi
+    pid=$now
     sleep 1
   done
   return 1
@@ -1400,7 +1408,7 @@ do_start() {
     return 0
   fi
   service_start
-  wait_up && info "已啟動：$(setting public_url)/app/" || warn "啟動後 30 秒內沒有回應，請查看記錄。"
+  wait_up && info "已啟動：$(setting public_url)/app/" || warn "啟動後沒有回應，請查看記錄。"
 }
 
 do_stop() {
@@ -1417,7 +1425,7 @@ do_restart() {
   detect_init
   service_stop
   service_start
-  wait_up && info "已重新啟動。" || warn "重新啟動後 30 秒內沒有回應，請查看記錄。"
+  wait_up && info "已重新啟動。" || warn "重新啟動後沒有回應，請查看記錄。"
 }
 
 # do_autostart [on|off]: whether the service starts when the machine boots; without an argument,
@@ -1516,7 +1524,7 @@ do_restore() {
   check_root
   require_installed
   detect_init
-  local dir="$DATA_DIR/backups" i=0 choice file
+  local dir="$DATA_DIR/backups" i=0 choice file note first=""
   local -a files=()
   local listing
   listing=$(ls -1t "$dir"/*.sqlite 2>/dev/null) # newest first
@@ -1525,9 +1533,14 @@ do_restore() {
   while IFS= read -r f; do files+=("$f"); done <<<"$listing"
   for f in "${files[@]}"; do
     i=$((i + 1))
-    echo "  $i) $(basename "$f")（$(du -h "$f" | awk '{print $1}')）"
+    case "$(basename "$f")" in
+    failed-*) note="，更新失敗的版本留下的，舊版本不能用" ;;
+    unread-*) note="，還原前就無法讀取的" ;;
+    *) note="" first=${first:-$i} ;;
+    esac
+    echo "  $i) $(basename "$f")（$(du -h "$f" | awk '{print $1}')$note）"
   done
-  choice=$(ask "要還原哪一個" "1")
+  choice=$(ask "要還原哪一個" "${first:-1}")
   case "$choice" in
   '' | *[!0-9]*) die "沒有這個選項。" ;;
   esac
@@ -1538,7 +1551,23 @@ do_restore() {
   confirm "確定還原嗎？" n || return 0
   local now
   now="$dir/before-restore-$(date +%Y%m%d-%H%M%S).sqlite"
-  kanade backup "$now" >/dev/null || die "無法先備份目前的資料庫，沒有還原。"
+  if ! kanade backup "$now" >/dev/null 2>&1; then
+    # It cannot be read: damaged, gone, or upgraded by a newer version, which is what restoring is
+    # for. Its files are kept as they are.
+    rm -f "$now"
+    now="$dir/unread-$(date +%Y%m%d-%H%M%S).sqlite"
+    warn "讀不了目前的資料庫（損壞、不見了，或由較新的版本升級過），改為原樣保留它的檔案。"
+    if ! stop_service; then
+      service_start
+      die "無法停止服務，沒有還原。"
+    fi
+    if ! put_back_db "$file" "$now"; then
+      service_start
+      die "無法複製備份或保留目前的資料庫（磁碟空間不足？），沒有還原。"
+    fi
+    restored_up "$([ -e "$now" ] && echo "$now")"
+    return 0
+  fi
   # Every step is checked, and the current database is left alone until the chosen one is in
   # place: copied next to it first, on the same file system, then renamed over it (review #69).
   local next="$DATA_DIR/db.sqlite.restore"
@@ -1559,10 +1588,18 @@ do_restore() {
   fi
   # The write-ahead log belonged to the database just replaced.
   rm -f "$DATA_DIR/db.sqlite-wal" "$DATA_DIR/db.sqlite-shm"
+  restored_up "$now"
+}
+
+# restored_up KEPT: starts the service on the restored database; KEPT is where the one before is ("":
+# there was none).
+restored_up() {
+  local kept=""
+  [ -n "$1" ] && kept="原本的資料庫存為 $1。"
   if service_start && wait_up; then
-    info "已還原並重新啟動。原本的資料庫存為 $now。"
+    info "已還原並重新啟動。$kept"
   else
-    warn "已還原，但服務沒有回應，請用 kanade-manager log 查看記錄。原本的資料庫存為 $now。"
+    warn "已還原，但服務沒有回應，請用 kanade-manager log 查看記錄。$kept"
   fi
 }
 

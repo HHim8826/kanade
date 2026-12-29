@@ -1132,6 +1132,22 @@ Leo 覺得前端平淡，要加強 Material 並加一套新主題；看過截圖
 - #334：網址裡有不完整的 `%` 時不再整頁空白。移除只讀來源時，若確認畫面打開後又匯入了歌，就不移除，並顯示現在的數量。
 - 測試：`TestLongReferences`、`TestCacheNotWritable`、`TestDirectRedirectKeptOff`（有無 `no_proxy`）、`TestMoveOriginOff`、`TestTrashReadsOnlyChanged`、`TestLongNames`、`TestCutNames`、`TestPlaces`；`scripts/uninstall_test.sh` 和 shellcheck 進 CI；瀏覽器測試新增「lists」（#328 的四種情況、3,000 首的清單與佇列、不完整的 `%`、回答很慢的 Bangumi）。
 
+### v0.3.21：兩個子代理輪流審查，第一輪（2026-12-29）
+
+Leo：「開兩個 sub agents 持續來找問題，然後你來優化這個專案」。一個查伺服器，一個實際操作網頁端；每一項都要附重現的測試，核實後才修。
+
+伺服器與安裝腳本：
+
+- 大批匯入：每匯入一首都會把整批的檔案看過一遍，3 萬首的批次每秒只有 3 到 4 首。遷移 61 加上索引、改寫查詢後，同一批每秒約 300 首。
+- 取消來源的匯入：原本先標成已取消，再逐一處理每個檔案；中途關掉頁面，剩下的檔案就再也不會被掃描找到。現在一次做完，不是全部取消就是都沒有；先前卡住的檔案，下次掃描會自己恢復。
+- `kanade-manager restore`：目前的資料庫損壞、不見或被較新的版本升級過時，因為「無法先備份」而拒絕還原，但這正是需要還原的時候。現在原樣保留它的檔案後繼續還原。選單標出更新失敗留下的檔案，也不再把它當成預設。更新後啟動較慢（資料庫升級）時會等到 5 分鐘，不會誤判失敗而退回。
+- 標籤或檔名有反斜線的歌：匯入到資料夾會失敗，從來源匯入的不能播放。已修正。
+- 雲端來源（S3、OneDrive）：和歌一起讀取的圖片留到整批結束才刪，專輯很多時會佔滿暫存空間，之後的歌失敗或沒有封面。現在依資料夾順序匯入，一個資料夾完成就清掉；空間被下載佔用時排隊等待，不再整批失敗，也讓下載完成的檔案先匯入。
+- 伺服器的磁碟滿了：播到一半會中斷。現在剩下的部分直接從來源讀取，省流模式也一樣。
+- 刻意做壞的檔案（幾萬個作曲者、幾百萬個空區塊）不再佔住匯入好幾分鐘或用掉大量記憶體。
+- 檔名過長而被縮短的整軌檔案，CUE 現在找得到。
+- 測試：`TestCancelSourceCutShort`、`TestImportQueriesIndexed`、`TestBackslashNames`、`TestCueLongImageNames`、`TestCloudPicturesLeaveStaging`、`TestCloudSongsWaitForStaging`、`TestCacheDiskFull`、`TestHostileTags`、`scripts/restore_test.sh`（進 CI）。
+
 ### 網頁端（2026-10-02，D8）
 
 - 頁面：首頁（最近加入）、搜尋、曲庫（專輯／歌手／歌曲）、專輯、歌手、正在播放與佇列、任務中心（下載：新增、選檔、暫停、繼續、取消；匯入：逐檔狀態、重試）、上傳音樂（檔案或資料夾）、設定（Drive 狀態與重新連線、登出）。
