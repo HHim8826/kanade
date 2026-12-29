@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="application-name" content="{{NAME}}">
+<meta property="og:site_name" content="{{NAME}}">
+<meta property="og:title" content="{{NAME}}">
+<meta name="description" content="{{NAME}} は個人がセルフホストする音楽ライブラリ兼プレーヤーで、音楽は所有者自身の Google Drive に保存されます。">
+<title>{{NAME}}</title>
+{{ALTERNATES}}
+<style>
+  body { font: 16px/1.6 system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; color: #222; background: #fff; }
+  h1 { font-size: 1.8rem; margin-bottom: .25rem; } h2 { font-size: 1.15rem; margin-top: 2rem; }
+  .tagline { color: #555; margin-top: 0; }
+  nav { font-size: .9rem; margin-bottom: 1.5rem; } nav a, nav span { margin-right: .75rem; }
+  footer { margin-top: 3rem; font-size: .9rem; color: #555; }
+  @media (prefers-color-scheme: dark) { body { color: #ddd; background: #161616; } .tagline, footer { color: #aaa; } a { color: #8ab4f8; } }
+</style></head>
+<body>
+{{LANGS}}
+<header>
+  <h1>{{NAME}}</h1>
+  <p class="tagline">個人向けのセルフホスト型音楽ライブラリ・プレーヤー。</p>
+</header>
+
+<main>
+<h2>{{NAME}} でできること</h2>
+<p>{{NAME}} は、所有者が自分で使うために運用している音楽アプリです。次のことができます：</p>
+<ul>
+  <li>原題のままの日本盤を含む、音楽ファイルとアルバムの取り込み</li>
+  <li>曲・アルバム・アーティスト・バージョンの整理と、まったく同じファイルの除去</li>
+  <li>所有者のスマートフォンやパソコンへのストリーミング再生（プレイリスト、お気に入り、再生履歴つき）</li>
+</ul>
+
+<h2>{{NAME}} が Google Drive を使う理由</h2>
+<p>{{NAME}} は所有者の音楽ファイルを所有者自身の Google Drive に保存するため、ライブラリが 1 台のサーバーのディスクだけに頼ることはありません。所有者が Google でログインして許可すると、{{NAME}} は Google Drive API を使って次のことを行います：</p>
+<ul>
+  <li>取り込んだ音楽ファイル・カバー・歌詞を所有者の Drive にアップロードする</li>
+  <li>それらのファイルを一覧・読み取りして音楽ライブラリを作る</li>
+  <li>Drive から所有者の端末へ音声をストリーミングして再生する</li>
+</ul>
+<p>Google Drive のデータは、これらの機能を所有者に提供するためだけに使います。販売、第三者への共有、広告への利用は行いません。詳しくは <a href="{{PRIVACY}}">{{NAME}} のプライバシーポリシー</a>をご覧ください。</p>
+</main>
+
+<p><a href="/app/">{{NAME}} を開く</a>（ログインが必要です）</p>
+
+<footer>
+  <p>{{NAME}} · {{SITE}} · <a href="{{PRIVACY}}">プライバシーポリシー</a> ·
+    <a href="https://github.com/HHim8826/kanade">ソースコード</a> (Kanade, AGPL-3.0)</p>
+</footer>
+</body></html>

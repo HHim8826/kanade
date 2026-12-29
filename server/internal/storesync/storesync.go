@@ -17,6 +17,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/importer"
 	"github.com/HHim8826/kanade/server/internal/library"
+	"github.com/HHim8826/kanade/server/internal/reason"
 	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
@@ -57,6 +58,15 @@ type Result struct {
 	PicturesBack int    `json:"pictures_back,omitempty"`
 	HeldPictures int    `json:"held_pictures,omitempty"`
 	Error        string `json:"error,omitempty"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v Result) MarshalJSON() ([]byte, error) {
+	type plain Result
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 // ErrRunning is a check asked for while one of the same location runs.

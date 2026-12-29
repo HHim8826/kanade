@@ -3,7 +3,9 @@ package library
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 
+	"github.com/HHim8826/kanade/server/internal/reason"
 	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
@@ -44,6 +46,15 @@ type InfoLoudness struct {
 	LUFS  *float64 `json:"lufs"`
 	Peak  *float64 `json:"peak"`
 	Error string   `json:"error,omitempty"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v InfoLoudness) MarshalJSON() ([]byte, error) {
+	type plain InfoLoudness
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 // InfoOrigin is the import a file came with: its kind (local, download, upload), the name of what

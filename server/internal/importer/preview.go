@@ -14,6 +14,7 @@ import (
 
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/media"
+	"github.com/HHim8826/kanade/server/internal/reason"
 )
 
 // The import preview (P2-3): a batch in review shows how its files will be grouped into albums,
@@ -36,6 +37,15 @@ type PreviewItem struct {
 	Encoding   string `json:"encoding,omitempty"`   // the guess for fields stored without an encoding
 	SameAudio  string `json:"same_audio,omitempty"` // a library track with the same decoded audio (D2 §6)
 	Source     string `json:"source,omitempty"`     // converted | split: made by FFmpeg (P2-4)
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v PreviewItem) MarshalJSON() ([]byte, error) {
+	type plain PreviewItem
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 type AlbumRef struct {

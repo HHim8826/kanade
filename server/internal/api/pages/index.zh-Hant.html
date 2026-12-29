@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="application-name" content="{{NAME}}">
+<meta property="og:site_name" content="{{NAME}}">
+<meta property="og:title" content="{{NAME}}">
+<meta name="description" content="{{NAME}} 是個人自架的音樂庫和播放器，音樂存放在擁有者自己的 Google Drive。">
+<title>{{NAME}}</title>
+{{ALTERNATES}}
+<style>
+  body { font: 16px/1.6 system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; color: #222; background: #fff; }
+  h1 { font-size: 1.8rem; margin-bottom: .25rem; } h2 { font-size: 1.15rem; margin-top: 2rem; }
+  .tagline { color: #555; margin-top: 0; }
+  nav { font-size: .9rem; margin-bottom: 1.5rem; } nav a, nav span { margin-right: .75rem; }
+  footer { margin-top: 3rem; font-size: .9rem; color: #555; }
+  @media (prefers-color-scheme: dark) { body { color: #ddd; background: #161616; } .tagline, footer { color: #aaa; } a { color: #8ab4f8; } }
+</style></head>
+<body>
+{{LANGS}}
+<header>
+  <h1>{{NAME}}</h1>
+  <p class="tagline">個人自架的音樂庫和播放器。</p>
+</header>
+
+<main>
+<h2>{{NAME}} 做什麼</h2>
+<p>{{NAME}} 是由擁有者架設、供自己使用的音樂程式。它可以：</p>
+<ul>
+  <li>匯入音樂檔和專輯，包括保留原文標題的日本發行；</li>
+  <li>整理歌曲、專輯、歌手和不同版本，並去除完全相同的檔案；</li>
+  <li>把音樂串流到擁有者的手機和電腦，並有歌單、收藏和播放記錄。</li>
+</ul>
+
+<h2>{{NAME}} 為什麼使用 Google Drive</h2>
+<p>{{NAME}} 把擁有者的音樂檔存放在擁有者自己的 Google Drive，讓音樂庫不必只靠一台伺服器的硬碟。擁有者用 Google 登入並授權後，{{NAME}} 會使用 Google Drive API：</p>
+<ul>
+  <li>把匯入的音樂檔、封面和歌詞上傳到擁有者的 Drive；</li>
+  <li>列出並讀取這些檔案，建立音樂庫；</li>
+  <li>從 Drive 串流音訊到擁有者的裝置播放。</li>
+</ul>
+<p>來自 Google Drive 的資料只用來為擁有者提供這些功能，不會出售、不會分享給第三方，也不會用於廣告。詳情請看 <a href="{{PRIVACY}}">{{NAME}} 隱私權政策</a>。</p>
+</main>
+
+<p><a href="/app/">開啟 {{NAME}}</a>（需要登入）</p>
+
+<footer>
+  <p>{{NAME}} · {{SITE}} · <a href="{{PRIVACY}}">隱私權政策</a> ·
+    <a href="https://github.com/HHim8826/kanade">原始碼</a> (Kanade, AGPL-3.0)</p>
+</footer>
+</body></html>

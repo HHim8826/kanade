@@ -153,7 +153,12 @@ async function open() {
   if (status !== 200) throw new Error('login in the browser: ' + status);
   await page.evaluate(() => localStorage.setItem('kanade.theme', '{"look":"classic"}')); // a new browser has Neural Expressive (styles)
   page.on('pageerror', (e) => errors.push(`${page.url()}: ${e.message}`));
-  page.on('console', (m) => m.type() === 'error' && !meant(m) && errors.push(`${page.url()}: ${m.text()} ${m.location()?.url || ''}`));
+  page.on('console', async (m) => {
+    if (m.type() !== 'error' || meant(m)) return;
+    const at = page.url();
+    const said = await m.args()[0]?.evaluate((e) => e?.stack || '').catch(() => ''); // an error the client caught and said
+    errors.push(`${at}: ${said || m.text()} ${m.location()?.url || ''}`);
+  });
   return { browser, page };
 }
 
@@ -2751,6 +2756,202 @@ async function accessibility(page, token, style = 'classic') {
   ok(ids.length === 0, `axe-core on ${routes.length} pages, light and dark (${style})` + ids.map((k) => `\n       ${k}: ${found[k].slice(0, 4).join('; ')}`).join(''));
 }
 
+// The interface's languages (D17): chosen on the login page and in the settings, each under its own
+// name, at once and without what is under way being lost. Every page is said in it, but for what is
+// the user's or the server's own, and fits a small phone.
+async function languages(page, token, browser) {
+  await divide(token);
+  const tag = () => page.evaluate(() => document.documentElement.lang);
+  const kept = () => page.evaluate(() => localStorage.getItem('kanade.locale'));
+  const pick = (to, p = page) => p.evaluate((v) => {
+    const s = document.querySelector('.language select');
+    s.focus();
+    s.value = v;
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+  }, to);
+  const until = (what, ...args) => page.waitForFunction(what, { timeout: 10000 }, ...args).then(() => true, () => false);
+  const shown = (l) => until((x) => document.documentElement.lang === x, l);
+
+  // Someone who never chose: the first one, whatever the browser asks for.
+  await look(page, 'violet', 'light');
+  await at(page, 'settings?s=look');
+  const first = { lang: await tag(), kept: await kept(), names: await page.evaluate(() => [...document.querySelectorAll('.language option')].map((o) => o.textContent)) };
+  ok(first.lang === 'zh-Hant' && first.kept === null && ['繁體中文', '简体中文', 'English', '日本語'].every((n, i) => first.names[i] === n) && first.names.length === 5,
+    `never chosen, it is Traditional Chinese: ${JSON.stringify(first)}`);
+
+  // On the login page, with what was typed left as it is.
+  const out = await browser.createBrowserContext();
+  const login = await out.newPage();
+  await login.goto(base + '/app/');
+  await login.waitForSelector('input[type=password]');
+  await login.type('input[autocomplete~=username]', 'demo');
+  await login.type('input[type=password]', 'half a pass');
+  await login.evaluate(() => { window.mark = 1; });
+  await pick('en', login);
+  await login.waitForFunction(() => document.documentElement.lang === 'en', { timeout: 10000 });
+  await sleep(200);
+  const typed = await login.evaluate(() => ({ mark: window.mark, user: document.querySelector('input[autocomplete~=username]').value, pass: document.querySelector('input[type=password]').value,
+    button: document.querySelector('form button[type=submit], form .btn').textContent, on: document.activeElement.tagName, kept: localStorage.getItem('kanade.locale') }));
+  ok(typed.mark === 1 && typed.user === 'demo' && typed.pass === 'half a pass' && /sign in|log in/i.test(typed.button) && typed.on === 'SELECT' && typed.kept === 'en',
+    `the login page changes with what was typed left: ${JSON.stringify(typed)}`);
+  await out.close();
+
+  // While a song plays and a form is open.
+  const album = (await api('GET', '/albums?limit=50', undefined, token)).find((a) => a.title === 'Harbor Lights');
+  await at(page, 'album/' + album.id);
+  await page.evaluate(() => { window.mark = 1; [...document.querySelectorAll('.album-info .actions button')].find((b) => b.textContent.includes('播放')).click(); });
+  await page.waitForSelector('.player-bar.playing');
+  await page.evaluate(() => { location.hash = '#/settings?s=look'; });
+  await page.waitForSelector('.language select');
+  const playing = () => page.evaluate(`import(new URL('player.js', document.querySelector('script[type=module]').src).href).then((m) => { const s = m.player.get(); return { title: s.queue[s.index]?.title, songs: s.queue.length, playing: s.playing, at: m.position ? m.position() : 0 }; })`);
+  const was = await playing();
+  await page.evaluate(() => {
+    const i = [...document.querySelectorAll('main input')].find((x) => !['checkbox', 'radio', 'range', 'file'].includes(x.type));
+    if (i) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'Half a name');
+      i.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    window.heard = [];
+    for (const type of ['pause', 'emptied', 'loadstart']) document.addEventListener(type, (e) => window.heard.push(type + ' ' + (e.target.currentSrc || '')), true);
+  });
+  await pick('en');
+  const en = await shown('en');
+  await sleep(400);
+  const now = { ...await playing(), ...await page.evaluate(() => ({ mark: window.mark, heard: window.heard, name: [...document.querySelectorAll('main input')].some((x) => x.value === 'Half a name') })) };
+  ok(en && now.mark === 1 && now.title === was.title && now.songs === was.songs && now.playing && !now.heard.length && now.name,
+    `a song plays on and what was typed stays: ${JSON.stringify({ was, now })}`);
+  await page.reload();
+  await page.waitForSelector('main .page > *');
+  ok(await tag() === 'en' && await kept() === 'en', 'and it is kept');
+
+  // Not to be had: as it was, with another try. Then two chosen at once: the last.
+  const jas = (r) => r.url().endsWith('/locales/ja.json');
+  const zhs = (r) => r.url().endsWith('/locales/zh-Hans.json');
+  let end = await answers(page, (r) => (jas(r) ? [503, {}] : null));
+  expected.push(/locales/);
+  await at(page, 'settings?s=look');
+  await pick('ja');
+  const told = await until(() => /could not|not be loaded/i.test(document.querySelector('.toast')?.textContent || ''));
+  const stays = { lang: await tag(), kept: await kept(), select: await page.evaluate(() => document.querySelector('.language select').value) };
+  await end();
+  await page.evaluate(() => [...document.querySelectorAll('.toast button')].find((b) => /again|retry/i.test(b.textContent)).click());
+  const second = await shown('ja');
+  ok(told && stays.lang === 'en' && stays.kept === 'en' && stays.select === 'en' && second && await kept() === 'ja', `one that cannot be loaded leaves it as it was: ${JSON.stringify({ told, stays, second })}`);
+  await pick('en');
+  await shown('en');
+  await at(page, 'settings?s=look');
+  const letGo = await holding(page, (r) => zhs(r) || jas(r));
+  await pick('zh-Hans');
+  await sleep(100);
+  await pick('ja');
+  await sleep(100);
+  await letGo();
+  await sleep(500);
+  const last = { lang: await tag(), kept: await kept() };
+  ok(last.lang === 'ja' && last.kept === 'ja', `of two chosen in a row it is the last: ${JSON.stringify(last)}`);
+
+  // Another tab follows; "as the browser" is the browser's.
+  const other = await browser.newPage();
+  await other.goto(base + '/app/#/settings?s=look');
+  await other.waitForSelector('.language select');
+  await pick('en');
+  const follows = await other.waitForFunction(() => document.documentElement.lang === 'en', { timeout: 10000 }).then(() => true, () => false);
+  await other.close();
+  ok(follows, 'another tab follows');
+  const auto = {};
+  for (const [tags, want] of [[['de-DE', 'ja-JP', 'en'], 'ja'], [['zh-CN', 'en'], 'zh-Hans'], [['zh-HK'], 'zh-Hant'], [['en-GB'], 'en'], [['fr'], 'zh-Hant']]) {
+    auto[tags] = await module(page, 'i18n.js', `return m.browserLocale(${JSON.stringify(tags)}).code === '${want}'`);
+  }
+  ok(Object.values(auto).every(Boolean), `the browser's languages lead to ours: ${JSON.stringify(auto)}`);
+
+  // Every page, on a small phone: nothing left in Chinese, and nothing wider than the screen.
+  const artist = (await api('GET', '/artists?limit=50', undefined, token)).find((a) => a.name === 'Aoi Hoshino');
+  const pl = await api('POST', '/playlists', { name: 'Evening walk', items: [] }, token);
+  const pages = ['', 'library/albums', 'library/artists', 'library/tracks', 'library/categories', 'library/works', 'album/' + album.id, 'artist/' + artist.id, 'playlist/' + pl.id, 'search', 'search?q=Tide',
+    'search?q=nothing at all', 'me/playlists', 'me/favorites', 'me/bookmarks', 'me/history', 'me/stats', 'organize', 'splits', 'same', 'missing', 'edits', 'tasks', 'upload', 'feeds', 'feeds?tab=sources',
+    'settings', 'settings?s=playback', 'settings?s=look', 'settings?s=linked', 'settings?s=account', 'settings?s=storage', 'settings?s=service', 'nowhere/1', '@menu', '@edit', '@smart', '@info', '@np'];
+  const press = (sel, n = 0) => page.evaluate((s, i) => { const e = [...document.querySelectorAll(s)].at(i); if (!e) throw new Error('no ' + s); e.click(); }, sel, n);
+  const go = async (r) => {
+    await page.evaluate((h) => { location.hash = '#/' + h; }, r);
+    await sleep(450);
+    await page.waitForFunction(() => document.querySelector('main .page > *') && !document.querySelector('main .spinner'), { timeout: 5000 }).catch(() => {});
+  };
+  const open = { // what is opened on a page
+    '@menu': async () => { await go('album/' + album.id); await press('main .row-more'); },
+    '@edit': async () => { await go('album/' + album.id); await press('main .row-more'); await sleep(300); await press('.menu [role=menuitem]', 5); },
+    '@smart': async () => { await go('me/playlists'); await press('main .actions button, main .btn', 1); },
+    '@info': async () => { await go('album/' + album.id); await press('.album-info .actions button', -1); },
+    '@np': async () => { await go('album/' + album.id); await press('.album-info .actions button'); await page.waitForSelector('.player-bar.playing'); await press('.player-bar .now'); },
+  };
+  for (const l of ['en', 'ja', 'zh-Hans']) {
+    await page.setViewport({ width: 375, height: 700 });
+    await at(page, 'settings?s=look');
+    await pick(l);
+    await shown(l);
+    const left = {}, wide = [], cut = {};
+    for (const r of pages) {
+      if (open[r]) await open[r]().then(() => sleep(600));
+      else await go(r);
+      const texts = await page.evaluate(() => {
+        const out = [];
+        const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n; (n = walk.nextNode());) if (n.data.trim() && n.parentElement.checkVisibility() && !n.parentElement.closest('.language, script, style, noscript')) out.push(n.data.trim());
+        for (const e of document.querySelectorAll('[aria-label], [title], [placeholder], [alt]')) {
+          if (e.checkVisibility() && !e.closest('.language')) for (const a of ['aria-label', 'title', 'placeholder', 'alt']) if (e.getAttribute(a)) out.push(e.getAttribute(a));
+        }
+        return out;
+      });
+      // In English nothing is in Chinese or Japanese; in the others, nothing is a text of the source
+      // that they say in another way.
+      const others = await module(page, 'i18n.js', `
+        const { texts, code } = m.lang.get(), said = new Set(Object.values(texts));
+        const from = Object.keys(texts).filter((t) => texts[t] !== t.replace(/##.*/, '') && !said.has(t) && /[\u3400-\u9fff]{2}/.test(t)).map((t) => t.replace(/##.*/, '').split(/\{\w+\}/).sort((a, b) => b.length - a.length)[0].trim()).filter((t) => t.length > 5);
+        return ${JSON.stringify(texts)}.filter((t) => code === 'en' ? /[\u3040-\u30ff\u3400-\u9fff]/.test(t) : t in texts && texts[t] !== t && !said.has(t) || from.some((x) => t.includes(x)));
+      `);
+      for (const t of others) (left[t] ||= []).push(r || 'home');
+      for (const width of [375, 320]) {
+        if (width !== 375) {
+          if (open[r]) await page.keyboard.press('Escape');
+          await page.setViewport({ width, height: 700 });
+          await sleep(open[r] ? 300 : 120);
+          if (open[r]) await open[r]().then(() => sleep(600)); // a menu goes when the window changes
+        }
+        await picture(page, `${l}-${width}-${(r || 'home').replace(/[^\w]+/g, '_')}`);
+        const v = await page.evaluate(() => {
+          const cut = [];
+          for (const e of document.querySelectorAll('button, a, h1, h2, h3, label, .badge, .pill')) { // a text that ends outside of what it is on, and is not made to be cut (…)
+            if (!e.checkVisibility() || getComputedStyle(e).display === 'inline') continue;
+            const box = e.getBoundingClientRect(), walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+            for (let n; (n = walk.nextNode());) {
+              if (!n.data.trim() || !n.parentElement.checkVisibility() || n.parentElement.closest('.tip, option')) continue;
+              let short = false;
+              for (let x = n.parentElement; x !== e.parentElement; x = x.parentElement) short ||= getComputedStyle(x).overflowX !== 'visible';
+              const text = document.createRange();
+              text.selectNodeContents(n);
+              const r = text.getBoundingClientRect();
+              if (!short && (r.right > box.right + 1 || r.left < box.left - 1)) cut.push(`${e.className || e.tagName}: ${n.data.trim().slice(0, 50)}`);
+            }
+          }
+          const at = document.scrollingElement;
+          const far = at.scrollWidth > at.clientWidth + 1 && [...document.querySelectorAll('main *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).at(-1);
+          return { cut, widest: at.scrollWidth > at.clientWidth + 1 ? `${at.scrollWidth} of ${at.clientWidth}: ${far?.className || far?.tagName} ${far?.textContent.slice(0, 40)}` : '' };
+        });
+        if (v.widest) wide.push(`${r || 'home'} (${width}px) ${v.widest}`);
+        for (const c of v.cut) (cut[c] ||= []).push(`${r || 'home'} ${width}`);
+      }
+      if (open[r]) {
+        await page.keyboard.press('Escape');
+        await sleep(300);
+      }
+      await page.setViewport({ width: 375, height: 700 });
+    }
+    ok(!Object.keys(left).length, `every page is said in ${l}` + Object.entries(left).map(([t, w]) => `\n       "${t.slice(0, 90)}" on ${[...new Set(w)].slice(0, 3)}`).join(''));
+    ok(!wide.length, `no page is wider than a small phone in ${l}` + wide.map((x) => '\n       ' + x).join(''));
+    ok(!Object.keys(cut).length, `no button or heading is cut off in ${l}` + Object.entries(cut).map(([t, w]) => `\n       ${t} on ${[...new Set(w)].slice(0, 3)}`).join(''));
+  }
+  await page.setViewport({ width: 1280, height: 900 });
+}
+
 // ---- the parts ----
 // Each is as long as the others, or so (a minute and a half on CI). ci.yml names them too.
 
@@ -2790,6 +2991,7 @@ const parts = {
     await manyTabs(browser);
   },
   edits: ({ page, browser }, token) => edits(page, token, browser),
+  languages: ({ page, browser }, token) => languages(page, token, browser),
   'still-wide': ({ page }, token) => still(page, token, 1280),
   'still-narrow': ({ page }, token) => still(page, token, 400),
   'still-material': ({ page }, token) => still(page, token, 400, 'material'),

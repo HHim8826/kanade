@@ -192,7 +192,8 @@ type Candidate struct {
 	Label          string `json:"label"`
 	Catalog        string `json:"catalog"`
 	Barcode        string `json:"barcode"`
-	Format         string `json:"format"` // e.g. "2×CD"
+	Format         string `json:"format"`          // e.g. "2×CD"
+	Discs          int    `json:"discs,omitempty"` // how many, where the format is not known (VGMdb)
 	Tracks         int    `json:"tracks"`
 	Type           string `json:"type"`
 	Disambiguation string `json:"disambiguation"`

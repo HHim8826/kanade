@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { tr } from './i18n.js';
 import { clock, player, queueId } from './player.js';
 
 // What this tab plays, told to Kanade: for the account's other devices, which list it to take the
@@ -34,7 +35,7 @@ export const device = (() => {
     return tab; // storage blocked: this tab alone
   }
 })();
-export const deviceName = fromAgent(navigator.userAgent) || '瀏覽器';
+export const deviceName = () => fromAgent(navigator.userAgent) || tr('瀏覽器');
 
 let active = false; // logged in
 let played = false; // this tab has played the song it has
@@ -87,7 +88,7 @@ function idle(again) {
   put(st);
 }
 
-const put = (st) => api('PUT', `/presence/players/${tab}`, { device, device_name: deviceName, seq: ++seq, ...st }, { allow401: true }).catch(() => {});
+const put = (st) => api('PUT', `/presence/players/${tab}`, { device, device_name: deviceName(), seq: ++seq, ...st }, { allow401: true }).catch(() => {});
 
 // A change is told a moment later, with those right after it: a song ending, the next one loaded
 // and started, its clock set to its start, is one report of the new song where it is (review #183).

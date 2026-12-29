@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 import { createStore, useStore } from './store.js';
 import { html } from './ui.js';
 
@@ -29,8 +30,8 @@ export function UpdateBar() {
   const { ready, later } = useStore(update);
   if (!ready || later) return null;
   return html`<div class="update-bar" role="status">
-    <span class="grow">Kanade 已更新，重新載入就會換成新版。</span>
-    <button class="btn text" onClick=${() => update.set({ later: true })}>稍後</button>
-    <button class="btn filled" onClick=${() => location.reload()}>重新載入</button>
+    <span class="grow">${tr('Kanade 已更新，重新載入就會換成新版。')}</span>
+    <button class="btn text" onClick=${() => update.set({ later: true })}>${tr('稍後')}</button>
+    <button class="btn filled" onClick=${() => location.reload()}>${tr('重新載入')}</button>
   </div>`;
 }

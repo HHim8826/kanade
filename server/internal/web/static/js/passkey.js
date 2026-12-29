@@ -1,4 +1,5 @@
 import { post } from './api.js';
+import { tr } from './i18n.js';
 
 // Passkeys (WebAuthn). The server's options and the device's answers carry binary data as
 // base64url text.
@@ -46,14 +47,14 @@ export function passkeyMessage(err) {
     case 'AbortError':
       return null;
     case 'InvalidStateError':
-      return '這個裝置已經有這個帳號的 passkey。';
+      return tr('這個裝置已經有這個帳號的 passkey。');
     case 'SecurityError':
-      return '這個網址不能使用 passkey（需要網站的 https 網址）。';
+      return tr('這個網址不能使用 passkey（需要網站的 https 網址）。');
     case 'NotSupportedError':
-      return '這個裝置不支援所需的 passkey 類型。';
+      return tr('這個裝置不支援所需的 passkey 類型。');
   }
-  if (err && err.status === 403) return '密碼錯誤。';
-  if (err && err.status === 429) return '嘗試次數過多，請 15 分鐘後再試。';
-  if (err && err.status === 401) return '無法用這個 passkey 登入：它可能已被移除，或屬於其他網站。';
-  return (err && err.message) || '發生錯誤';
+  if (err && err.status === 403) return tr('密碼錯誤。');
+  if (err && err.status === 429) return tr('嘗試次數過多，請 15 分鐘後再試。');
+  if (err && err.status === 401) return tr('無法用這個 passkey 登入：它可能已被移除，或屬於其他網站。');
+  return (err && err.message) || tr('發生錯誤');
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/importer"
 	"github.com/HHim8826/kanade/server/internal/library"
 	"github.com/HHim8826/kanade/server/internal/mover"
+	"github.com/HHim8826/kanade/server/internal/reason"
 	"github.com/HHim8826/kanade/server/internal/storage"
 	"github.com/HHim8826/kanade/server/internal/storesync"
 )
@@ -31,6 +32,7 @@ type storeInfo struct {
 	SignedIn bool             `json:"signed_in"`           // a OneDrive's sign-in is kept (true for others)
 	MovingIn int              `json:"moving_in,omitempty"` // moves not over whose files go there: it stays
 	Backups  bool             `json:"backups,omitempty"`   // the database's copies go there: it stays (#276)
+	reason.Is
 }
 
 // location says where a store is: its folder, bucket or OneDrive folder.
@@ -70,7 +72,8 @@ func (s *Server) storeInfo(ctx context.Context, st storage.Store) (storeInfo, er
 		return storeInfo{}, err
 	}
 	backups, err := backup.PlaceIs(ctx, s.db, st.ID)
-	return storeInfo{Store: st, Use: use, Location: location(st), SignedIn: st.SignedIn(), Running: running, MovingIn: moving, Backups: backups}, err
+	return storeInfo{Store: st, Use: use, Location: location(st), SignedIn: st.SignedIn(), Running: running, MovingIn: moving, Backups: backups,
+		Is: reason.For(st.Error)}, err
 }
 
 func (s *Server) storageInfo(w http.ResponseWriter, r *http.Request) {

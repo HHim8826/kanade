@@ -52,7 +52,7 @@ func TestVariantsKeptAndShuffled(t *testing.T) {
 	if variant(vocal.TrackID) != "" || variant(inst.TrackID) != VariantInstrumental {
 		t.Fatalf("published: %q %q", variant(vocal.TrackID), variant(inst.TrackID))
 	}
-	if _, err := s.ApplyChanges(ctx, SourceUser, "note", []Change{{"track", tv.TrackID, "version", Str("TV size")}}); err != nil {
+	if _, err := s.ApplyChanges(ctx, SourceUser, Say("track.edit", "title", "Song"), []Change{{"track", tv.TrackID, "version", Str("TV size")}}); err != nil {
 		t.Fatal(err)
 	}
 	if variant(tv.TrackID) != VariantShort {
@@ -66,7 +66,7 @@ func TestVariantsKeptAndShuffled(t *testing.T) {
 	if key(vocal.TrackID) != "song" || key(inst.TrackID) != "song" {
 		t.Fatalf("title keys: %q %q", key(vocal.TrackID), key(inst.TrackID))
 	}
-	g, err := s.ApplyChanges(ctx, SourceUser, "rename", []Change{{"track", inst.TrackID, "title", Str("Song (Live)")}})
+	g, err := s.ApplyChanges(ctx, SourceUser, Say("track.edit", "title", "Song"), []Change{{"track", inst.TrackID, "title", Str("Song (Live)")}})
 	if err != nil || variant(inst.TrackID) != "" || key(inst.TrackID) != "songlive" {
 		t.Fatalf("after the rename: %q %q %v", variant(inst.TrackID), key(inst.TrackID), err)
 	}

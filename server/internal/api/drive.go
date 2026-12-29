@@ -3,12 +3,11 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/HHim8826/kanade/server/internal/drivesync"
-	"html"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/HHim8826/kanade/server/internal/gdrive"
@@ -71,6 +70,7 @@ func (s *Server) driveAuth(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	s.keepLang(r, u)
 	writeJSON(w, http.StatusOK, map[string]string{"url": u})
 }
 
@@ -93,23 +93,23 @@ func (s *Server) driveAuthPaste(w http.ResponseWriter, r *http.Request) {
 // oauthCallback is public: Google redirects the administrator's browser here.
 // It only succeeds with a state that an authenticated /drive/auth call created.
 func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
+	lang := s.signInLang(r)
 	st, err := s.drive.Complete(r.Context(), r.URL.Query())
-	title, msg, code := "授權完成", s.site.Name()+" 已連線 Google Drive，可以關閉這個頁面。", http.StatusOK
 	if err != nil {
-		title, msg, code = "授權未完成", err.Error(), http.StatusBadRequest
+		code := http.StatusBadRequest
 		if errors.Is(err, gdrive.ErrBadState) {
 			code = http.StatusForbidden
 		}
 		s.log.Warn("oauth callback rejected", "err", err)
-	} else if st.TestingMode {
-		msg += " 注意：應用程式仍在「測試中」，授權 7 天後會失效。"
+		s.signInPage(w, lang, code, err)
+		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>%[1]s</title><body style="font:16px/1.6 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem">
-<h1>%[1]s</h1><p>%[2]s</p></body>`, html.EscapeString(title), html.EscapeString(msg))
+	t := signInSaid[lang]
+	lines := []string{strings.ReplaceAll(t.Drive, "{site}", s.site.Name())}
+	if st.TestingMode {
+		lines = append(lines, t.Testing)
+	}
+	s.signInPage(w, lang, http.StatusOK, nil, lines...)
 }
 
 // ---- reconciling with Drive and the inbox (P2-6) ----

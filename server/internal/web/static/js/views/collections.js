@@ -1,6 +1,7 @@
 import { useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
 import { addToPlaylist } from '../actions.js';
+import { fmtClock, fmtDate, tr } from '../i18n.js';
 import { enqueue, fromTrack, playNext, playQueue, shuffled } from '../player.js';
 import { go, href } from '../router.js';
 import { Cover, Dialog, Empty, ErrorBox, Icon, IconButton, Spinner, fmtTime, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
@@ -29,9 +30,9 @@ function NameDialog({ title, initial = '', action, onSubmit, close }) {
   };
   return html`<${Dialog} title=${title} onClose=${close}>
     <form onSubmit=${submit}>
-      <label class="field">名稱<input value=${name} maxlength="200" autofocus onInput=${(e) => setName(e.target.value)} /></label>
+      <label class="field">${tr('名稱')}<input value=${name} maxlength="200" autofocus onInput=${(e) => setName(e.target.value)} /></label>
       <div class="dialog-actions">
-        <button type="button" class="btn text" onClick=${close}>取消</button>
+        <button type="button" class="btn text" onClick=${close}>${tr('取消')}</button>
         <button class="btn filled" disabled=${busy || !name.trim()}>${action}</button>
       </div>
     </form>
@@ -39,18 +40,18 @@ function NameDialog({ title, initial = '', action, onSubmit, close }) {
 }
 
 function newPlaylist() {
-  showDialog((close) => html`<${NameDialog} title="新增歌單" action="建立" close=${close}
+  showDialog((close) => html`<${NameDialog} title=${tr('新增歌單')} action=${tr('建立')} close=${close}
     onSubmit=${async (name) => go('playlist/' + (await post('/playlists', { name })).id)} />`);
 }
 
 export function PlaylistsTab({ lists }) {
-  return html`<div class="actions"><button class="btn tonal" onClick=${newPlaylist}><${Icon} name="add" />新增歌單</button>
-      <button class="btn tonal" onClick=${newSmart}><${Icon} name="shuffle" />新增智慧歌單</button></div>
+  return html`<div class="actions"><button class="btn tonal" onClick=${newPlaylist}><${Icon} name="add" />${tr('新增歌單')}</button>
+      <button class="btn tonal" onClick=${newSmart}><${Icon} name="shuffle" />${tr('新增智慧歌單')}</button></div>
     ${lists.length === 0
-      ? html`<${Empty} icon="queue">還沒有歌單。在歌曲的「更多」選單選「加入歌單」，或按上面的按鈕建立。<//>`
+      ? html`<${Empty} icon="queue">${tr('還沒有歌單。在歌曲的「更多」選單選「加入歌單」，或按上面的按鈕建立。')}<//>`
       : html`<div class="grid">${lists.map((p) => html`<a key=${p.id} class="card album-card" href=${href('playlist/' + p.id)}>
           <${Cover} id=${p.cover_id} alt="" />
-          <div class="card-text"><div class="title" title=${p.name}>${p.name}</div><div class="sub">${p.smart ? '智慧歌單 · ' : ''}${p.tracks} 首</div></div>
+          <div class="card-text"><div class="title" title=${p.name}>${p.name}</div><div class="sub">${p.smart ? tr('智慧歌單 · {n} 首', { n: p.tracks }) : tr('{n} 首', { n: p.tracks })}</div></div>
         </a>`)}</div>`}`;
 }
 
@@ -59,28 +60,28 @@ export function FavoritesTab({ data }) {
   const albums = useSelection('favorite-albums');
   const songs = useSelection('favorite-songs');
   if (!items.length && !data.albums.length) {
-    return html`<${Empty} icon="favoriteOff">還沒有收藏。在歌曲的「更多」選單或專輯頁按愛心收藏。<//>`;
+    return html`<${Empty} icon="favoriteOff">${tr('還沒有收藏。在歌曲的「更多」選單或專輯頁按愛心收藏。')}<//>`;
   }
   return html`
-    ${data.albums.length > 0 && html`<div class="section-head"><h2 class="section-title">專輯</h2>
+    ${data.albums.length > 0 && html`<div class="section-head"><h2 class="section-title">${tr('專輯')}</h2>
       <div class="actions tight"><${SelectToggle} sel=${albums} /></div></div>
       <${AlbumGrid} albums=${data.albums} sel=${albums} />`}
-    ${items.length > 0 && html`<div class="section-head"><h2 class="section-title">歌曲 <span class="sub">${items.length} 首</span></h2>
+    ${items.length > 0 && html`<div class="section-head"><h2 class="section-title">${tr('歌曲')} <span class="sub">${tr('{n} 首', { n: items.length })}</span></h2>
       <div class="actions tight">
-        <button class="btn tonal" onClick=${() => playQueue(items, 0)}><${Icon} name="play" />播放</button>
-        <${IconButton} icon="shuffle" label="隨機播放" onClick=${() => playQueue(shuffled(items), 0)} />
+        <button class="btn tonal" onClick=${() => playQueue(items, 0)}><${Icon} name="play" />${tr('播放')}</button>
+        <${IconButton} icon="shuffle" label=${tr('隨機播放')} onClick=${() => playQueue(shuffled(items), 0)} />
         <${SelectToggle} sel=${songs} />
       </div></div>
       <${TrackList} items=${items} showAlbum sel=${songs} warm />`}
-    <${SelectBar} sel=${albums} noun="張" loaded=${data.albums.map((a) => a.id)} items=${data.albums}><${AlbumActions} sel=${albums} /><//>
-    <${SelectBar} sel=${songs} noun="首" loaded=${items.map((it) => it.trackId)} items=${items}><${SongActions} sel=${songs} /><//>`;
+    <${SelectBar} sel=${albums} kind="albums" loaded=${data.albums.map((a) => a.id)} items=${data.albums}><${AlbumActions} sel=${albums} /><//>
+    <${SelectBar} sel=${songs} kind="tracks" loaded=${items.map((it) => it.trackId)} items=${items}><${SongActions} sel=${songs} /><//>`;
 }
 
 const deletePlaylist = (p, title, children) => confirmDialog({
-  title, children, action: '刪除', danger: true,
+  title, children, action: tr('刪除'), danger: true,
   onConfirm: async () => {
     const r = await api('DELETE', '/playlists/' + p.id).catch(gone);
-    toast(r === GONE ? `「${p.name}」已經不在了（在別處刪除了）` : `已刪除「${p.name}」`);
+    toast(r === GONE ? tr('「{name}」已經不在了（在別處刪除了）', { name: p.name }) : tr('已刪除「{name}」', { name: p.name }));
     go('me/playlists');
   },
 });
@@ -119,45 +120,45 @@ export function Playlist({ id }) {
   const remove = async (item) => {
     try {
       await api('DELETE', `/playlists/${id}/items/${item.itemId}`);
-      toast(`已從歌單移除「${item.title}」`);
+      toast(tr('已從歌單移除「{title}」', { title: item.title }));
       pl.reload();
     } catch (e) {
       toast(e.message, 'error');
     }
   };
-  const rename = () => showDialog((close) => html`<${NameDialog} title="重新命名歌單" action="儲存" initial=${p.name} close=${close}
+  const rename = () => showDialog((close) => html`<${NameDialog} title=${tr('重新命名歌單')} action=${tr('儲存')} initial=${p.name} close=${close}
     onSubmit=${async (name) => { await api('PATCH', '/playlists/' + id, { name, description: p.description }); pl.reload(); }} />`);
-  const destroy = () => deletePlaylist(p, '刪除歌單', html`<p>要刪除「${p.name}」嗎？歌單裡的歌曲不會從曲庫刪除。</p>`);
+  const destroy = () => deletePlaylist(p, tr('刪除歌單'), html`<p>${tr('要刪除「{name}」嗎？歌單裡的歌曲不會從曲庫刪除。', { name: p.name })}</p>`);
 
   return html`<section>
     <header class="album-head">
       <${Cover} id=${p.cover_id} size=${600} alt=${p.name} className="big" />
       <div class="album-info">
         <div class="album-titles">
-          <div class="overline">歌單</div>
+          <div class="overline">${tr('歌單##one')}</div>
           <h1>${p.name}</h1>
           ${p.description && html`<div class="sub">${p.description}</div>`}
-          <div class="sub">${p.tracks} 首 · ${fmtTime(p.duration_ms)}</div>
+          <div class="sub">${tr('{tracks} 首 · {duration_ms}', { tracks: p.tracks, duration_ms: fmtTime(p.duration_ms) })}</div>
         </div>
         <div class="actions">
-          <button class="btn filled" disabled=${!items.length} onClick=${() => playQueue(items, 0)}><${Icon} name="play" />播放</button>
-          <button class="btn tonal" disabled=${!items.length} onClick=${() => playQueue(shuffled(items), 0)}><${Icon} name="shuffle" />隨機播放</button>
-          <${IconButton} icon="more" label="更多" onClick=${(e) => openMenu(e, [
-            items.length && { icon: 'playNext', label: '下一首播放', onClick: () => playNext(items) },
-            items.length && { icon: 'queue', label: '加入佇列', onClick: () => enqueue(items) },
-            items.length && { icon: 'playlistAdd', label: '加入其他歌單…', onClick: () => addToPlaylist(items) },
-            { icon: 'edit', label: '重新命名', onClick: rename },
-            { icon: 'delete', label: '刪除歌單', onClick: destroy },
+          <button class="btn filled" disabled=${!items.length} onClick=${() => playQueue(items, 0)}><${Icon} name="play" />${tr('播放')}</button>
+          <button class="btn tonal" disabled=${!items.length} onClick=${() => playQueue(shuffled(items), 0)}><${Icon} name="shuffle" />${tr('隨機播放')}</button>
+          <${IconButton} icon="more" label=${tr('更多')} onClick=${(e) => openMenu(e, [
+            items.length && { icon: 'playNext', label: tr('下一首播放'), onClick: () => playNext(items) },
+            items.length && { icon: 'queue', label: tr('加入佇列'), onClick: () => enqueue(items) },
+            items.length && { icon: 'playlistAdd', label: tr('加入其他歌單…'), onClick: () => addToPlaylist(items) },
+            { icon: 'edit', label: tr('重新命名'), onClick: rename },
+            { icon: 'delete', label: tr('刪除歌單'), onClick: destroy },
           ])} />
         </div>
       </div>
     </header>
     ${items.length === 0
-      ? html`<${Empty} icon="queue">歌單是空的。在歌曲的「更多」選單選「加入歌單」。<//>`
+      ? html`<${Empty} icon="queue">${tr('歌單是空的。在歌曲的「更多」選單選「加入歌單」。')}<//>`
       : html`<${TrackList} items=${items} showAlbum warm onReorder=${reorder} menuExtra=${(it, i, e) => [
-          i > 0 && { icon: 'up', label: '上移', onClick: keeps(e, -1, () => reorder(i, i - 1)) },
-          i < items.length - 1 && { icon: 'down', label: '下移', onClick: keeps(e, 1, () => reorder(i, i + 1)) },
-          { icon: 'delete', label: '從歌單移除', onClick: keeps(e, 0, () => remove(it)) },
+          i > 0 && { icon: 'up', label: tr('上移'), onClick: keeps(e, -1, () => reorder(i, i - 1)) },
+          i < items.length - 1 && { icon: 'down', label: tr('下移'), onClick: keeps(e, 1, () => reorder(i, i + 1)) },
+          { icon: 'delete', label: tr('從歌單移除'), onClick: keeps(e, 0, () => remove(it)) },
         ]} />`}
   </section>`;
 }
@@ -165,33 +166,33 @@ export function Playlist({ id }) {
 // SmartPlaylist shows what a smart playlist picks now (review #96), to play as it is or on and on.
 function SmartPlaylist({ p, names, reload }) {
   const items = p.items.map((it, i) => ({ ...fromTrack(it), key: 's' + it.id + ':' + i }));
-  const rename = () => showDialog((close) => html`<${NameDialog} title="重新命名歌單" action="儲存" initial=${p.name} close=${close}
+  const rename = () => showDialog((close) => html`<${NameDialog} title=${tr('重新命名歌單')} action=${tr('儲存')} initial=${p.name} close=${close}
     onSubmit=${async (name) => { await api('PATCH', '/playlists/' + p.id, { name, description: p.description }); reload(); }} />`);
-  const destroy = () => deletePlaylist(p, '刪除智慧歌單', html`<p>只刪除這個智慧歌單的條件；曲庫裡的歌曲都不受影響。</p>`);
+  const destroy = () => deletePlaylist(p, tr('刪除智慧歌單'), html`<p>${tr('只刪除這個智慧歌單的條件；曲庫裡的歌曲都不受影響。')}</p>`);
   return html`<section>
     <header class="album-head">
       <${Cover} id=${p.cover_id} size=${600} alt=${p.name} className="big" />
       <div class="album-info">
         <div class="album-titles">
-          <div class="overline">智慧歌單</div>
+          <div class="overline">${tr('智慧歌單')}</div>
           <h1>${p.name}</h1>
           <div class="sub">${describe(p.rules, names)}</div>
-          <div class="sub">${p.tracks} 首 · ${fmtTime(p.duration_ms)}${p.matches > p.tracks ? `（符合條件的有 ${p.matches} 首）` : ''}</div>
+          <div class="sub">${tr('{tracks} 首 · {duration_ms}{matches}', { tracks: p.tracks, duration_ms: fmtTime(p.duration_ms), matches: p.matches > p.tracks ? tr('（符合條件的有 {matches} 首）', { matches: p.matches }) : '' })}</div>
         </div>
         <div class="actions">
           <${SmartActions} p=${p} items=${items} />
-          <${IconButton} icon="more" label="更多" onClick=${(e) => openMenu(e, [
-            { icon: 'edit', label: '編輯條件…', onClick: () => editSmart(p) },
-            items.length && { icon: 'playlistAdd', label: '另存為一般歌單', onClick: () => saveAsPlain(p, items) },
-            items.length && { icon: 'queue', label: '加入佇列', onClick: () => enqueue(items) },
-            { icon: 'edit', label: '重新命名', onClick: rename },
-            { icon: 'delete', label: '刪除智慧歌單', onClick: destroy },
+          <${IconButton} icon="more" label=${tr('更多')} onClick=${(e) => openMenu(e, [
+            { icon: 'edit', label: tr('編輯條件…'), onClick: () => editSmart(p) },
+            items.length && { icon: 'playlistAdd', label: tr('另存為一般歌單'), onClick: () => saveAsPlain(p, items) },
+            items.length && { icon: 'queue', label: tr('加入佇列'), onClick: () => enqueue(items) },
+            { icon: 'edit', label: tr('重新命名'), onClick: rename },
+            { icon: 'delete', label: tr('刪除智慧歌單'), onClick: destroy },
           ])} />
         </div>
       </div>
     </header>
-    <p class="hint">內容依條件即時挑選：曲庫、分類、收藏或聆聽紀錄改變後，重新開啟就會更新。「依條件一直播」每次接歌都重新挑，不重複最近播過的歌。</p>
-    ${items.length === 0 ? html`<${Empty} icon="queue">目前沒有符合條件的歌。<//>` : html`<${TrackList} items=${items} showAlbum warm />`}
+    <p class="hint">${tr('內容依條件即時挑選：曲庫、分類、收藏或聆聽紀錄改變後，重新開啟就會更新。「依條件一直播」每次接歌都重新挑，不重複最近播過的歌。')}</p>
+    ${items.length === 0 ? html`<${Empty} icon="queue">${tr('目前沒有符合條件的歌。')}<//>` : html`<${TrackList} items=${items} showAlbum warm />`}
   </section>`;
 }
 
@@ -201,11 +202,11 @@ const dayLabel = (ms) => {
   const d = new Date(ms), today = new Date();
   const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((start(today) - start(d)) / 86400000);
-  if (days === 0) return '今天';
-  if (days === 1) return '昨天';
-  return d.toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+  if (days === 0) return tr('今天');
+  if (days === 1) return tr('昨天');
+  return fmtDate(d, { month: 'long', day: 'numeric', weekday: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
 };
-const clock = (ms) => new Date(ms).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+const clock = (ms) => fmtClock(ms, { hour: '2-digit', minute: '2-digit' });
 
 // HistoryTab is the history tab of "my" page (review #190).
 export function HistoryTab() {
@@ -232,11 +233,11 @@ export function HistoryTab() {
   const topItems = (top.data || []).slice(0, 10).map((t) => ({ ...fromTrack(t), plays: t.plays, key: 't' + t.id }));
   let lastDay = '';
   return html`
-    ${topItems.length > 0 && html`<h2 class="section-title">最近 30 天最常播放</h2>
-      <${TrackList} items=${topItems} showAlbum meta=${(it) => html`<span>${it.plays} 次</span>`} />`}
-    <h2 class="section-title">最近播放</h2>
+    ${topItems.length > 0 && html`<h2 class="section-title">${tr('最近 30 天最常播放')}</h2>
+      <${TrackList} items=${topItems} showAlbum meta=${(it) => html`<span>${tr('{plays} 次', { plays: it.plays })}</span>`} />`}
+    <h2 class="section-title">${tr('最近播放')}</h2>
     ${first.loading && !first.data ? html`<${Spinner} />` : html`<${ErrorBox} error=${first.error} onRetry=${first.reload} />`}
-    ${first.data && !list.length && html`<${Empty} icon="history">還沒有播放記錄。<//>`}
+    ${first.data && !list.length && html`<${Empty} icon="history">${tr('還沒有播放記錄。')}<//>`}
     <ul class="list">${list.map((h) => {
       const day = dayLabel(h.updated_at);
       const head = day !== lastDay;
@@ -246,10 +247,10 @@ export function HistoryTab() {
         <button class="row plain wide" onClick=${() => playInAlbum({ ...h, position_ms: 0, finished: false })}>
           <${Cover} id=${h.cover_id} size=${96} className="thumb" />
           <span class="grow track-text"><span class="title">${h.title}</span>
-            <span class="sub">${[h.artist || '未知歌手', h.album].filter(Boolean).join(' · ')}</span></span>
+            <span class="sub">${[h.artist || tr('未知歌手'), h.album].filter(Boolean).join(' · ')}</span></span>
           <span class="sub">${clock(h.updated_at)}</span>
         </button></li>`;
     })}</ul>
     ${first.data && list.length >= 50 && !more.done && html`<div class="actions center">
-      <button class="btn tonal" disabled=${more.busy} onClick=${loadMore}>載入更多</button></div>`}`;
+      <button class="btn tonal" disabled=${more.busy} onClick=${loadMore}>${tr('載入更多')}</button></div>`}`;
 }

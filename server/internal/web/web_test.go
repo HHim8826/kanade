@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -159,5 +160,37 @@ func TestSite(t *testing.T) {
 	if old := get("/app/site/fedcba987654/icon-192.png", ""); old.Code != 200 || old.Body.String() != "0123456789ab icon-192.png" ||
 		old.Header().Get("Cache-Control") != "no-cache" {
 		t.Fatalf("an old icon: %d %q %v", old.Code, old.Body, old.Header())
+	}
+}
+
+// The languages' texts are served as the scripts are: below the version, for good; one changed
+// alone gives the page another version, so browsers fetch the new texts.
+func TestLocales(t *testing.T) {
+	shell := []byte(`<script type="module" src="/app/{{V}}/js/app.js"></script>`)
+	site := &fakeSite{name: "Kanade"}
+	get := func(h http.Handler, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		return rec
+	}
+	h := Handler(site)
+	version := get(h, "/app/version").Body.String()
+	for _, code := range []string{"zh-Hans", "en", "ja"} { // Traditional Chinese is the texts' own
+		rec := get(h, "/app/"+version+"/locales/"+code+".json")
+		var texts map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &texts); rec.Code != http.StatusOK || err != nil || len(texts) < 1000 {
+			t.Fatalf("%s: %d %v, %d texts", code, rec.Code, err, len(texts))
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+			t.Fatalf("%s: %v", code, rec.Header())
+		}
+	}
+	one := handlerFor(fstest.MapFS{"index.html": {Data: shell}, "locales/en.json": {Data: []byte(`{"歌": "song"}`)}}, site)
+	other := handlerFor(fstest.MapFS{"index.html": {Data: shell}, "locales/en.json": {Data: []byte(`{"歌": "Song"}`)}}, site)
+	if a, b := get(one, "/app/version").Body.String(), get(other, "/app/version").Body.String(); a == b {
+		t.Fatalf("both are %s", a)
+	}
+	if a, b := get(one, "/app/"), get(other, "/app/"); a.Header().Get("ETag") == b.Header().Get("ETag") {
+		t.Fatal("the shell's validator is the same")
 	}
 }

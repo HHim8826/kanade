@@ -100,7 +100,7 @@ func TestProposal(t *testing.T) {
 	if c := got["track:11:artist"]; c.New != "葉月絵理乃" || !c.Default {
 		t.Fatalf("artist %+v", c)
 	}
-	if c := got["track:12:title"]; c.New != "雨降花" || c.Default || !strings.Contains(c.Warn, "長度不符") {
+	if c := got["track:12:title"]; c.New != "雨降花" || c.Default || c.WarnIs == nil || c.WarnIs.Code != "length_off" {
 		t.Fatalf("track 2 should be flagged: %+v", c)
 	}
 	if p.Matched != 2 || !p.Cover {

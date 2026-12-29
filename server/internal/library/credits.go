@@ -443,9 +443,9 @@ func (s *Store) DecideSplits(ctx context.Context, list []SplitDecision) (int64, 
 	if len(list) == 0 || len(list) > 500 {
 		return 0, invalid("1 to 500 names at a time")
 	}
-	summary := "拆分歌手名稱"
+	summary := Say("artists.split")
 	if len(list) == 1 {
-		summary = "拆分「" + list[0].Name + "」"
+		summary = Say("artist.split", "name", list[0].Name)
 	}
 	return s.edit(ctx, SourceUser, summary, func(e *editor) error {
 		for _, d := range list {

@@ -300,6 +300,17 @@ func TestServiceShowsWhatPlays(t *testing.T) {
 	if a := f.next(3)["activities"].([]any)[0].(map[string]any); a["state"] != "Round Table · 已暫停" || a["timestamps"] != nil || a["name"] != "奏の音楽室" {
 		t.Fatalf("paused, shown %v", a)
 	}
+	// Its language changed while it is shown.
+	en, xx := "en", "xx"
+	if err := s.Change(context.Background(), 1, nil, nil, &ShowChange{Locale: &en}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a := f.next(3)["activities"].([]any)[0].(map[string]any); a["state"] != "Round Table · Paused" {
+		t.Fatalf("paused, in English %v", a)
+	}
+	if err := s.Change(context.Background(), 1, nil, nil, &ShowChange{Locale: &xx}, nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a language there is not: %v", err)
+	}
 	// Stopped: cleared, then the connection goes.
 	hub.Put(1, 7, "tab-a-1234", playing(3, presence.Stopped, "", 0))
 	if p := f.next(3); len(p["activities"].([]any)) != 0 {
@@ -401,14 +412,19 @@ func TestServiceShowsCover(t *testing.T) {
 
 func TestActivity(t *testing.T) {
 	now := time.UnixMilli(1_800_000_000_000)
-	a := Activity("Kanade", presence.Shown{State: presence.Playing, Title: "A", Artist: "B", Album: "C", PositionMS: 1000, DurationMS: 5000}, "", now)
+	a := Activity("Kanade", presence.Shown{State: presence.Playing, Title: "A", Artist: "B", Album: "C", PositionMS: 1000, DurationMS: 5000}, "", "", now)
 	if a["details"] != "A ♪" || a["state"] != "B · C" || a["assets"] != nil || a["timestamps"].(map[string]any)["start"] != now.UnixMilli()-1000 {
 		t.Fatalf("%v", a)
 	}
-	if Activity("Kanade", presence.Shown{State: "none"}, "", now) != nil {
+	if Activity("Kanade", presence.Shown{State: "none"}, "", "", now) != nil {
 		t.Fatal("none")
 	}
-	long := Activity("Kanade", presence.Shown{State: presence.Playing, Title: strings.Repeat("長", 300)}, "", now)
+	for lang, want := range map[string]string{"": "B · 已暫停", "zh-Hans": "B · 已暂停", "en": "B · Paused", "ja": "B · 一時停止中"} {
+		if a := Activity("Kanade", presence.Shown{State: presence.Paused, Title: "A", Artist: "B"}, "x", lang, now); a["state"] != want {
+			t.Errorf("%q: %v", lang, a["state"])
+		}
+	}
+	long := Activity("Kanade", presence.Shown{State: presence.Playing, Title: strings.Repeat("長", 300)}, "", "", now)
 	if n := len([]rune(long["details"].(string))); n != 128 {
 		t.Fatal(n)
 	}
@@ -426,7 +442,7 @@ func TestGatewayRefusingRenewedTokens(t *testing.T) {
 	}
 	time.Sleep(200 * time.Millisecond)
 	l, _ := s.Link(context.Background(), 1)
-	if l.Error == "" || !strings.Contains(l.Error, "Social SDK") {
+	if l.Error == "" || !strings.Contains(l.Error, "the gateway refuses it") {
 		t.Fatalf("not refused: %+v", l)
 	}
 	if c, r := f.conns.Load(), f.refreshes.Load(); c != 2 || r != 1 {

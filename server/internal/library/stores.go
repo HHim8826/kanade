@@ -226,8 +226,7 @@ func (s *Store) ForgetStore(ctx context.Context, tx *sql.Tx, kind string, id int
 		}
 	}
 	if len(tracks) > 0 {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO edit_groups (source, summary, created_at) VALUES (?, ?, ?)`,
-			SourceUser, fmt.Sprintf("移除儲存位置「%s」（%d 首）", name, len(tracks)), db.Now()); err != nil {
+		if _, err := addGroup(ctx, tx, SourceUser, Say("store.remove", "name", name, "songs", len(tracks))); err != nil {
 			return 0, err
 		}
 	}

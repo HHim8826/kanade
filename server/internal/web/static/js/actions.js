@@ -1,5 +1,6 @@
 import { useState } from '../vendor/hooks.module.js';
 import { api, get, post } from './api.js';
+import { tr } from './i18n.js';
 import { enqueue, playNext } from './player.js';
 import { go } from './router.js';
 import { createStore, useStore } from './store.js';
@@ -37,7 +38,7 @@ export async function toggleFav(kind, id) {
   apply(on);
   try {
     await api(on ? 'PUT' : 'DELETE', `/favorites/${key}/${id}`);
-    toast(on ? '已加入收藏' : '已從收藏移除');
+    toast(on ? tr('已加入收藏') : tr('已從收藏移除'));
   } catch (e) {
     apply(!on);
     toast(e.message, 'error');
@@ -51,16 +52,16 @@ export function trackMenu(e, item, extra = []) {
   const fav = item.trackId && favs.get().tracks.has(item.trackId);
   const opener = e.currentTarget;
   openMenu(e, [
-    { icon: 'playNext', label: '下一首播放', onClick: () => playNext(item) },
-    { icon: 'queue', label: '加入佇列', onClick: () => enqueue(item) },
-    item.trackId && { icon: 'playlistAdd', label: '加入歌單…', onClick: () => addToPlaylist([item]) },
-    item.trackId && { icon: fav ? 'favorite' : 'favoriteOff', label: fav ? '取消收藏' : '收藏', onClick: () => toggleFav('track', item.trackId) },
+    { icon: 'playNext', label: tr('下一首播放'), onClick: () => playNext(item) },
+    { icon: 'queue', label: tr('加入佇列'), onClick: () => enqueue(item) },
+    item.trackId && { icon: 'playlistAdd', label: tr('加入歌單…'), onClick: () => addToPlaylist([item]) },
+    item.trackId && { icon: fav ? 'favorite' : 'favoriteOff', label: fav ? tr('取消收藏') : tr('收藏##do'), onClick: () => toggleFav('track', item.trackId) },
     '-',
-    item.albumId && { icon: 'album', label: '前往專輯', onClick: () => go('album/' + item.albumId) },
-    item.trackId && { icon: 'person', label: '前往歌手', onClick: () => goToArtist(item, opener) },
-    item.trackId && { icon: 'edit', label: '編輯資訊…', onClick: () => editTrack(item.trackId) },
-    item.trackId && { icon: 'mic', label: '人聲判定…', onClick: () => vocalsDialog(item) },
-    item.trackId && { icon: 'info', label: '歌曲資訊…', onClick: () => songInfo(item) },
+    item.albumId && { icon: 'album', label: tr('前往專輯'), onClick: () => go('album/' + item.albumId) },
+    item.trackId && { icon: 'person', label: tr('前往歌手'), onClick: () => goToArtist(item, opener) },
+    item.trackId && { icon: 'edit', label: tr('編輯資訊…'), onClick: () => editTrack(item.trackId) },
+    item.trackId && { icon: 'mic', label: tr('人聲判定…'), onClick: () => vocalsDialog(item) },
+    item.trackId && { icon: 'info', label: tr('歌曲資訊…'), onClick: () => songInfo(item) },
     ...extra,
   ]);
 }
@@ -71,7 +72,7 @@ export function trackMenu(e, item, extra = []) {
 export async function goToArtist(item, opener) {
   const still = staying();
   let credits, said = 0;
-  const slow = setTimeout(() => { said = toast('正在讀取歌手…'); }, 600);
+  const slow = setTimeout(() => { said = toast(tr('正在讀取歌手…')); }, 600);
   try {
     credits = (await get('/tracks/' + item.trackId)).credits || [];
   } catch (err) {
@@ -83,11 +84,11 @@ export async function goToArtist(item, opener) {
   if (!still()) return;
   const seen = new Set();
   const people = credits.filter((c) => (c.role === 'artist' || c.role === 'voice') && !seen.has(c.artist_id) && seen.add(c.artist_id));
-  if (!people.length) return toast('這首歌沒有歌手資料');
+  if (!people.length) return toast(tr('這首歌沒有歌手資料'));
   if (people.length === 1) return go('artist/' + people[0].artist_id);
   if (!opener || !opener.isConnected) opener = document.body;
   openMenu({ currentTarget: opener, type: 'click', stopPropagation() {} },
-    people.map((c) => ({ icon: 'person', label: c.role === 'voice' ? `${c.name}（聲優）` : c.name, onClick: () => go('artist/' + c.artist_id) })));
+    people.map((c) => ({ icon: 'person', label: c.role === 'voice' ? tr('{name}（聲優）', { name: c.name }) : c.name, onClick: () => go('artist/' + c.artist_id) })));
 }
 
 // ---- playlists ----
@@ -113,27 +114,27 @@ function AddToPlaylist({ items, close }) {
   };
   const addTo = (p) => run(async () => {
     await post(`/playlists/${p.id}/items`, { items: payload });
-    toast(`已加入「${p.name}」`);
+    toast(tr('已加入「{name}」', { name: p.name }));
   });
   const create = (e) => {
     e.preventDefault();
     if (!name.trim()) return;
     run(async () => {
       const p = await post('/playlists', { name, items: payload });
-      toast(`已建立「${p.name}」`);
+      toast(tr('已建立「{name}」', { name: p.name }));
     });
   };
-  return html`<${Dialog} title=${items.length > 1 ? `將 ${items.length} 首加入歌單` : '加入歌單'} onClose=${close}
-      actions=${html`<button class="btn text" onClick=${close}>取消</button>`}>
+  return html`<${Dialog} title=${items.length > 1 ? tr('將 {n} 首加入歌單', { n: items.length }) : tr('加入歌單')} onClose=${close}
+      actions=${html`<button class="btn text" onClick=${close}>${tr('取消')}</button>`}>
     <form class="inline-form" onSubmit=${create}>
-      <input placeholder="新歌單名稱" value=${name} maxlength="200" onInput=${(e) => setName(e.target.value)} aria-label="新歌單名稱" />
-      <button class="btn tonal" disabled=${busy || !name.trim()}>建立並加入</button>
+      <input placeholder=${tr('新歌單名稱')} value=${name} maxlength="200" onInput=${(e) => setName(e.target.value)} aria-label=${tr('新歌單名稱')} />
+      <button class="btn tonal" disabled=${busy || !name.trim()}>${tr('建立並加入')}</button>
     </form>
     ${lists.loading ? html`<${Spinner} />` : html`<${ErrorBox} error=${lists.error} onRetry=${lists.reload} />`}
     ${lists.data && html`<ul class="list">${lists.data.map((p) => html`<li key=${p.id}>
       <button class="row plain wide" disabled=${busy} onClick=${() => addTo(p)}>
         <${Cover} id=${p.cover_id} size=${96} className="thumb" />
-        <span class="grow title">${p.name}</span><span class="sub">${p.tracks} 首</span>
+        <span class="grow title">${p.name}</span><span class="sub">${tr('{tracks} 首', { tracks: p.tracks })}</span>
       </button></li>`)}</ul>`}
   <//>`;
 }

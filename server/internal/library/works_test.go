@@ -141,10 +141,14 @@ func TestWorks(t *testing.T) {
 	}
 	labels := ""
 	for _, e := range eg.Edits {
-		labels += e.Target + ":" + e.OldLabel + "→" + e.NewLabel + ";"
+		labels += e.Target + ":" + said(e.OldIs) + "→" + said(e.NewIs) + "\n"
 	}
-	if !strings.Contains(labels, "track:ARIA The ANIMATION（片頭曲） 第 1–13 話→ARIA The ORIGINATION（片頭曲） 第 1–13 話;") ||
-		!strings.Contains(labels, "album:ARIA The ANIMATION、ARIA The NATURAL→ARIA The NATURAL、ARIA The ORIGINATION;") {
+	name := func(n string) string { return `{"code":"name","params":{"name":"` + n + `"}}` }
+	op := func(n string) string {
+		return `[{"code":"used","params":{"in":` + name(n) + `,"note":"第 1–13 話","use":"op"}}]`
+	}
+	if !strings.Contains(labels, "track:"+op("ARIA The ANIMATION")+"→"+op("ARIA The ORIGINATION")+"\n") ||
+		!strings.Contains(labels, "album:["+name("ARIA The ANIMATION")+","+name("ARIA The NATURAL")+"]→["+name("ARIA The NATURAL")+","+name("ARIA The ORIGINATION")+"]\n") {
 		t.Fatalf("labels %s", labels)
 	}
 	if _, conflicts, err := s.Undo(ctx, g); err != nil || len(conflicts) > 0 {

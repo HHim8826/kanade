@@ -151,7 +151,7 @@ func ProposeVGMdb(album *library.AlbumDetail, v *VGMdbAlbum) *Proposal {
 	if v.ID > 0 {
 		p.Release.ID = strconv.FormatInt(v.ID, 10)
 	}
-	p.Release.Format = fmt.Sprintf("%d 張", len(v.Discs))
+	p.Release.Discs = len(v.Discs)
 	p.Cover = v.coverURL() != ""
 	return p
 }

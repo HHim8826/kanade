@@ -1,9 +1,11 @@
 import { useEffect, useState } from '../../vendor/hooks.module.js';
 import { get, post } from '../api.js';
+import { tr } from '../i18n.js';
 import { loginWithPasskey, passkeyMessage, passkeysSupported } from '../passkey.js';
 import { iconURL, site } from '../site.js';
 import { useStore } from '../store.js';
 import { ErrorBox, Icon, html } from '../ui.js';
+import { LanguagePicker } from './language.js';
 
 export function Login({ onLogin }) {
   const [username, setUsername] = useState('');
@@ -42,9 +44,9 @@ export function Login({ onLogin }) {
       // Refused for guesses from elsewhere: not this person's mistake, and not over in 15 minutes
       // while it goes on (review #182).
       const everyone = err.body && err.body.reason === 'throttled_all';
-      setError(err.status === 401 ? new Error('帳號或密碼錯誤')
-        : everyone ? new Error('最近有許多來自其他地方的錯誤密碼，暫時不接受新裝置用密碼登入。請改用 passkey，或用曾經登入過的瀏覽器登入。')
-          : err.status === 429 ? new Error('嘗試次數過多，請 15 分鐘後再試') : err);
+      setError(err.status === 401 ? new Error(tr('帳號或密碼錯誤'))
+        : everyone ? new Error(tr('最近有許多來自其他地方的錯誤密碼，暫時不接受新裝置用密碼登入。請改用 passkey，或用曾經登入過的瀏覽器登入。'))
+          : err.status === 429 ? new Error(tr('嘗試次數過多，請 15 分鐘後再試')) : err);
       setBusy(false);
     }
   };
@@ -52,12 +54,13 @@ export function Login({ onLogin }) {
   return html`<main class="login">
     <form class="card pad login-card" onSubmit=${submit}>
       <div class="brand">${s.icon ? html`<img class="brand-icon" src=${iconURL(s.icon, 192)} alt="" />` : html`<${Icon} name="library" size=${40} />`}<h1>${s.name}</h1></div>
-      <label class="field"><span>帳號</span><input autocomplete="username" value=${username} onInput=${(e) => setUsername(e.target.value)} required /></label>
-      <label class="field"><span>密碼</span><input type="password" autocomplete="current-password" value=${password} onInput=${(e) => setPassword(e.target.value)} required /></label>
+      <label class="field"><span>${tr('帳號##login')}</span><input autocomplete="username" value=${username} onInput=${(e) => setUsername(e.target.value)} required /></label>
+      <label class="field"><span>${tr('密碼')}</span><input type="password" autocomplete="current-password" value=${password} onInput=${(e) => setPassword(e.target.value)} required /></label>
       <${ErrorBox} error=${error} />
-      <button class="btn filled wide" disabled=${busy}>${busy ? '登入中…' : '登入'}</button>
-      ${passkeys && html`<div class="or"><span>或</span></div>
-        <button type="button" class="btn outlined wide" disabled=${busy} onClick=${withPasskey}><${Icon} name="passkey" />使用 passkey 登入</button>`}
+      <button class="btn filled wide" disabled=${busy}>${busy ? tr('登入中…') : tr('登入')}</button>
+      ${passkeys && html`<div class="or"><span>${tr('或')}</span></div>
+        <button type="button" class="btn outlined wide" disabled=${busy} onClick=${withPasskey}><${Icon} name="passkey" />${tr('使用 passkey 登入')}</button>`}
     </form>
+    <${LanguagePicker} />
   </main>`;
 }

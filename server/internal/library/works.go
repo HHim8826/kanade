@@ -434,13 +434,13 @@ func (s *Store) LinkWork(ctx context.Context, album, work, replace int64) (int64
 	if err != nil {
 		return 0, err
 	}
-	summary := fmt.Sprintf("將「%s」關聯到作品「%s」", title, name)
+	summary := Say("album.work", "title", title, "work", name)
 	if replace > 0 {
 		old, err := s.workName(ctx, replace)
 		if err != nil {
 			return 0, err
 		}
-		summary = fmt.Sprintf("「%s」的作品從「%s」改為「%s」", title, old, name)
+		summary = Say("album.work_to", "title", title, "old", old, "work", name)
 	}
 	return s.edit(ctx, SourceUser, summary, func(e *editor) error {
 		ids, err := e.albumWorks(album)
@@ -477,7 +477,7 @@ func (s *Store) LinkAlbums(ctx context.Context, albums []int64, work int64) (int
 	if err != nil {
 		return 0, err
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("將 %d 張專輯關聯到作品「%s」", len(albums), name), func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("albums.work", "n", len(albums), "work", name), func(e *editor) error {
 		for _, id := range albums {
 			if _, err := brief(ctx, e.tx, id); err != nil {
 				return err
@@ -512,7 +512,7 @@ func (s *Store) UnlinkWork(ctx context.Context, album, work int64) (int64, error
 	if err != nil {
 		return 0, err
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("解除「%s」與作品「%s」的關聯", title, name), func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("album.work_off", "title", title, "work", name), func(e *editor) error {
 		ids, err := e.albumWorks(album)
 		if err != nil {
 			return err
@@ -554,7 +554,7 @@ func (s *Store) SetTrackWorks(ctx context.Context, track int64, list []TrackWork
 		}
 		clean = append(clean, w)
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("修改「%s」的作品用途", title), func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("track.uses", "title", title), func(e *editor) error {
 		return e.setWorks("track", track, Str(encodeTrackWorks(clean)))
 	})
 }
@@ -580,40 +580,33 @@ func (e *editor) moveWorks(from, to int64) error {
 	return e.setWorks("album", from, Str(""))
 }
 
-// useNames say a use as the edit log shows it.
-var useNames = map[string]string{"op": "片頭曲", "ed": "片尾曲", "insert": "插曲", "theme": "主題曲", "character": "角色歌",
-	"bgm": "配樂", "other": "其他"}
-
-// worksLabel says an album's or a song's works as the edit log shows them.
-func (s *Store) worksLabel(ctx context.Context, target string, v *string) string {
+// worksAre says an album's or a song's works, a song's with what it is in them, for the edit log.
+func (s *Store) worksAre(ctx context.Context, target string, v *string) []Said {
 	if v == nil || *v == "" || *v == "[]" {
-		return "（無）"
+		return []Said{Say("none")}
 	}
-	name := func(id int64) string {
+	work := func(id int64) Said {
 		n, err := s.workName(ctx, id)
 		if err != nil {
-			return "（作品 " + strconv.FormatInt(id, 10) + "）"
+			return Say("work", "id", id)
 		}
-		return n
+		return Say("name", "name", n)
 	}
-	var parts []string
+	var out []Said
 	if target == "album" {
 		for _, id := range decodeIDs(*v) {
-			parts = append(parts, name(id))
+			out = append(out, work(id))
 		}
-	} else {
-		for _, w := range decodeTrackWorks(v) {
-			p := name(w.Work)
-			if u := useNames[w.Use]; u != "" {
-				p += "（" + u + "）"
-			}
-			if w.Note != "" {
-				p += " " + w.Note
-			}
-			parts = append(parts, p)
-		}
+		return out
 	}
-	return strings.Join(parts, "、")
+	for _, w := range decodeTrackWorks(v) {
+		is := work(w.Work)
+		if w.Use != "" || w.Note != "" {
+			is = Say("used", "in", is, "use", w.Use, "note", w.Note)
+		}
+		out = append(out, is)
+	}
+	return out
 }
 
 // ---- an album's own entry (review #94: Bangumi's music subjects) ----
@@ -700,14 +693,14 @@ func (s *Store) SetAlbumSubject(ctx context.Context, album, work int64) (int64, 
 	if err != nil {
 		return 0, err
 	}
-	summary := fmt.Sprintf("解除「%s」的 Bangumi 條目", title)
+	summary := Say("album.entry_off", "title", title)
 	var v *string
 	if work > 0 {
 		name, err := s.workName(ctx, work)
 		if err != nil {
 			return 0, err
 		}
-		summary, v = fmt.Sprintf("將「%s」綁定 Bangumi 條目「%s」", title, name), num(work)
+		summary, v = Say("album.entry", "title", title, "work", name), num(work)
 	}
 	return s.edit(ctx, SourceUser, summary, func(e *editor) error {
 		cur, ok, err := e.currentSubject(album)

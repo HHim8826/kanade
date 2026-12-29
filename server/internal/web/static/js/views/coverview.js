@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { coverURL } from '../api.js';
+import { tr } from '../i18n.js';
 import { player } from '../player.js';
 import { Icon, IconButton, Spinner, html, menuHas, showDialog, useLayer } from '../ui.js';
 
@@ -26,7 +27,7 @@ const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 // PictureViewer shows items ({ key, small, full, info, alt }: info says what one is, in place of
 // its size) from the one at start. more(e, item, index) opens what can be done to one; notice is
 // shown under the bar.
-export function PictureViewer({ items, start = 0, title, label = '封面', more, notice, close }) {
+export function PictureViewer({ items, start = 0, title, label = tr('封面'), more, notice, close }) {
   const [light, setLight] = useState(() => {
     try {
       return localStorage.getItem(BG) === 'light';
@@ -262,42 +263,42 @@ export function PictureViewer({ items, start = 0, title, label = '封面', more,
     setTries((n) => n + 1);
   };
   const info = item.info ?? (ok ? `${nat.w} × ${nat.h}` : '');
-  const loading = orig === 'loading' && !failed ? '載入原圖…' : '';
+  const loading = orig === 'loading' && !failed ? tr('載入原圖…') : '';
   const many = items.length > 1;
   const nav = (e) => e.stopPropagation(); // a press on the arrows is not a drag of the picture
-  return html`<div class=${'cover-view' + (light ? ' light' : '')} role="dialog" aria-modal="true" aria-label=${`${label}：${title || ''}`} ref=${root}>
+  return html`<div class=${'cover-view' + (light ? ' light' : '')} role="dialog" aria-modal="true" aria-label=${tr('{label}：{title}', { label, title: title || '' })} ref=${root}>
     <div class="cover-bar">
       <div class="cover-title">
         <div class="title">${title}</div>
         <div class="dims">${[many && `${at + 1} / ${items.length}`, info, loading].filter(Boolean).join(' · ')}</div>
       </div>
-      ${orig === 'failed' && !failed && html`<button class="btn text" onClick=${retry}>原圖載入失敗，重試</button>`}
-      <${IconButton} icon="zoomOut" label="縮小" className="zoom-btn" onClick=${() => zoomAt(view2.s / 1.25)} disabled=${view2.s <= least + 0.001} />
-      <${IconButton} icon="zoomIn" label="放大" className="zoom-btn" onClick=${() => zoomAt(view2.s * 1.25)} disabled=${!nat || view2.s >= most - 0.001} />
+      ${orig === 'failed' && !failed && html`<button class="btn text" onClick=${retry}>${tr('原圖載入失敗，重試')}</button>`}
+      <${IconButton} icon="zoomOut" label=${tr('縮小')} className="zoom-btn" onClick=${() => zoomAt(view2.s / 1.25)} disabled=${view2.s <= least + 0.001} />
+      <${IconButton} icon="zoomIn" label=${tr('放大')} className="zoom-btn" onClick=${() => zoomAt(view2.s * 1.25)} disabled=${!nat || view2.s >= most - 0.001} />
       ${fitted
-        ? html`<button class="icon-btn one-to-one" onClick=${() => zoomAt(one)} disabled=${!one} aria-label="原始大小" title="原始大小">1:1</button>`
-        : html`<${IconButton} icon="fit" label="適合視窗" onClick=${() => setView({ s: 1, x: 0, y: 0 })} />`}
-      <${IconButton} icon="contrast" label=${light ? '深色背景' : '淺色背景'} onClick=${setBg} />
-      ${more && html`<${IconButton} icon="more" label="更多" onClick=${(e) => more(e, item, at)} />`}
-      <button class="icon-btn" ref=${closeBtn} onClick=${close} aria-label="關閉" title="關閉"><${Icon} name="close" /></button>
+        ? html`<button class="icon-btn one-to-one" onClick=${() => zoomAt(one)} disabled=${!one} aria-label=${tr('原始大小')} title=${tr('原始大小')}>1:1</button>`
+        : html`<${IconButton} icon="fit" label=${tr('適合視窗')} onClick=${() => setView({ s: 1, x: 0, y: 0 })} />`}
+      <${IconButton} icon="contrast" label=${light ? tr('深色背景') : tr('淺色背景')} onClick=${setBg} />
+      ${more && html`<${IconButton} icon="more" label=${tr('更多')} onClick=${(e) => more(e, item, at)} />`}
+      <button class="icon-btn" ref=${closeBtn} onClick=${close} aria-label=${tr('關閉')} title=${tr('關閉')}><${Icon} name="close" /></button>
     </div>
     ${notice}
     <div class=${'cover-stage' + (zoomed ? ' zoomed' : '') + (dragging ? ' dragging' : '')} ref=${box}
       onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onWheel=${wheel}
       onDblClick=${(e) => { if (touched.current) return; const p = local(e); toggle(p.x, p.y); }}>
       ${failed
-        ? html`<div class="cover-msg"><span>無法載入${label}。</span><button class="btn tonal" onClick=${retry}>重試</button></div>`
+        ? html`<div class="cover-msg"><span>${tr('無法載入{label}。', { label })}</span><button class="btn tonal" onClick=${retry}>${tr('重試')}</button></div>`
         : html`<img key=${item.key + '/' + tries} class="cover-full" ref=${img} src=${src} alt=${item.alt || title || label} draggable="false"
             onLoad=${(e) => !ok && setSmall((m) => ({ ...m, [item.key]: { w: e.target.naturalWidth, h: e.target.naturalHeight } }))}
             onError=${() => !ok && setSmall((m) => ({ ...m, [item.key]: 'failed' }))} />`}
       ${!nat && !failed && html`<div class="cover-msg"><${Spinner} /></div>`}
       ${many && html`<button class="pic-nav prev" onPointerDown=${nav} onDblClick=${nav} onClick=${() => step(-1)} disabled=${at === 0}
-          aria-label="上一張" title="上一張（←）"><${Icon} name="left" /></button>
+          aria-label=${tr('上一張')} title=${tr('上一張（←）')}><${Icon} name="left" /></button>
         <button class="pic-nav next" onPointerDown=${nav} onDblClick=${nav} onClick=${() => step(1)} disabled=${at === items.length - 1}
-          aria-label="下一張" title="下一張（→）"><${Icon} name="right" /></button>`}
+          aria-label=${tr('下一張')} title=${tr('下一張（→）')}><${Icon} name="right" /></button>`}
     </div>
     ${many && html`<div class="pic-strip" ref=${strip}>${items.map((it, i) => html`<button key=${it.key} class=${i === at ? 'on' : ''}
-      aria-current=${i === at ? 'true' : null} aria-label=${`第 ${i + 1} 張${it.alt ? '：' + it.alt : ''}`} title=${it.alt} onClick=${() => page(i)}>
+      aria-current=${i === at ? 'true' : null} aria-label=${it.alt ? tr('第 {i} 張：{alt}', { i: i + 1, alt: it.alt }) : tr('第 {i} 張', { i: i + 1 })} title=${it.alt} onClick=${() => page(i)}>
       <img src=${it.small} alt="" loading="lazy" draggable="false" /></button>`)}</div>`}
   </div>`;
 }

@@ -2,6 +2,7 @@ import { render } from '../vendor/preact.module.js';
 import { useEffect, useLayoutEffect, useRef, useState } from '../vendor/hooks.module.js';
 import { get, setUnauthorizedHandler } from './api.js';
 import { loadFavorites } from './actions.js';
+import { startLang, tr, useLang, words } from './i18n.js';
 import { player, resetPlayer, restoreSession } from './player.js';
 import { checkPresence, stopPresence } from './presence.js';
 import { control, startRemote, stopRemote } from './remote.js';
@@ -32,19 +33,19 @@ import { Upload } from './views/upload.js';
 
 // Five places at the bottom of a phone (review 2.3); settings is on "my" page there, and at the
 // foot of the rail on a wide screen.
-const nav = [
+const nav = words([
   ['', 'home', '首頁'],
   ['search', 'search', '搜尋'],
   ['library', 'library', '曲庫'],
   ['me', 'me', '我的'],
   ['tasks', 'tasks', '任務'],
   ['settings', 'settings', '設定'],
-];
+]);
 
 // What each kind of page is called in the tab's title, until it names itself.
-const titles = { '': '首頁', search: '搜尋', library: '曲庫', album: '專輯', category: '分類', work: '作品', artist: '歌手',
-  playlist: '歌單', me: '我的', edits: '修改紀錄', splits: '拆分歌手名稱', same: '同一位歌手', missing: '遺失的檔案', organize: '待整理',
-  tasks: '任務', upload: '上傳音樂', import: '匯入預覽', feeds: 'RSS 訂閱', settings: '設定' };
+const titles = words({ '': '首頁', search: '搜尋', library: '曲庫', album: '專輯##one', category: '分類##one', work: '作品##one', artist: '歌手',
+  playlist: '歌單##one', me: '我的', edits: '修改紀錄', splits: '拆分歌手名稱', same: '同一位歌手', missing: '遺失的檔案', organize: '待整理',
+  tasks: '任務', upload: '上傳音樂', import: '匯入預覽', feeds: 'RSS 訂閱', settings: '設定' });
 
 function Page({ route, onLogout }) {
   const [name, arg] = route.parts;
@@ -68,7 +69,7 @@ function Page({ route, onLogout }) {
     case 'import': return html`<${ImportReview} id=${arg} />`;
     case 'feeds': return html`<${Feeds} tab=${route.query.get('tab') || 'items'} q=${route.query.get('q') || ''} />`;
     case 'settings': return html`<${Settings} onLogout=${onLogout} section=${route.query.get('s')} />`;
-    default: return html`<section><h1 class="page-title">找不到頁面</h1><p><a class="link" href=${href('home')}>回到首頁</a></p></section>`;
+    default: return html`<section><h1 class="page-title">${tr('找不到頁面')}</h1><p><a class="link" href=${href('home')}>${tr('回到首頁')}</a></p></section>`;
   }
 }
 
@@ -83,6 +84,7 @@ function Light({ place }) {
 function App() {
   const [auth, setAuth] = useState('checking');
   const route = useRoute();
+  const language = useLang(); // chosen anew: every page says itself again, where it is
   useStore(site, (v) => v.name); // what the pages say names the site: renamed, they say it again
   useEffect(() => {
     setUnauthorizedHandler(() => { // logged out elsewhere: nothing may keep playing (review #14)
@@ -97,7 +99,7 @@ function App() {
     player.set({ nowPlayingOpen: false });
     control.set({ open: false });
   }, [route]);
-  useLayoutEffect(() => setPageTitle(titles[route.parts[0] || ''] || ''), [route.raw]);
+  useLayoutEffect(() => setPageTitle(titles[route.parts[0] || ''] || ''), [route.raw, language]);
   // Another page: the keyboard and a screen reader go on from its title, not from the link that led
   // there (review 2.12), unless the page put the focus somewhere itself.
   const shown = useRef(route.raw);
@@ -140,8 +142,8 @@ function App() {
   // The page scrolls on its own above the player bar and the navigation, which keep their room
   // (review #48). On a phone, settings is reached from "my" page, which stands for it there.
   return html`<${Light} place=${nav.map(([key]) => key).find(active) || 'home'} /><div class="shell">
-    <button class="skip-link" onClick=${skip}>跳到主要內容</button>
-    <nav class="nav" aria-label="主要">
+    <button class="skip-link" onClick=${skip}>${tr('跳到主要內容')}</button>
+    <nav class="nav" aria-label=${tr('主要')}>
       ${nav.map(([key, icon, label]) => html`<a key=${key} href=${href(key)} aria-current=${active(key) ? 'page' : undefined}
         class=${[active(key) && 'active', key === 'settings' && 'nav-settings', key === 'me' && section === 'settings' && 'active-narrow'].filter(Boolean).join(' ')}>
         <span class="nav-icon"><${Icon} name=${icon} /></span><span class="nav-label">${label}</span></a>`)}
@@ -158,4 +160,4 @@ function App() {
 }
 
 watchUpdates(); // a page left open offers the release the server is on now
-render(html`<${App} />`, document.getElementById('app'));
+startLang().then(() => render(html`<${App} />`, document.getElementById('app')));

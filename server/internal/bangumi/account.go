@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/HHim8826/kanade/server/internal/db"
+	"github.com/HHim8826/kanade/server/internal/reason"
 )
 
 // Accounts are the Bangumi accounts Kanade's accounts are linked to (review #94), so that their
@@ -40,6 +42,15 @@ type Link struct {
 	Expires  int64  `json:"-"`
 	LinkedAt int64  `json:"linked_at"`
 	Error    string `json:"error,omitempty"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v Link) MarshalJSON() ([]byte, error) {
+	type plain Link
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 type Accounts struct {
@@ -244,5 +255,5 @@ func (a *Accounts) Failed(user int64, s *Session) {
 
 func (a *Accounts) fail(user int64, column, token string) {
 	a.DB.Exec(`UPDATE bangumi_links SET error = ? WHERE user_id = ? AND `+column+` = ?`,
-		"Bangumi 不再接受這個連結（授權過期或被撤銷），請重新連結。", user, token)
+		ErrAuth.Error(), user, token)
 }

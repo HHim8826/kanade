@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -111,9 +112,21 @@ func TestSetupNeedsCodeThenLoginWorks(t *testing.T) {
 
 func TestPublicPagesAndForgedCallback(t *testing.T) {
 	_, h := newTestServer(t)
-	for _, p := range []string{"/", "/privacy"} {
-		if rec := do(t, h, "GET", p, "", nil); rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("Kanade")) {
-			t.Fatalf("%s: %d", p, rec.Code)
+	for p, says := range map[string]string{"/": "What Kanade does", "/privacy": "Privacy Policy", "/zh-Hant": "Kanade 做什麼", "/zh-Hant/privacy": "隱私權政策",
+		"/zh-Hans": "Kanade 做什么", "/zh-Hans/privacy": "隐私政策", "/ja": "Kanade でできること", "/ja/privacy": "プライバシーポリシー"} {
+		rec := do(t, h, "GET", p, "", nil)
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, says) {
+			t.Fatalf("%s: %d %s", p, rec.Code, body)
+		}
+		// Each names the others, and none of them is left with a gap to fill in.
+		if strings.Count(body, `<link rel="alternate"`) != 4 || strings.Count(body, ` hreflang="`) != 7 || strings.Count(body, `aria-current="page"`) != 1 || strings.Contains(body, "{{") {
+			t.Fatalf("%s:\n%s", p, body)
+		}
+		for _, m := range regexp.MustCompile(`<a [^>]*href="(/[^"]*)"`).FindAllStringSubmatch(body, -1) {
+			if to := m[1]; !strings.HasPrefix(to, "/app/") && do(t, h, "GET", to, "", nil).Code != http.StatusOK {
+				t.Fatalf("%s: a link to %s", p, to)
+			}
 		}
 	}
 	if rec := do(t, h, "GET", "/oauth/google/callback?state=forged&code=x", "", nil); rec.Code != http.StatusForbidden {
@@ -377,7 +390,7 @@ func TestEditUndoEndpoints(t *testing.T) {
 // The landing and privacy pages name the site they are served from.
 func TestPagesNameTheSite(t *testing.T) {
 	_, h := newTestServer(t) // public URL https://music.example
-	for _, path := range []string{"/", "/privacy"} {
+	for _, path := range []string{"/", "/privacy", "/ja", "/zh-Hant/privacy"} {
 		body := do(t, h, "GET", path, "", nil).Body.String()
 		if !strings.Contains(body, "music.example") || strings.Contains(body, "{{SITE}}") || strings.Contains(body, "ser1ka") {
 			t.Fatalf("%s: %s", path, body)

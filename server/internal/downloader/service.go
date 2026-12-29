@@ -28,6 +28,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/importer"
 	"github.com/HHim8826/kanade/server/internal/library"
+	"github.com/HHim8826/kanade/server/internal/reason"
 	"github.com/HHim8826/kanade/server/internal/settings"
 	"github.com/HHim8826/kanade/server/internal/staging"
 )
@@ -101,6 +102,15 @@ type View struct {
 	Files         []FileView `json:"files,omitempty"`
 	// Grouping is how its songs go into albums, when chosen (review #82): mode, title, artist.
 	Grouping *importer.Grouping `json:"grouping,omitempty"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v View) MarshalJSON() ([]byte, error) {
+	type plain View
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 type Service struct {
@@ -1575,7 +1585,7 @@ func (s *Service) MakeCollection(ctx context.Context, lib *library.Store, id int
 	if err != nil {
 		return 0, 0, err
 	}
-	return lib.Arrange(ctx, p, fmt.Sprintf("將下載整理成合集「%s」（%d 首）", p.Target.Title, len(p.Moves)+len(p.Adds)),
+	return lib.Arrange(ctx, p, library.Say("albums.collect", "title", p.Target.Title, "songs", len(p.Moves)+len(p.Adds)),
 		library.Rule{Download: id, Grouping: grouping, Scope: importer.CollectionScope(s.Dir(ctx, id), p.Target.Title)})
 }
 

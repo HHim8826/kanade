@@ -3,11 +3,13 @@ package importer
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/HHim8826/kanade/server/internal/db"
+	"github.com/HHim8826/kanade/server/internal/reason"
 )
 
 type ItemView struct {
@@ -20,6 +22,15 @@ type ItemView struct {
 	AssetID   int64  `json:"asset_id,omitempty"`
 	TrackID   int64  `json:"track_id,omitempty"`
 	EntryID   int64  `json:"entry_id,omitempty"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v ItemView) MarshalJSON() ([]byte, error) {
+	type plain ItemView
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 type BatchView struct {

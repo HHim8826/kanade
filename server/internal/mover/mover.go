@@ -28,6 +28,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/gdrive"
 	"github.com/HHim8826/kanade/server/internal/importer"
 	"github.com/HHim8826/kanade/server/internal/library"
+	"github.com/HHim8826/kanade/server/internal/reason"
 	"github.com/HHim8826/kanade/server/internal/staging"
 	"github.com/HHim8826/kanade/server/internal/storage"
 )
@@ -327,6 +328,15 @@ type Move struct {
 	Failures []Failure `json:"failures,omitempty"`
 }
 
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v Move) MarshalJSON() ([]byte, error) {
+	type plain Move
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
+}
+
 type Held struct {
 	Name  string `json:"name"`
 	Files int    `json:"files"`
@@ -345,6 +355,15 @@ type Failure struct {
 	Kind   string `json:"kind"`
 	Reason string `json:"reason"`
 	Error  string `json:"error"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v Failure) MarshalJSON() ([]byte, error) {
+	type plain Failure
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 const moveCols = `m.id, m.dest, m.origin, m.albums, m.title, m.state, m.reason, m.error, m.next_at, m.created_at, m.finished_at,

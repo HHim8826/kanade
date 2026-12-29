@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get } from '../api.js';
+import { tr, words } from '../i18n.js';
 import {
   adopt, cycleRepeat, fromEntry, generation, next, parseMode, player, playQueue, prev, seek, setVolume, toggle, toggleMute, toggleShuffle,
 } from '../player.js';
 import { device, deviceName, tab } from '../presence.js';
-import { command, control, controlDevice, devices, endControl, positionOf, send, target } from '../remote.js';
+import { command, control, controlDevice, devices, endControl, positionOf, send, target, whyNot } from '../remote.js';
 import { useStore } from '../store.js';
 import { useLook } from '../theme.js';
 import { useScreenTint, useTint } from '../tint.js';
@@ -15,14 +16,14 @@ import { confirmDialog, textDialog } from './organize.js';
 // one plays or to control it; the player bar shows the device controlled; with nothing playing
 // here, the bar offers what another device plays.
 
-const nameOf = (d) => d.device_name || '另一台裝置';
+const nameOf = (d) => d.device_name || tr('另一台裝置');
 const hasSong = (d) => d.state === 'playing' || d.state === 'paused';
 
 function ago(ms) {
   const min = Math.floor((Date.now() - ms) / 60_000);
-  if (min < 1) return '剛剛';
-  if (min < 60) return `${min} 分鐘前`;
-  return `${Math.floor(min / 60)} 小時前`;
+  if (min < 1) return tr('剛剛');
+  if (min < 60) return tr('{n} 分鐘前', { n: min });
+  return tr('{n} 小時前', { n: Math.floor(min / 60) });
 }
 
 // useTick re-renders every second while on (a time that moves by itself).
@@ -44,10 +45,10 @@ function others(list) {
 }
 
 function status(d) {
-  if (d.gone) return `已離開 · 最後播放《${d.title}》，${ago(d.seen)}`;
-  if (d.state === 'idle') return '閒置';
-  const what = `${d.state === 'playing' ? '播放中' : '已暫停'}：${d.title}${d.artist ? ' — ' + d.artist : ''}`;
-  return d.online ? what : `${what}（目前收不到遙控）`;
+  if (d.gone) return tr('已離開 · 最後播放《{title}》，{ago}', { title: d.title, ago: ago(d.seen) });
+  if (d.state === 'idle') return tr('閒置');
+  const what = tr('{x}：{title}{artist}', { x: d.state === 'playing' ? tr('播放中') : tr('已暫停'), title: d.title, artist: d.artist ? ' — ' + d.artist : '' });
+  return d.online ? what : tr('{what}（目前收不到遙控）', { what });
 }
 
 export const showDevices = () => showDialog((close) => html`<${DevicesDialog} close=${close} />`);
@@ -56,30 +57,30 @@ export const showDevices = () => showDialog((close) => html`<${DevicesDialog} cl
 export function DevicesButton({ size }) {
   const n = useStore(devices, (s) => s.list.filter((d) => d.player !== tab && d.state === 'playing').length);
   return html`<span class="devices-button"><${IconButton} icon="devices" size=${size}
-    label=${n ? `播放裝置（另有 ${n} 台在播放）` : '播放裝置'} onClick=${showDevices} />${n > 0 && html`<span class="badge" aria-hidden="true">${n}</span>`}</span>`;
+    label=${n ? tr('播放裝置（另有 {n} 台在播放）', { n }) : tr('播放裝置')} onClick=${showDevices} />${n > 0 && html`<span class="badge" aria-hidden="true">${n}</span>`}</span>`;
 }
 
 function rename(d) {
   textDialog({
-    title: '裝置名稱', label: '名稱', action: '儲存', maxLength: 40, initial: nameOf(d),
-    hint: '這個帳號的所有裝置都會用這個名稱稱呼它。',
-    onSubmit: (name) => api('PUT', '/devices/' + d.device, { name }).then(() => toast('已更改裝置名稱')),
+    title: tr('裝置名稱'), label: tr('名稱'), action: tr('儲存'), maxLength: 40, initial: nameOf(d),
+    hint: tr('這個帳號的所有裝置都會用這個名稱稱呼它。'),
+    onSubmit: (name) => api('PUT', '/devices/' + d.device, { name }).then(() => toast(tr('已更改裝置名稱'))),
   });
 }
-const unname = (d) => api('PUT', '/devices/' + d.device, { name: '' }).then(() => toast('已改回瀏覽器的名稱'), (e) => toast(e.message, 'error'));
+const unname = (d) => api('PUT', '/devices/' + d.device, { name: '' }).then(() => toast(tr('已改回瀏覽器的名稱')), (e) => toast(e.message, 'error'));
 
 function DevicesDialog({ close }) {
-  return html`<${Dialog} title="播放裝置" onClose=${close} actions=${html`<button class="btn text" onClick=${close}>關閉</button>`}>
+  return html`<${Dialog} title=${tr('播放裝置')} onClose=${close} actions=${html`<button class="btn text" onClick=${close}>${tr('關閉')}</button>`}>
     <${DeviceList} done=${close} />
   <//>`;
 }
 
 // DevicesSettings is the devices on the settings page: there with nothing playing anywhere too, to
 // name them or have one play.
-const devicesTip = '「在這裡接續」把那台裝置的佇列與播放位置接過來，在這裡開始播放後那台會暫停；「控制」讓這裡的播放列操作那台裝置。手機的瀏覽器在背景或鎖定時，可能收不到遙控。';
+const devicesTip = () => tr('「在這裡接續」把那台裝置的佇列與播放位置接過來，在這裡開始播放後那台會暫停；「控制」讓這裡的播放列操作那台裝置。手機的瀏覽器在背景或鎖定時，可能收不到遙控。');
 
 export function DevicesSettings() {
-  return html`<${Tip} as="h2" className="section-title" tip=${devicesTip}>播放裝置<//><div class="card pad"><${DeviceList} tipped /></div>`;
+  return html`<${Tip} as="h2" className="section-title" tip=${devicesTip()}>${tr('播放裝置')}<//><div class="card pad"><${DeviceList} tipped /></div>`;
 }
 
 // DeviceList lists this tab and the account's other devices, to continue here what one plays or
@@ -88,42 +89,42 @@ function DeviceList({ done = () => {}, tipped }) {
   const { list, connected } = useStore(devices);
   const controlled = useStore(control, (c) => c.target);
   useTick(true);
-  const me = list.find((d) => d.player === tab) || { device, device_name: deviceName, state: 'idle' };
+  const me = list.find((d) => d.player === tab) || { device, device_name: deviceName(), state: 'idle' };
   const rest = others(list);
   const act = (f) => () => {
     done();
     f();
   };
   const menu = (e, d) => openMenu(e, [
-    { icon: 'edit', label: '改名…', onClick: () => rename(d) },
-    { icon: 'undo', label: '改回瀏覽器的名稱', onClick: () => unname(d) },
+    { icon: 'edit', label: tr('改名…'), onClick: () => rename(d) },
+    { icon: 'undo', label: tr('改回瀏覽器的名稱'), onClick: () => unname(d) },
   ]);
-  return html`${!connected && html`<p class="hint">還沒連上伺服器的即時通道，清單可能不是最新的。</p>`}
+  return html`${!connected && html`<p class="hint">${tr('還沒連上伺服器的即時通道，清單可能不是最新的。')}</p>`}
     <ul class="devices">
       <li class="device this">
         <span class="device-icon"><${Icon} name="devices" /></span>
-        <span class="grow"><span class="title">${nameOf(me)}（這個分頁）</span>
-          <span class="sub">${controlled ? `正在控制「${control.get().name}」` : status(me)}</span></span>
-        <${IconButton} icon="more" label="這個裝置的選項" onClick=${(e) => menu(e, me)} />
+        <span class="grow"><span class="title">${tr('{name}（這個分頁）', { name: nameOf(me) })}</span>
+          <span class="sub">${controlled ? tr('正在控制「{name}」', { name: control.get().name }) : status(me)}</span></span>
+        <${IconButton} icon="more" label=${tr('這個裝置的選項')} onClick=${(e) => menu(e, me)} />
       </li>
       ${rest.map((d) => html`<li key=${d.player || 'gone-' + d.device} class=${'device' + (d.player && d.player === controlled ? ' on' : '')}>
         ${hasSong(d) && d.cover_id ? html`<${Cover} id=${d.cover_id} size=${96} className="thumb" />`
           : html`<span class="device-icon"><${Icon} name="devices" /></span>`}
-        <span class="grow"><span class="title">${nameOf(d)}${d.device === me.device && !d.gone ? '（這個瀏覽器的另一個分頁）' : ''}</span>
+        <span class="grow"><span class="title">${nameOf(d)}${d.device === me.device && !d.gone ? tr('（這個瀏覽器的另一個分頁）') : ''}</span>
           <span class="sub">${status(d)}</span></span>
         <span class="device-actions">
           ${d.online && hasSong(d) && html`<${IconButton} icon=${d.state === 'playing' ? 'pause' : 'play'}
-            label=${`${d.state === 'playing' ? '暫停' : '播放'}「${nameOf(d)}」`} onClick=${() => send(d.player, d.state === 'playing' ? 'pause' : 'play').catch((e) => toast(`「${nameOf(d)}」${e.message}`, 'error'))} />`}
-          ${(hasSong(d) || d.gone) && html`<button class="btn tonal" onClick=${act(() => takeOver(d))}>在這裡接續</button>`}
+            label=${d.state === 'playing' ? tr('暫停「{name}」', { name: nameOf(d) }) : tr('播放「{name}」', { name: nameOf(d) })} onClick=${() => send(d.player, d.state === 'playing' ? 'pause' : 'play').catch((e) => toast(whyNot(e, nameOf(d)), 'error'))} />`}
+          ${(hasSong(d) || d.gone) && html`<button class="btn tonal" onClick=${act(() => takeOver(d))}>${tr('在這裡接續')}</button>`}
           ${d.online && d.player && (d.player === controlled
-            ? html`<button class="btn text" onClick=${act(endControl)}>結束控制</button>`
-            : html`<button class="btn text" onClick=${act(() => controlDevice(d))}>控制</button>`)}
-          ${d.device && html`<${IconButton} icon="more" label=${`「${nameOf(d)}」的選項`} onClick=${(e) => menu(e, d)} />`}
+            ? html`<button class="btn text" onClick=${act(endControl)}>${tr('結束控制')}</button>`
+            : html`<button class="btn text" onClick=${act(() => controlDevice(d))}>${tr('控制')}</button>`)}
+          ${d.device && html`<${IconButton} icon="more" label=${tr('「{name}」的選項', { name: nameOf(d) })} onClick=${(e) => menu(e, d)} />`}
         </span>
       </li>`)}
     </ul>
-    ${!rest.length && html`<${Empty} icon="devices">還沒有其他裝置。用同一個帳號在手機或另一台電腦登入，就會列在這裡。<//>`}
-    ${!tipped && html`<p class="hint">${devicesTip}</p>`}`;
+    ${!rest.length && html`<${Empty} icon="devices">${tr('還沒有其他裝置。用同一個帳號在手機或另一台電腦登入，就會列在這裡。')}<//>`}
+    ${!tipped && html`<p class="hint">${devicesTip()}</p>`}`;
 }
 
 // ---- continue here ----
@@ -135,35 +136,35 @@ let taking = 0; // the latest take-over: an older one's answer arriving late doe
 // only its last song can be continued here.
 export async function takeOver(d) {
   const my = ++taking, name = nameOf(d), began = generation();
-  if (!d.online || !d.player) return fallback(d, d.gone ? '已經離開' : '目前收不到要求');
-  toast(`正在接手「${name}」的播放…`);
+  if (!d.online || !d.player) return fallback(d, d.gone ? tr('已經離開') : tr('目前收不到要求'));
+  toast(tr('正在接手「{name}」的播放…', { name }));
   let snap;
   try {
     snap = await send(d.player, 'snapshot');
   } catch (e) {
-    if (my === taking) fallback(d, e.message);
+    if (my === taking) fallback(d, whyNot(e, nameOf(d)));
     return;
   }
   const got = Date.now();
   if (my !== taking) return;
-  if (!snap) return toast(`「${name}」沒有在播放`, 'error');
+  if (!snap) return toast(tr('「{name}」沒有在播放', { name }), 'error');
   // Something was played here meanwhile: that stays, the older snapshot does not override it.
-  if (generation() !== began) return toast(`這裡已經在播別的了，沒有接手「${name}」`, 'error');
+  if (generation() !== began) return toast(tr('這裡已經在播別的了，沒有接手「{name}」', { name }), 'error');
   let sleep = false;
   if (snap.sleep) {
     sleep = await askSleep(snap.sleep, name);
     if (sleep === null || my !== taking || generation() !== began) return;
   }
   endControl();
-  if (!adopt(snap, { sleep, since: Date.now() - got })) return toast(`沒能接手：「${name}」的佇列是空的`, 'error');
+  if (!adopt(snap, { sleep, since: Date.now() - got })) return toast(tr('沒能接手：「{name}」的佇列是空的', { name }), 'error');
   // The other device pauses once this one is heard: not while the browser here wants a click first.
   if (!(await heard(generation())) || my !== taking) return;
   const qids = [snap.queue[snap.index], snap.queue[snap.index + 1]].filter(Boolean).map((q) => q.qid);
   try {
     await send(d.player, 'release', { gen: snap.gen, qids });
-    toast(`已在這裡接續，「${name}」已暫停`);
+    toast(tr('已在這裡接續，「{name}」已暫停', { name }));
   } catch (e) {
-    toast(e.code === 'changed' ? `已在這裡接續；「${name}」之後播了別的，沒有暫停它` : `已在這裡接續，但沒能讓「${name}」暫停：${e.message}`,
+    toast(e.code === 'changed' ? tr('已在這裡接續；「{name}」之後播了別的，沒有暫停它', { name }) : tr('已在這裡接續，但沒能暫停那台：{why}', { why: whyNot(e, name) }),
       e.code === 'changed' ? 'info' : 'error');
   }
 }
@@ -184,17 +185,17 @@ function heard(gen) {
 
 // askSleep asks whether the other device's sleep timer comes along: true, false, or null (closed).
 function askSleep(sleep, name) {
-  const left = sleep.endOfTrack ? '播完這首後停止' : `${Math.max(1, Math.round(sleep.leftMs / 60_000))} 分鐘後停止`;
+  const left = sleep.endOfTrack ? tr('播完這首後停止') : tr('{max} 分鐘後停止', { max: Math.max(1, Math.round(sleep.leftMs / 60_000)) });
   return new Promise((resolve) => {
     showDialog((close) => {
       const done = (v) => () => {
         close();
         resolve(v);
       };
-      return html`<${Dialog} title="睡眠定時" onClose=${done(null)} actions=${html`
-        <button class="btn text" onClick=${done(false)}>在這裡取消</button>
-        <button class="btn filled" onClick=${done(true)}>帶過來</button>`}>
-        <p>「${name}」設了睡眠定時（${left}）。要在這裡繼續這個定時嗎？</p>
+      return html`<${Dialog} title=${tr('睡眠定時')} onClose=${done(null)} actions=${html`
+        <button class="btn text" onClick=${done(false)}>${tr('在這裡取消')}</button>
+        <button class="btn filled" onClick=${done(true)}>${tr('帶過來')}</button>`}>
+        <p>${tr('「{name}」設了睡眠定時（{left}）。要在這裡繼續這個定時嗎？', { name, left })}</p>
       <//>`;
     });
   });
@@ -204,26 +205,25 @@ function askSleep(sleep, name) {
 // queue cannot come along. Like taking it over, it plays here, a device controlled or not (review
 // #205), unless something else was taken over or played here meanwhile.
 function fallback(d, why) {
-  const name = nameOf(d);
   if (!(d.asset_id > 0 && d.album_id > 0)) {
-    return toast(`沒辦法接續「${name}」：它${why}，也沒有說最後播的是曲庫的哪首歌`, 'error');
+    return toast(tr('沒辦法接續：{why}，也沒有說最後播的是曲庫的哪首歌', { why }), 'error');
   }
   const at = positionOf(d);
   confirmDialog({
-    title: '只能從最後的歌接續', action: '從這首開始',
+    title: tr('只能從最後的歌接續'), action: tr('從這首開始'),
     onConfirm: async () => {
       const my = ++taking, began = generation();
       const a = await get('/albums/' + d.album_id);
       if (my !== taking || generation() !== began) return;
       const items = a.entries.map((e) => fromEntry(e, a));
       const i = items.findIndex((q) => q.assetId === d.asset_id);
-      if (i < 0) return toast(`曲庫裡找不到《${d.title}》了`, 'error');
+      if (i < 0) return toast(tr('曲庫裡找不到《{title}》了', { title: d.title }), 'error');
       items[i] = { ...items[i], resumeMs: at };
       endControl();
       playQueue(items, i);
     },
-    children: html`<p>「${name}」${why}，它的佇列帶不過來。</p>
-      <p>可以從它最後播放的《${d.title}》${fmtTime(at)} 開始，接著播同一張專輯。</p>`,
+    children: html`<p>${tr('{why}，它的佇列帶不過來。', { why })}</p>
+      <p>${tr('可以從它最後播放的《{title}》{at} 開始，接著播同一張專輯。', { title: d.title, at: fmtTime(at) })}</p>`,
   });
 }
 
@@ -238,7 +238,7 @@ function RemoteSeek({ d, className }) {
   const pct = total ? Math.min(t / total, 1) * 100 : 0;
   return html`<${SeekLine} pct=${pct} on=${d.online && d.state === 'playing'}><input class=${'seek ' + className} type="range" min="0" max=${total} step="0.1" value=${t} disabled=${!d.online || !total}
     onInput=${(e) => setDrag(parseFloat(e.target.value))}
-    onChange=${(e) => { setDrag(null); seek(parseFloat(e.target.value)); }} aria-label="播放位置"
+    onChange=${(e) => { setDrag(null); seek(parseFloat(e.target.value)); }} aria-label=${tr('播放位置')}
     aria-valuetext=${`${fmtTime(t * 1000)} / ${fmtTime(total * 1000)}`} /><//>`;
 }
 
@@ -249,24 +249,24 @@ function RemoteVolume({ d }) {
     setDrag(null);
   }, [d.volume, d.muted]);
   return html`<div class="volume">
-    <${IconButton} icon=${level === 0 ? 'volumeOff' : 'volume'} label=${d.muted ? '取消靜音' : '靜音'} pressed=${!!d.muted} onClick=${toggleMute} />
-    <input type="range" min="0" max="1" step="0.01" value=${level} style=${{ '--p': level * 100 + '%' }} aria-label="音量"
+    <${IconButton} icon=${level === 0 ? 'volumeOff' : 'volume'} label=${d.muted ? tr('取消靜音') : tr('靜音')} pressed=${!!d.muted} onClick=${toggleMute} />
+    <input type="range" min="0" max="1" step="0.01" value=${level} style=${{ '--p': level * 100 + '%' }} aria-label=${tr('音量')}
       aria-valuetext=${Math.round(level * 100) + '%'} onInput=${(e) => { const v = parseFloat(e.target.value); setDrag(v); setVolume(v); }} />
   </div>`;
 }
 
-const repeatLook = { off: ['repeat', '不循環'], all: ['repeat', '列表循環'], one: ['repeatOne', '單曲循環'] };
+const repeatLook = words({ off: ['repeat', '不循環'], all: ['repeat', '列表循環'], one: ['repeatOne', '單曲循環'] });
 
 // RemoteShuffle and RemoteRepeat are the device's play mode switches (review 2.9).
 function RemoteShuffle({ d, size }) {
   const on = parseMode(d.mode).shuffle;
-  return html`<${IconButton} icon="shuffle" label="隨機播放" pressed=${on} size=${size}
+  return html`<${IconButton} icon="shuffle" label=${tr('隨機播放')} pressed=${on} size=${size}
     className=${'mode' + (on ? ' on' : '')} onClick=${toggleShuffle} />`;
 }
 function RemoteRepeat({ d, size }) {
   const { repeat } = parseMode(d.mode);
   const [icon, label] = repeatLook[repeat];
-  return html`<${IconButton} icon=${icon} label=${`循環：${label}（按一下切換）`} size=${size}
+  return html`<${IconButton} icon=${icon} label=${tr('循環：{label}（按一下切換）', { label })} size=${size}
     className=${'mode' + (repeat !== 'off' ? ' on' : '')} onClick=${cycleRepeat} />`;
 }
 
@@ -292,30 +292,30 @@ export function RemoteBar() {
   if (!d) return null;
   const song = hasSong(d);
   const on = d.state === 'playing';
-  const now = html`<button class="now" onClick=${() => control.set({ open: true })} aria-label=${`開啟「${name}」的播放`}>
+  const now = html`<button class="now" onClick=${() => control.set({ open: true })} aria-label=${tr('開啟「{name}」的播放', { name })}>
       <${Cover} id=${song ? d.cover_id : 0} size=${96} className="thumb" />
-      <span class="track-text"><span class="title">${song ? d.title : '沒有在播放'}</span>
-        <span class="sub remote-label"><${Icon} name="devices" size=${16} /><span>正在控制「${name}」${d.online ? '' : '（離線）'}</span></span></span>
+      <span class="track-text"><span class="title">${song ? d.title : tr('沒有在播放')}</span>
+        <span class="sub remote-label"><${Icon} name="devices" size=${16} /><span>${tr('正在控制「{name}」{x}', { name, x: d.online ? '' : tr('（離線）') })}</span></span></span>
     </button>`;
-  return html`<section class=${'player-bar remote-bar' + (on ? ' playing' : '')} aria-label="遙控播放器">
+  return html`<section class=${'player-bar remote-bar' + (on ? ' playing' : '')} aria-label=${tr('遙控播放器')}>
     ${classic ? html`<${RemoteSeek} d=${d} className="bar-seek" />${now}` : html`
       <div class="bar-line"><span class="bar-time">${fmtTime(positionOf(d))}</span><${RemoteSeek} d=${d} className="bar-seek" /><span class="bar-time">${fmtTime(d.duration_ms || 0)}</span></div>
       <div class="bar-song">${now}</div>`}
     <div class="controls">
       <span class="wide-only"><${RemoteShuffle} d=${d} />${classic && html`<${RemoteRepeat} d=${d} />`}</span>
-      <span class="roomy"><${IconButton} icon="prev" label="上一首" onClick=${prev} /></span>
+      <span class="roomy"><${IconButton} icon="prev" label=${tr('上一首')} onClick=${prev} /></span>
       <span class="remote-play">
         <${PlayButton} on=${on} onClick=${toggle} />
-        ${busy > 0 && html`<div class="spinner" role="status" aria-label="等待回應"></div>`}
+        ${busy > 0 && html`<div class="spinner" role="status" aria-label=${tr('等待回應')}></div>`}
       </span>
-      <${IconButton} icon="next" label="下一首" onClick=${next} />
+      <${IconButton} icon="next" label=${tr('下一首')} onClick=${next} />
       ${!classic && html`<span class="wide-only"><${RemoteRepeat} d=${d} /></span>`}
     </div>
     <div class="bar-extra">
       ${classic && html`<span class="bar-time wide-only">${fmtTime(positionOf(d))} / ${fmtTime(d.duration_ms || 0)}</span>`}
       <span class="wide-only"><${RemoteVolume} d=${d} /></span>
       <${DevicesButton} />
-      <${IconButton} icon="close" label=${`結束控制「${name}」`} onClick=${endControl} />
+      <${IconButton} icon="close" label=${tr('結束控制「{name}」', { name })} onClick=${endControl} />
     </div>
   </section>`;
 }
@@ -340,28 +340,28 @@ function RemoteView() {
   if (!d) return null;
   const song = hasSong(d);
   const on = d.state === 'playing';
-  return html`<div class=${'now-playing remote-view' + tint.class + (on ? ' playing' : '')} style=${tint.style} role="dialog" aria-modal="true" aria-label=${`「${name}」正在播放`} ref=${root}>
+  return html`<div class=${'now-playing remote-view' + tint.class + (on ? ' playing' : '')} style=${tint.style} role="dialog" aria-modal="true" aria-label=${tr('「{name}」正在播放', { name })} ref=${root}>
     <${Ambient} />
     <div class="np-top">
-      <${IconButton} icon="expand" label="收起" onClick=${close} />
-      <span class="remote-label grow"><${Icon} name="devices" size=${18} /><span>正在控制「${name}」${d.online ? '' : '（離線）'}</span></span>
+      <${IconButton} icon="expand" label=${tr('收起')} onClick=${close} />
+      <span class="remote-label grow"><${Icon} name="devices" size=${18} /><span>${tr('正在控制「{name}」{x}', { name, x: d.online ? '' : tr('（離線）') })}</span></span>
       <${DevicesButton} />
-      <button class="btn text" onClick=${() => { close(); endControl(); }}>結束控制</button>
+      <button class="btn text" onClick=${() => { close(); endControl(); }}>${tr('結束控制')}</button>
     </div>
     <div class="np-main">
       <div class="np-art"><${Shape} className="turning" /><${Shape} lobes=${4} depth=${0.1} className="turning back" />
         <${Cover} id=${song ? d.cover_id : 0} size=${600} alt=${d.album || d.title || ''} className="np-cover" /></div>
       <div class="np-info">
-        <div class="np-title" title=${d.title}>${song ? d.title : '沒有在播放'}</div>
-        ${song && html`<div class="sub">${d.artist || '未知歌手'}</div>${d.album && html`<div class="sub">${d.album}</div>`}`}
+        <div class="np-title" title=${d.title}>${song ? d.title : tr('沒有在播放')}</div>
+        ${song && html`<div class="sub">${d.artist || tr('未知歌手')}</div>${d.album && html`<div class="sub">${d.album}</div>`}`}
         <${RemoteSeek} d=${d} className="np-seek" />
-        <div class="times"><span>${fmtTime(positionOf(d))}</span><span>${d.blocked ? '那台裝置要先點一下頁面才能播放' : ''}</span>
+        <div class="times"><span>${fmtTime(positionOf(d))}</span><span>${d.blocked ? tr('那台裝置要先點一下頁面才能播放') : ''}</span>
           <span>${fmtTime(d.duration_ms || 0)}</span></div>
         <div class="np-controls">
           <${RemoteShuffle} d=${d} />
-          <${IconButton} icon="prev" label="上一首" onClick=${prev} size=${32} className="skip" />
+          <${IconButton} icon="prev" label=${tr('上一首')} onClick=${prev} size=${32} className="skip" />
           <${PlayButton} on=${on} onClick=${toggle} size=${40} />
-          <${IconButton} icon="next" label="下一首" onClick=${next} size=${32} className="skip" />
+          <${IconButton} icon="next" label=${tr('下一首')} onClick=${next} size=${32} className="skip" />
           <${RemoteRepeat} d=${d} />
         </div>
         <${RemoteVolume} d=${d} />
@@ -383,12 +383,12 @@ function RemoteQueue({ d }) {
     return () => { live = false; };
   }, [d.player, d.queue, d.online, n]);
   const jump = (q) => command('jump', { qid: q.qid }).catch((e) => e.code === 'stale' && again((x) => x + 1));
-  if (!d.online) return html`<${Empty} icon="devices">那台裝置目前沒有連線，看不到它的佇列。<//>`;
-  if (error && !snap) return html`<div class="error-box" role="alert"><span>沒能讀到佇列：${error.message}</span>
-    <button class="btn text" onClick=${() => again((x) => x + 1)}>重試</button></div>`;
-  if (!snap) return d.state === 'idle' ? html`<${Empty} icon="queue">那台裝置的佇列是空的。在這裡選歌播放，就會在那台播放。<//>` : html`<${Spinner} />`;
+  if (!d.online) return html`<${Empty} icon="devices">${tr('那台裝置目前沒有連線，看不到它的佇列。')}<//>`;
+  if (error && !snap) return html`<div class="error-box" role="alert"><span>${tr('沒能讀到佇列：{why}', { why: whyNot(error, nameOf(d)) })}</span>
+    <button class="btn text" onClick=${() => again((x) => x + 1)}>${tr('重試')}</button></div>`;
+  if (!snap) return d.state === 'idle' ? html`<${Empty} icon="queue">${tr('那台裝置的佇列是空的。在這裡選歌播放，就會在那台播放。')}<//>` : html`<${Spinner} />`;
   return html`<div class="queue">
-    <div class="queue-head"><span class="sub grow">「${nameOf(d)}」的佇列 · ${snap.queue.length} 首</span></div>
+    <div class="queue-head"><span class="sub grow">${tr('「{name}」的佇列 · {n} 首', { name: nameOf(d), n: snap.queue.length })}</span></div>
     <ol class="tracks queue-list">${snap.queue.map((q, i) => html`<li key=${q.qid}>
       <div class=${'track' + (q.qid === d.qid ? ' current' : '')}>
         <button class="track-main" onClick=${() => jump(q)} aria-current=${q.qid === d.qid ? 'true' : undefined}>
@@ -407,12 +407,12 @@ export function Elsewhere() {
   const list = useStore(devices, (s) => s.list);
   const d = others(list).find((x) => x.online && x.player && hasSong(x));
   if (!d) return null;
-  return html`<section class="player-bar elsewhere" aria-label="其他裝置的播放">
+  return html`<section class="player-bar elsewhere" aria-label=${tr('其他裝置的播放')}>
     <${Cover} id=${d.cover_id} size=${96} className="thumb" />
     <span class="track-text grow"><span class="title">${d.title}</span>
-      <span class="sub remote-label"><${Icon} name="devices" size=${16} /><span>「${nameOf(d)}」${d.state === 'playing' ? '播放中' : '已暫停'}</span></span></span>
-    <button class="btn tonal" onClick=${() => takeOver(d)}>在這裡接續</button>
-    <span class="wide-only"><button class="btn text" onClick=${() => controlDevice(d)}>控制</button></span>
+      <span class="sub remote-label"><${Icon} name="devices" size=${16} /><span>${d.state === 'playing' ? tr('「{name}」播放中', { name: nameOf(d) }) : tr('「{name}」已暫停', { name: nameOf(d) })}</span></span></span>
+    <button class="btn tonal" onClick=${() => takeOver(d)}>${tr('在這裡接續')}</button>
+    <span class="wide-only"><button class="btn text" onClick=${() => controlDevice(d)}>${tr('控制')}</button></span>
     <${DevicesButton} />
   </section>`;
 }

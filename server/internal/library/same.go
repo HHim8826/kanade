@@ -3,7 +3,6 @@ package library
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"strings"
 	"unicode"
@@ -37,9 +36,9 @@ func (s *Store) MergeArtists(ctx context.Context, dropID, keepID int64) (int64, 
 	if to, err := sameAs(ctx, s.db, keep); err != nil {
 		return 0, err
 	} else if to == drop {
-		return 0, invalid("「%s」已經記為「%s」", keep, drop)
+		return 0, invalid("“%s” already counts as “%s”", keep, drop)
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("合併歌手：%s → %s", drop, keep), func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("artist.merge", "old", drop, "name", keep), func(e *editor) error {
 		now := db.Now()
 		if _, err := e.tx.ExecContext(ctx, `INSERT OR IGNORE INTO artist_splits (name, created_at, updated_at) VALUES (?, ?, ?)`,
 			drop, now, now); err != nil {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from '../vendor/hooks.module.js';
+import { tr } from './i18n.js';
 import { IconButton, html } from './ui.js';
 
 // Selecting several albums or songs of a list to act on them at once (review #83). What is
@@ -65,24 +66,36 @@ export function useSelection(scope) {
 // It keeps its place while the list loads, fails or is empty (disabled then), and ending a
 // selection is always possible (review #101).
 export const SelectToggle = ({ sel, disabled }) => html`<button class=${'btn ' + (sel.on ? 'tonal' : 'text')} aria-pressed=${sel.on}
-  disabled=${!sel.on && disabled} onClick=${sel.on ? sel.stop : sel.start}>${sel.on ? '完成' : '選取'}</button>`;
+  disabled=${!sel.on && disabled} onClick=${sel.on ? sel.stop : sel.start}>${sel.on ? tr('完成') : tr('選取')}</button>`;
+
+const said = {
+  albums: {
+    picked: (n) => tr('已選 {n} 張', { n }), all: (n) => tr('全選已載入的 {n} 張', { n }), away: (n) => tr('含 {n} 張未顯示，仍會處理', { n }),
+    why: (n) => tr('其中 {n} 張在清單重新載入後沒有顯示，操作仍包含它們', { n }),
+  },
+  tracks: {
+    picked: (n) => tr('已選 {n} 首', { n }), all: (n) => tr('全選已載入的 {n} 首', { n }), away: (n) => tr('含 {n} 首未顯示，仍會處理', { n }),
+    why: (n) => tr('其中 {n} 首在清單重新載入後沒有顯示，操作仍包含它們', { n }),
+  },
+};
 
 // SelectBar stays at the bottom of the page while selecting: how many are selected, selecting all
 // that is loaded (more says the list has more not loaded yet), and the actions. items are the
 // loaded items (loaded holds their keys), which the selection remembers for the actions.
-export function SelectBar({ sel, noun, loaded, items, more, children }) {
+export function SelectBar({ sel, kind, loaded, items, more, children }) {
+  const say = said[kind];
   sel.remember(loaded, items);
   if (!sel.on) return null;
   const all = loaded.length > 0 && loaded.every((k) => sel.has(k));
   const shown = new Set(loaded);
   const away = sel.keys.filter((k) => !shown.has(k)).length; // selected before the list was loaded again
-  return html`<div class="select-bar" role="toolbar" aria-label="批次操作">
+  return html`<div class="select-bar" role="toolbar" aria-label=${tr('批次操作')}>
     <div class="select-info">
-      <${IconButton} icon="close" label="結束選取" onClick=${sel.stop} />
-      <span class="grow"><b>已選 ${sel.count} ${noun}</b>${away ? html`<span class="sub" title=${`其中 ${away} ${noun}在清單重新載入後沒有顯示，操作仍包含它們`}>　含 ${away} ${noun}未顯示，仍會處理</span>`
-        : more ? html`<span class="sub">　還有沒載入的；全選只含已載入的</span>` : ''}</span>
-      <button class="btn text" onClick=${() => sel.setMany(loaded, !all)}>${all ? '全不選' : `全選已載入的 ${loaded.length} ${noun}`}</button>
+      <${IconButton} icon="close" label=${tr('結束選取')} onClick=${sel.stop} />
+      <span class="grow"><b>${say.picked(sel.count)}</b>${away ? html`<span class="sub" title=${say.why(away)}>　${say.away(away)}</span>`
+        : more ? html`<span class="sub">　${tr('還有沒載入的；全選只含已載入的')}</span>` : ''}</span>
+      <button class="btn text" onClick=${() => sel.setMany(loaded, !all)}>${all ? tr('全不選') : say.all(loaded.length)}</button>
     </div>
-    ${sel.count > 0 ? html`<div class="select-actions">${children}</div>` : html`<div class="sub select-hint">點選要處理的項目；按住 Shift 可以一次選一段。</div>`}
+    ${sel.count > 0 ? html`<div class="select-actions">${children}</div>` : html`<div class="sub select-hint">${tr('點選要處理的項目；按住 Shift 可以一次選一段。')}</div>`}
   </div>`;
 }

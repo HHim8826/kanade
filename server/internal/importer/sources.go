@@ -18,6 +18,7 @@ import (
 
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/library"
+	"github.com/HHim8826/kanade/server/internal/reason"
 	"github.com/HHim8826/kanade/server/internal/storage"
 )
 
@@ -55,6 +56,15 @@ type ScanResult struct {
 	Held         int    `json:"held,omitempty"`
 	HeldPictures int    `json:"held_pictures,omitempty"`
 	Error        string `json:"error,omitempty"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v ScanResult) MarshalJSON() ([]byte, error) {
+	type plain ScanResult
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 // ErrScanning is a scan asked for while one of the same source runs.

@@ -236,7 +236,7 @@ func (s *Store) PlanMerge(ctx context.Context, req MergeRequest) (*Plan, error) 
 // MergeAlbums merges albums into one of them, another album or a new one, as one edit.
 func (s *Store) MergeAlbums(ctx context.Context, req MergeRequest) (albumID, group int64, err error) {
 	var plan *Plan
-	group, err = s.edit(ctx, SourceUser, "", func(e *editor) error {
+	group, err = s.edit(ctx, SourceUser, Said{}, func(e *editor) error {
 		if plan, err = s.planMerge(ctx, e.tx, req); err != nil {
 			return err
 		}
@@ -246,18 +246,18 @@ func (s *Store) MergeAlbums(ctx context.Context, req MergeRequest) (albumID, gro
 	return albumID, group, err
 }
 
-func mergeSummary(p *Plan) string {
-	return fmt.Sprintf("將 %d 張專輯合併到「%s」（%d 首）", len(p.Emptied), p.Target.Title, len(p.Moves))
+func mergeSummary(p *Plan) Said {
+	return Say("albums.merge", "n", len(p.Emptied), "title", p.Target.Title, "songs", len(p.Moves))
 }
 
 // Arrange carries out a plan made elsewhere (organizing a download's songs, review #82): the moves
 // are checked against the library as it is now. summary names the edit.
-func (s *Store) Arrange(ctx context.Context, p *Plan, summary string, rules ...Rule) (albumID, group int64, err error) {
+func (s *Store) Arrange(ctx context.Context, p *Plan, summary Said, rules ...Rule) (albumID, group int64, err error) {
 	group, err = s.edit(ctx, SourceUser, summary, func(e *editor) error {
 		if err := s.markDuplicates(ctx, e.tx, p); err != nil {
 			return err
 		}
-		if albumID, err = e.arrange(p, ""); err != nil {
+		if albumID, err = e.arrange(p, Said{}); err != nil {
 			return err
 		}
 		for _, r := range rules {
@@ -332,10 +332,10 @@ func (e *editor) rule(r Rule, album int64) error {
 
 // arrange moves the plan's entries into its target (made when new), names its sections, and points
 // the albums it empties at it. summary, when given, names the edit.
-func (e *editor) arrange(p *Plan, summary string) (int64, error) {
+func (e *editor) arrange(p *Plan, summary Said) (int64, error) {
 	ctx, tx := e.ctx, e.tx
-	if summary != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE edit_groups SET summary = ? WHERE id = ?`, summary, e.group); err != nil {
+	if summary.Code != "" {
+		if err := nameGroup(ctx, tx, e.group, summary); err != nil {
 			return 0, err
 		}
 	}
@@ -449,7 +449,7 @@ func (s *Store) EditAlbums(ctx context.Context, ids []int64, f AlbumFields) (int
 	if len(ids) == 0 {
 		return 0, invalid("choose albums")
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("修改 %d 張專輯的資訊", len(ids)), func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("albums.edit", "n", len(ids)), func(e *editor) error {
 		for _, id := range ids {
 			if _, err := brief(ctx, e.tx, id); err != nil {
 				return err
@@ -486,7 +486,7 @@ func (s *Store) RemoveAlbumsAsShown(ctx context.Context, ids []int64, want map[i
 	}
 	var tracks []int64
 	var extras []AlbumExtras
-	g, err := s.edit(ctx, SourceUser, fmt.Sprintf("移除 %d 張專輯", len(ids)), func(e *editor) error {
+	g, err := s.edit(ctx, SourceUser, Say("albums.remove", "n", len(ids)), func(e *editor) error {
 		for _, id := range ids {
 			if _, err := brief(ctx, e.tx, id); err != nil {
 				return err
@@ -516,7 +516,7 @@ func (s *Store) EditTracks(ctx context.Context, ids []int64, f TrackFields) (int
 	if len(ids) == 0 {
 		return 0, invalid("choose songs")
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("修改 %d 首歌的資訊", len(ids)), func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("tracks.edit", "n", len(ids)), func(e *editor) error {
 		for _, id := range ids {
 			var one int
 			if err := e.tx.QueryRowContext(ctx, `SELECT 1 FROM tracks WHERE id = ?`, id).Scan(&one); err != nil {
@@ -550,7 +550,7 @@ func (s *Store) PlaceSongs(ctx context.Context, req PlaceRequest) (albumID, grou
 	if len(req.Tracks)+len(req.Entries) == 0 {
 		return 0, 0, invalid("choose songs")
 	}
-	group, err = s.edit(ctx, SourceUser, "", func(e *editor) error {
+	group, err = s.edit(ctx, SourceUser, Said{}, func(e *editor) error {
 		tx := e.tx
 		target := AlbumBrief{ID: req.Album, Title: strings.TrimSpace(req.Title), AlbumArtist: strings.TrimSpace(req.AlbumArtist)}
 		if req.Album != 0 {
@@ -597,7 +597,7 @@ func (s *Store) PlaceSongs(ctx context.Context, req PlaceRequest) (albumID, grou
 		if err := s.markDuplicates(ctx, tx, p); err != nil {
 			return err
 		}
-		albumID, err = e.arrange(p, fmt.Sprintf("將 %d 首歌放進「%s」", len(req.Tracks)+len(req.Entries), target.Title))
+		albumID, err = e.arrange(p, Say("tracks.place", "n", len(req.Tracks)+len(req.Entries), "title", target.Title))
 		if err != nil {
 			return err
 		}

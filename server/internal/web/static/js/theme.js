@@ -2,11 +2,12 @@
 // theme, light, dark or the system's choice, and whether the whole app takes the playing cover's
 // colors (data-tint), kept in the browser. theme-init.js applies it before the first paint; this
 // module changes it at once.
+import { words } from './i18n.js';
 import { createStore, useStore } from './store.js';
 
-export const looks = [['classic', '經典'], ['material', 'Material 3 Expressive'], ['neural', 'Neural Expressive']];
-export const themes = [['violet', '藍紫（預設）'], ['teal', '青綠'], ['rose', '玫瑰']];
-export const modes = [['system', '跟隨系統'], ['light', '淺色'], ['dark', '深色']];
+export const looks = words([['classic', '經典'], ['material', 'Material 3 Expressive'], ['neural', 'Neural Expressive']]);
+export const themes = words([['violet', '藍紫（預設）'], ['teal', '青綠'], ['rose', '玫瑰']]);
+export const modes = words([['system', '跟隨系統'], ['light', '淺色'], ['dark', '深色']]);
 const KEY = 'kanade.theme';
 // The browser's own bars (as in theme-init.js): the page's ground, by look and colours.
 const bars = {

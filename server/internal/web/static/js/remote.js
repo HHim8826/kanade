@@ -1,4 +1,5 @@
 import { ApiError, post } from './api.js';
+import { tr, words } from './i18n.js';
 import * as P from './player.js';
 import { connected, device, deviceName, tab } from './presence.js';
 import { go } from './router.js';
@@ -20,23 +21,26 @@ export const devices = createStore({ list: [], at: 0, connected: false });
 export const control = createStore({ target: null, name: '', busy: 0 });
 
 export class RemoteError extends Error {
-  constructor(code, message) {
-    super(message);
+  constructor(code) {
+    super(code);
     this.code = code;
   }
 }
 
-const reasons = {
-  offline: '目前沒有連線',
-  timeout: '沒有回應',
-  blocked: '的瀏覽器要先在那台裝置上點一下頁面才能播放',
-  stale: '的佇列已經變了',
-  changed: '播放的內容已經變了',
-  empty: '沒有在播放',
-  none: '沒有找到可以播放的歌',
-  bad: '看不懂這個要求',
-  failed: '沒能完成',
-};
+const reasons = words({
+  offline: '「{name}」目前沒有連線',
+  timeout: '「{name}」沒有回應',
+  blocked: '「{name}」的瀏覽器要先在那台裝置上點一下頁面才能播放',
+  stale: '「{name}」的佇列已經變了',
+  changed: '「{name}」播放的內容已經變了',
+  empty: '「{name}」沒有在播放',
+  none: '「{name}」沒有找到可以播放的歌',
+  bad: '「{name}」看不懂這個要求',
+  failed: '「{name}」沒能完成',
+});
+
+// whyNot says why the device called name did not do what it was asked.
+export const whyNot = (e, name) => (e instanceof RemoteError ? (reasons[e.code] || reasons.failed).replace('{name}', () => name) : e.message);
 
 // ---- the stream ----
 
@@ -64,7 +68,7 @@ export function stopRemote() {
 
 function connect() {
   if (!on || source) return;
-  const es = source = new EventSource(`/api/v1/players/${tab}/events?device=${device}&name=${encodeURIComponent(deviceName)}`);
+  const es = source = new EventSource(`/api/v1/players/${tab}/events?device=${device}&name=${encodeURIComponent(deviceName())}`);
   es.addEventListener('hello', (e) => {
     offset = JSON.parse(e.data).now - Date.now();
     wait = 1000;
@@ -126,10 +130,10 @@ export async function send(target, op, args) {
   try {
     r = await post(`/players/${target}/commands`, { from: tab, op, args });
   } catch (e) {
-    throw e instanceof ApiError && e.status === 409 ? new RemoteError('offline', reasons.offline) : e;
+    throw e instanceof ApiError && e.status === 409 ? new RemoteError('offline') : e;
   }
   return new Promise((resolve, reject) => {
-    const done = (a) => (a.ok ? resolve(a.data) : reject(new RemoteError(a.error || 'failed', reasons[a.error] || a.error || '沒能完成')));
+    const done = (a) => (a.ok ? resolve(a.data) : reject(new RemoteError(a.error || 'failed')));
     if (early.has(r.id)) {
       done(early.get(r.id));
       early.delete(r.id);
@@ -137,7 +141,7 @@ export async function send(target, op, args) {
     }
     const timer = setTimeout(() => {
       waiting.delete(r.id);
-      reject(new RemoteError('timeout', reasons.timeout));
+      reject(new RemoteError('timeout'));
     }, 11_000);
     waiting.set(r.id, { done, timer });
   });
@@ -167,7 +171,7 @@ function local(f) {
   }
 }
 const fail = (code) => {
-  throw new RemoteError(code, reasons[code] || code);
+  throw new RemoteError(code);
 };
 
 // started waits a few seconds for this tab to play: refused by the browser (it wants a click
@@ -304,7 +308,7 @@ export function controlDevice(d) {
   local(P.pause);
   dropVolume();
   const same = control.get().target === d.player;
-  control.set({ target: d.player, name: d.device_name || '另一台裝置', busy: 0 });
+  control.set({ target: d.player, name: d.device_name || tr('另一台裝置'), busy: 0 });
   // One of its own each time: what was asked to play on the device controlled before is not this one's
   // (review #320).
   if (!same) P.setRemote({ ask: route, playing: () => target()?.state === 'playing' });
@@ -323,7 +327,7 @@ export function endControl() {
 let wasPlaying = false;
 P.player.subscribe((s) => {
   if (s.playing && !wasPlaying && control.get().target) {
-    toast(`這裡開始播放了，已結束控制「${control.get().name}」`);
+    toast(tr('這裡開始播放了，已結束控制「{name}」', { name: control.get().name }));
     endControl();
   }
   wasPlaying = s.playing;
@@ -340,7 +344,7 @@ export function command(op, args, said) {
       return data;
     },
     (e) => {
-      toast(`「${name}」${e.message}`, 'error');
+      toast(whyNot(e, name), 'error');
       throw e;
     },
   ).finally(() => control.set((c) => ({ busy: Math.max(0, c.busy - 1) })));
@@ -385,18 +389,18 @@ function route(op, args = {}) {
       break;
     case 'playQueue':
       quietly(command('playQueue', { ...around(args.items, args.index), autoplay: args.autoplay !== false },
-        args.autoplay === false ? `「${name}」已排入 ${args.items.length} 首，按播放開始` : ''));
+        args.autoplay === false ? tr('「{name}」已排入 {n} 首，按播放開始', { name, n: args.items.length }) : ''));
       break;
     case 'album':
-      quietly(command('album', {}).then((a) => a && toast(a.held ? `「${name}」已排入「${a.title}」，按播放開始` : `「${name}」正在播放：${a.title}`,
-        'info', { label: '前往專輯', onClick: () => go('album/' + a.id) })));
+      quietly(command('album', {}).then((a) => a && toast(a.held ? tr('「{name}」已排入「{title}」，按播放開始', { name, title: a.title }) : tr('「{name}」正在播放：{title}', { name, title: a.title }),
+        'info', { label: tr('前往專輯'), onClick: () => go('album/' + a.id) })));
       break;
     case 'enqueue':
     case 'playNext': {
       const n = args.items.length, first = args.items[0].title;
       quietly(command(op, { items: args.items.slice(0, 500) }, op === 'enqueue'
-        ? (n > 1 ? `已將 ${n} 首加入「${name}」的佇列` : `已加入「${name}」的佇列：${first}`)
-        : (n > 1 ? `「${name}」接下來播放 ${n} 首` : `「${name}」下一首播放：${first}`)));
+        ? (n > 1 ? tr('已將 {n} 首加入「{name}」的佇列', { n, name }) : tr('已加入「{name}」的佇列：{first}', { name, first }))
+        : (n > 1 ? tr('「{name}」接下來播放 {n} 首', { name, n }) : tr('「{name}」下一首播放：{first}', { name, first }))));
       break;
     }
     default:

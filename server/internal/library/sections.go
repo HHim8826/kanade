@@ -73,7 +73,7 @@ func (s *Store) SetSections(ctx context.Context, albumID int64, names map[int]st
 	if err != nil {
 		return 0, err
 	}
-	return s.edit(ctx, SourceUser, "編輯「"+title+"」的區段名稱", func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("album.sections", "title", title), func(e *editor) error {
 		return e.nameSections(albumID, names)
 	})
 }

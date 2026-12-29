@@ -2,7 +2,7 @@
 package api
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -38,10 +38,12 @@ import (
 	"github.com/HHim8826/kanade/server/internal/importer"
 	"github.com/HHim8826/kanade/server/internal/library"
 	"github.com/HHim8826/kanade/server/internal/lite"
+	"github.com/HHim8826/kanade/server/internal/locale"
 	"github.com/HHim8826/kanade/server/internal/loudness"
 	"github.com/HHim8826/kanade/server/internal/lrclib"
 	"github.com/HHim8826/kanade/server/internal/mover"
 	"github.com/HHim8826/kanade/server/internal/presence"
+	"github.com/HHim8826/kanade/server/internal/reason"
 	"github.com/HHim8826/kanade/server/internal/rss"
 	"github.com/HHim8826/kanade/server/internal/settings"
 	"github.com/HHim8826/kanade/server/internal/site"
@@ -207,8 +209,7 @@ const (
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.page("pages/index.html"))
-	mux.HandleFunc("GET /privacy", s.page("pages/privacy.html"))
+	s.publicPages(mux)
 	mux.HandleFunc("GET /oauth/google/callback", s.oauthCallback)
 	mux.HandleFunc("GET /oauth/discord/callback", s.discordCallback)
 	mux.HandleFunc("GET /oauth/bangumi/callback", s.bgmCallback)
@@ -479,8 +480,11 @@ func (s *Server) diskStatus() any {
 
 // ---- helpers ----
 
+// apiError is an answer that is not the one asked for: what went wrong, for the log and for whoever
+// writes a client, and its code and parameters when it is known (D17).
 type apiError struct {
 	Error string `json:"error"`
+	*reason.Reason
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -491,7 +495,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, err error) {
-	writeJSON(w, status, apiError{Error: err.Error()})
+	writeJSON(w, status, apiError{err.Error(), reason.Of(err.Error())})
 }
 
 // upstreamError says a service Kanade asked (Drive, LRCLIB, MusicBrainz, a feed) failed. Never as
@@ -637,22 +641,54 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 	})
 }
 
-// page serves an embedded page, with this site's address where it says {{SITE}} and its name where
-// it says {{NAME}}.
-func (s *Server) page(name string) http.HandlerFunc {
+// publicPages are the pages anyone can read, in English at their own address and in the other
+// languages below theirs (/ja, /ja/privacy). Google is given the English ones.
+func (s *Server) publicPages(mux *http.ServeMux) {
+	for _, code := range locale.Codes {
+		at, ext := "/"+code, "."+code+".html"
+		if code == "en" {
+			at, ext = "", ".html"
+		}
+		mux.HandleFunc("GET "+cmp.Or(at, "/{$}"), s.page("pages/index"+ext, code, ""))
+		mux.HandleFunc("GET "+at+"/privacy", s.page("pages/privacy"+ext, code, "/privacy"))
+	}
+}
+
+// page serves an embedded page in the language code, whose English one is at path: with this site's
+// address where it says {{SITE}}, its name at {{NAME}}, the privacy policy's address at {{PRIVACY}},
+// and links to the page's other languages.
+func (s *Server) page(name, code, path string) http.HandlerFunc {
 	body, err := pages.ReadFile(name)
 	if err != nil {
 		panic(err)
 	}
-	host := strings.TrimRight(s.cfg.PublicURL, "/")
+	site := strings.TrimRight(s.cfg.PublicURL, "/")
+	host := site
 	if u, err := url.Parse(host); err == nil && u.Host != "" {
 		host = u.Host
 	}
-	body = bytes.ReplaceAll(body, []byte("{{SITE}}"), []byte(html.EscapeString(host)))
+	at := func(c string) string {
+		if c == "en" {
+			return ""
+		}
+		return "/" + c
+	}
+	var langs, alternates []string
+	for _, l := range []struct{ code, name string }{{"en", "English"}, {"zh-Hant", "繁體中文"}, {"zh-Hans", "简体中文"}, {"ja", "日本語"}} {
+		to := cmp.Or(at(l.code)+path, "/")
+		alternates = append(alternates, `<link rel="alternate" hreflang="`+l.code+`" href="`+html.EscapeString(site+to)+`">`)
+		if l.code == code {
+			langs = append(langs, `<span lang="`+l.code+`" aria-current="page">`+l.name+`</span>`)
+		} else {
+			langs = append(langs, `<a lang="`+l.code+`" hreflang="`+l.code+`" href="`+to+`">`+l.name+`</a>`)
+		}
+	}
+	text := strings.NewReplacer("{{SITE}}", html.EscapeString(host), "{{PRIVACY}}", at(code)+"/privacy",
+		"{{LANGS}}", `<nav aria-label="Language">`+strings.Join(langs, "")+`</nav>`, "{{ALTERNATES}}", strings.Join(alternates, "\n")).Replace(string(body))
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache") // a renamed site shows its name at once
-		w.Write(bytes.ReplaceAll(body, []byte("{{NAME}}"), []byte(html.EscapeString(s.site.Name()))))
+		io.WriteString(w, strings.ReplaceAll(text, "{{NAME}}", html.EscapeString(s.site.Name())))
 	}
 }
 

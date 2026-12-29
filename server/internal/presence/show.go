@@ -10,6 +10,8 @@ type Show struct {
 	// Cover is the album's picture: "bangumi", its Bangumi entry's (public already); "all", else
 	// Kanade's own through a public address made for it; "none", no picture.
 	Cover string `json:"cover"`
+	// Locale is the language "paused" is said in (locale.Codes); "" is the base.
+	Locale string `json:"locale,omitempty"`
 }
 
 // DefaultShow is what is shown until chosen otherwise.

@@ -77,7 +77,7 @@ func TestCategories(t *testing.T) {
 	if _, _, err := s.Categorize(ctx, CategorizeRequest{Albums: []int64{A}, Add: []int64{12345}}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown category: %v", err)
 	}
-	if eg, _ := s.EditGroup(ctx, g); len(eg.Edits) != 2 || eg.Edits[0].NewLabel != "ARIA" || eg.Edits[0].OldLabel != "（無）" {
+	if eg, _ := s.EditGroup(ctx, g); len(eg.Edits) != 2 || said(eg.Edits[0].NewIs) != `[{"code":"name","params":{"name":"ARIA"}}]` || said(eg.Edits[0].OldIs) != `[{"code":"none"}]` {
 		t.Fatalf("edit log %+v", eg.Edits)
 	}
 

@@ -143,18 +143,17 @@ type editor struct {
 }
 
 // edit runs fn as one action. Nothing is stored when fn changes nothing; the group ID is then 0.
-func (s *Store) edit(ctx context.Context, source, summary string, fn func(e *editor) error) (int64, error) {
+func (s *Store) edit(ctx context.Context, source string, summary Said, fn func(e *editor) error) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	r, err := tx.ExecContext(ctx, `INSERT INTO edit_groups (source, summary, created_at) VALUES (?, ?, ?)`, source, summary, db.Now())
+	group, err := addGroup(ctx, tx, source, summary)
 	if err != nil {
 		return 0, err
 	}
-	e := &editor{ctx: ctx, tx: tx, reindex: map[string][]int64{}, seen: map[string]bool{}}
-	e.group, _ = r.LastInsertId()
+	e := &editor{ctx: ctx, tx: tx, group: group, reindex: map[string][]int64{}, seen: map[string]bool{}}
 	if err := fn(e); err != nil {
 		return 0, err
 	}
@@ -637,7 +636,7 @@ func (s *Store) EditTrack(ctx context.Context, id int64, in TrackEdit) (int64, e
 	if err != nil {
 		return 0, err
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("編輯歌曲「%s」", title), func(e *editor) error { return e.track(id, in) })
+	return s.edit(ctx, SourceUser, Say("track.edit", "title", title), func(e *editor) error { return e.track(id, in) })
 }
 
 // EntryEdit changes one entry of an album and the track on it.
@@ -665,7 +664,7 @@ func (s *Store) EditAlbum(ctx context.Context, id int64, in AlbumEdit) (int64, e
 	if err != nil {
 		return 0, err
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("編輯專輯「%s」", title), func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("album.edit", "title", title), func(e *editor) error {
 		for _, f := range []struct {
 			field string
 			v     *string
@@ -743,7 +742,7 @@ func (s *Store) SetAlbumCover(ctx context.Context, id, coverID int64) (int64, er
 	if err != nil {
 		return 0, err
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("更換「%s」的封面", title), func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("album.cover", "title", title), func(e *editor) error {
 		return e.set(Change{"album", id, "cover_id", num(coverID)})
 	})
 }
@@ -757,7 +756,7 @@ func (s *Store) SetAliases(ctx context.Context, target string, id int64, names [
 	if err != nil {
 		return 0, err
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("編輯「%s」的別名", n), func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("aliases.edit", "name", n), func(e *editor) error {
 		return e.set(Change{target, id, "aliases", Str(strings.Join(names, "\n"))})
 	})
 }
@@ -775,7 +774,7 @@ func (s *Store) RenameArtist(ctx context.Context, id int64, name string) (int64,
 	if name == "" {
 		return 0, invalid("name cannot be empty")
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("歌手改名：%s → %s", old, name), func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("artist.rename", "old", old, "name", name), func(e *editor) error {
 		// The name where a credited string divides into it, then the strings that are it whole, in
 		// every role (D13).
 		if err := renameInSplits(e, old, name); err != nil {
@@ -853,7 +852,7 @@ func (s *Store) MergeAlbum(ctx context.Context, from, into int64) (int64, error)
 	if err != nil {
 		return 0, err
 	}
-	return s.edit(ctx, SourceUser, fmt.Sprintf("將「%s」合併到「%s」", fromTitle, intoTitle), func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("album.merge", "from", fromTitle, "into", intoTitle), func(e *editor) error {
 		var merged sql.NullInt64
 		if err := e.tx.QueryRowContext(ctx, `SELECT merged_into FROM albums WHERE id = ?`, into).Scan(&merged); err != nil {
 			return err
@@ -937,7 +936,7 @@ func (s *Store) SplitAlbum(ctx context.Context, from int64, entryIDs []int64, ti
 	if title == "" || len(entryIDs) == 0 {
 		return 0, 0, invalid("a split needs a title and at least one entry")
 	}
-	group, err = s.edit(ctx, SourceUser, fmt.Sprintf("從「%s」拆分出「%s」（%d 首）", fromTitle, title, len(entryIDs)), func(e *editor) error {
+	group, err = s.edit(ctx, SourceUser, Say("album.split", "from", fromTitle, "title", title, "n", len(entryIDs)), func(e *editor) error {
 		entries, err := e.entries(from)
 		if err != nil {
 			return err
@@ -977,9 +976,9 @@ func (s *Store) RemoveEntries(ctx context.Context, albumID int64, entryIDs []int
 	if err != nil {
 		return 0, err
 	}
-	summary := fmt.Sprintf("移除專輯「%s」", title)
+	summary := Say("album.remove", "title", title)
 	if len(entryIDs) > 0 {
-		summary = fmt.Sprintf("從「%s」移除 %d 首", title, len(entryIDs))
+		summary = Say("album.take", "title", title, "n", len(entryIDs))
 	}
 	return s.edit(ctx, SourceUser, summary, func(e *editor) error {
 		entries, err := e.entries(albumID)
@@ -1025,7 +1024,7 @@ func (s *Store) RemoveAlbum(ctx context.Context, albumID int64, want AsShown) (i
 	}
 	var tracks []int64
 	var extras AlbumExtras
-	g, err := s.edit(ctx, SourceUser, fmt.Sprintf("移除專輯「%s」", title), func(e *editor) (err error) {
+	g, err := s.edit(ctx, SourceUser, Say("album.remove", "title", title), func(e *editor) (err error) {
 		tracks = tracks[:0]
 		extras, err = e.removeAlbum(albumID, want, &tracks)
 		return err
@@ -1130,7 +1129,7 @@ func (s *Store) RestoreAlbum(ctx context.Context, id int64, original OriginalFun
 		}
 	}
 
-	return s.edit(ctx, SourceRestore, fmt.Sprintf("恢復「%s」的原標籤", title), func(e *editor) error {
+	return s.edit(ctx, SourceRestore, Say("album.restore", "title", title), func(e *editor) error {
 		if origin.Valid {
 			t, a, _ := strings.Cut(origin.String, sep)
 			// The date its songs were tagged with. The songs of an album made of a folder or of a whole
@@ -1228,7 +1227,7 @@ func (s *Store) RestoreTrack(ctx context.Context, id int64, original OriginalFun
 	if o == nil {
 		return 0, invalid("this track has no import record")
 	}
-	return s.edit(ctx, SourceRestore, fmt.Sprintf("恢復歌曲「%s」的原標籤", title), func(e *editor) error { return e.restoreTrack(id, o) })
+	return s.edit(ctx, SourceRestore, Say("track.restore", "title", title), func(e *editor) error { return e.restoreTrack(id, o) })
 }
 
 // ---- undo ----
@@ -1250,9 +1249,10 @@ var ErrAlreadyUndone = errors.New("this change was already undone")
 // is left as it is and reported (plan §4: undo never overwrites later corrections). The undo is a
 // group of its own, so it can be undone in turn.
 func (s *Store) Undo(ctx context.Context, groupID int64) (int64, []Conflict, error) {
-	var summary string
+	var summary, code string
+	var params sql.NullString
 	var undone sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT summary, undone_by FROM edit_groups WHERE id = ?`, groupID).Scan(&summary, &undone)
+	err := s.db.QueryRowContext(ctx, `SELECT summary, code, params, undone_by FROM edit_groups WHERE id = ?`, groupID).Scan(&summary, &code, &params, &undone)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil, ErrNotFound
 	}
@@ -1270,7 +1270,7 @@ func (s *Store) Undo(ctx context.Context, groupID int64) (int64, []Conflict, err
 		return 0, nil, invalid("nothing in this change can be undone")
 	}
 	var conflicts []Conflict
-	g, err := s.edit(ctx, SourceUndo, "撤回："+summary, func(e *editor) error {
+	g, err := s.edit(ctx, SourceUndo, undoOf(summary, code, params), func(e *editor) error {
 		conflicts = nil
 		for i := len(edits) - 1; i >= 0; i-- {
 			ed := edits[i]
@@ -1435,14 +1435,18 @@ func laterEdit(ctx context.Context, q querier, group, undoing int64, ed Edit) (b
 // ---- the edit log ----
 
 type EditGroup struct {
-	ID        int64  `json:"id"`
-	Source    string `json:"source"`
-	Summary   string `json:"summary"`
-	CreatedAt int64  `json:"created_at"`
-	UndoOf    int64  `json:"undo_of,omitempty"`
-	UndoneBy  int64  `json:"undone_by,omitempty"`
-	Changes   int    `json:"changes"`
-	Edits     []Edit `json:"edits,omitempty"`
+	ID      int64  `json:"id"`
+	Source  string `json:"source"`
+	Summary string `json:"summary"` // as it was written then, in Traditional Chinese
+	// Code and Params say it for the client to put in the user's language; none for an edit from
+	// before they were kept.
+	Code      string          `json:"code,omitempty"`
+	Params    json.RawMessage `json:"params,omitempty"`
+	CreatedAt int64           `json:"created_at"`
+	UndoOf    int64           `json:"undo_of,omitempty"`
+	UndoneBy  int64           `json:"undone_by,omitempty"`
+	Changes   int             `json:"changes"`
+	Edits     []Edit          `json:"edits,omitempty"`
 }
 
 type Edit struct {
@@ -1454,9 +1458,12 @@ type Edit struct {
 	New      *string `json:"new"`
 	OldLabel string  `json:"old_label,omitempty"` // album titles for album references
 	NewLabel string  `json:"new_label,omitempty"`
+	// What a value the client cannot read by itself stands for, for it to say: one thing, or a list.
+	OldIs []Said `json:"old_is,omitempty"`
+	NewIs []Said `json:"new_is,omitempty"`
 }
 
-const groupSQL = `SELECT g.id, g.source, g.summary, g.created_at, coalesce(g.undo_of, 0), coalesce(g.undone_by, 0),
+const groupSQL = `SELECT g.id, g.source, g.summary, g.code, g.params, g.created_at, coalesce(g.undo_of, 0), coalesce(g.undone_by, 0),
 	(SELECT count(*) FROM edits x WHERE x.group_id = g.id) FROM edit_groups g`
 
 func scanGroups(rows *sql.Rows, err error) ([]EditGroup, error) {
@@ -1467,8 +1474,12 @@ func scanGroups(rows *sql.Rows, err error) ([]EditGroup, error) {
 	out := []EditGroup{}
 	for rows.Next() {
 		var g EditGroup
-		if err := rows.Scan(&g.ID, &g.Source, &g.Summary, &g.CreatedAt, &g.UndoOf, &g.UndoneBy, &g.Changes); err != nil {
+		var params sql.NullString
+		if err := rows.Scan(&g.ID, &g.Source, &g.Summary, &g.Code, &params, &g.CreatedAt, &g.UndoOf, &g.UndoneBy, &g.Changes); err != nil {
 			return nil, err
+		}
+		if params.Valid {
+			g.Params = json.RawMessage(params.String)
 		}
 		out = append(out, g)
 	}
@@ -1507,43 +1518,44 @@ func (s *Store) EditGroup(ctx context.Context, id int64) (*EditGroup, error) {
 		case "album_id", "merged_into":
 			ed.OldLabel, ed.NewLabel = albumTitle(ed.Old), albumTitle(ed.New)
 		case "grouping":
-			ed.OldLabel, ed.NewLabel = groupingLabel(ed.Old), groupingLabel(ed.New)
+			ed.OldIs, ed.NewIs = groupingIs(ed.Old), groupingIs(ed.New)
 		case "categories":
-			ed.OldLabel, ed.NewLabel = s.categoryNames(ctx, ed.Old), s.categoryNames(ctx, ed.New)
+			ed.OldIs, ed.NewIs = s.categoriesAre(ctx, ed.Old), s.categoriesAre(ctx, ed.New)
 		case "works":
-			ed.OldLabel, ed.NewLabel = s.worksLabel(ctx, ed.Target, ed.Old), s.worksLabel(ctx, ed.Target, ed.New)
+			ed.OldIs, ed.NewIs = s.worksAre(ctx, ed.Target, ed.Old), s.worksAre(ctx, ed.Target, ed.New)
 		case "subject":
-			ed.OldLabel, ed.NewLabel = s.worksLabel(ctx, "album", ed.Old), s.worksLabel(ctx, "album", ed.New)
+			ed.OldIs, ed.NewIs = s.worksAre(ctx, "album", ed.Old), s.worksAre(ctx, "album", ed.New)
 		case "favorite":
-			fav := func(v *string) string { return map[bool]string{true: "已收藏", false: "未收藏"}[v != nil] }
-			ed.OldLabel, ed.NewLabel = fav(ed.Old), fav(ed.New)
+			fav := func(v *string) []Said {
+				return []Said{Say(map[bool]string{true: "favorite", false: "no_favorite"}[v != nil])}
+			}
+			ed.OldIs, ed.NewIs = fav(ed.Old), fav(ed.New)
 		case "source":
-			source := func(v *string) string {
+			source := func(v *string) []Said {
 				var r scopeSource
 				if v == nil || json.Unmarshal([]byte(*v), &r) != nil {
-					return "（無）"
+					return []Said{Say("none")}
 				}
-				return albumTitle(Str(strconv.FormatInt(r.AlbumID, 10)))
+				return []Said{Say("name", "name", albumTitle(Str(strconv.FormatInt(r.AlbumID, 10))))}
 			}
-			ed.OldLabel, ed.NewLabel = source(ed.Old), source(ed.New)
+			ed.OldIs, ed.NewIs = source(ed.Old), source(ed.New)
 		}
 	}
 	return g, nil
 }
 
-// groupingLabel says how a download's grouping (downloads.grouping) puts songs into albums.
-func groupingLabel(v *string) string {
+// groupingIs says how a download's grouping (downloads.grouping) puts songs into albums.
+func groupingIs(v *string) []Said {
 	var g struct{ Mode, Title string }
-	if v == nil || *v == "" || json.Unmarshal([]byte(*v), &g) != nil {
-		return "依標籤"
+	if v != nil && *v != "" && json.Unmarshal([]byte(*v), &g) == nil {
+		switch g.Mode {
+		case "collection":
+			return []Said{Say("collection", "title", g.Title)}
+		case "folders":
+			return []Said{Say("by_folder")}
+		}
 	}
-	switch g.Mode {
-	case "collection":
-		return "合集「" + g.Title + "」"
-	case "folders":
-		return "依資料夾"
-	}
-	return "依標籤"
+	return []Said{Say("by_tags")}
 }
 
 func coalesceStr(a, b *string) *string {
@@ -1622,8 +1634,7 @@ func (s *Store) DeleteTrack(ctx context.Context, id int64) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO edit_groups (source, summary, created_at) VALUES (?, ?, ?)`,
-		SourceUser, fmt.Sprintf("永久刪除歌曲「%s」", title), db.Now()); err != nil {
+	if _, err := addGroup(ctx, tx, SourceUser, Say("track.delete", "title", title)); err != nil {
 		return nil, err
 	}
 	return drive, tx.Commit()
@@ -1696,7 +1707,7 @@ func deleteTracksTx(ctx context.Context, tx *sql.Tx, ids []int64) ([]string, err
 
 // ApplyChanges applies a set of looked-up changes as one action, for example a MusicBrainz
 // identification. Fields that already hold the value are skipped.
-func (s *Store) ApplyChanges(ctx context.Context, source, summary string, changes []Change) (int64, error) {
+func (s *Store) ApplyChanges(ctx context.Context, source string, summary Said, changes []Change) (int64, error) {
 	return s.edit(ctx, source, summary, func(e *editor) error {
 		for _, c := range changes {
 			if err := e.set(c); err != nil {

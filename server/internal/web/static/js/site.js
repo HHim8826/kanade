@@ -1,4 +1,5 @@
 import { useEffect } from '../vendor/hooks.module.js';
+import { useLang } from './i18n.js';
 import { clock, player } from './player.js';
 import { control, devices, positionOf, target } from './remote.js';
 import { createStore } from './store.js';
@@ -88,9 +89,10 @@ export function setPageTitle(t) {
   showTitle();
 }
 export function usePageTitle(t) {
+  const language = useLang(); // chosen anew, the app names the kind of page again (app.js)
   useEffect(() => {
     if (t) setPageTitle(t);
-  }, [t]);
+  }, [t, language]);
 }
 
 const line = (name, playing, at, length, song) =>

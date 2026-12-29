@@ -1,5 +1,6 @@
 import { api, coverURL, get, post, streamURL } from './api.js';
 import { attach, balanceGain, learn, nextGain, output, wake } from './effects.js';
+import { tr } from './i18n.js';
 import { driveOnly } from './places.js';
 import { createStore } from './store.js';
 import { toast } from './ui.js';
@@ -564,7 +565,7 @@ function playHere(items, index, autoplay) {
   const was = s.queue.some((q, i) => i > s.index && q.added)
     && { queue: s.queue, index: s.index, original: s.original, radio: s.radio, at: Math.round(now() * 1000) };
   replaceQueue(items, index, autoplay);
-  if (was) toast('已換成新的播放佇列，原本手動加入的歌不在了', 'info', { label: '復原', onClick: () => bringBack(was) });
+  if (was) toast(tr('已換成新的播放佇列，原本手動加入的歌不在了'), 'info', { label: tr('復原'), onClick: () => bringBack(was) });
 }
 
 function bringBack(was) {
@@ -666,7 +667,7 @@ export async function playLibraryShuffle(kind = 'music') {
     const list = await get(`/tracks/random?n=3&kind=${kind}${pickQ(s, kind)}&not=${recentIds(s).join(',')}`);
     if (my !== gen) return false;
     if (!list.length) {
-      toast(kind === 'spoken' ? '曲庫沒有可以播放的廣播劇或談話' : '曲庫沒有可以播放的歌', 'error');
+      toast(kind === 'spoken' ? tr('曲庫沒有可以播放的廣播劇或談話') : tr('曲庫沒有可以播放的歌'), 'error');
       return false;
     }
     player.set({ queue: tag(list.map(fromTrack).map(autoItem)), index: 0, original: null, radio: { kind, chosen: true }, radioError: null });
@@ -688,7 +689,7 @@ export async function playSmart(id, name) {
     const list = await get(`/playlists/${id}/next?n=3&not=${recentIds(s).join(',')}`);
     if (my !== gen) return false;
     if (!list.length) {
-      toast('沒有符合條件的歌', 'error');
+      toast(tr('沒有符合條件的歌'), 'error');
       return false;
     }
     player.set({ queue: tag(list.map(fromTrack).map(autoItem)), index: 0, original: null,
@@ -741,7 +742,7 @@ async function fetchMore(s, n) {
       ? `/playlists/${s.radio.playlist}/next?n=${n}&not=${recentIds(s).join(',')}`
       : `/tracks/random?n=${n}&kind=${s.radio.kind}${pickQ(s, s.radio.kind)}&not=${recentIds(s).join(',')}`);
     if (my !== gen || !player.get().radio) return 'stale'; // another queue began, or it was turned off
-    if (!list.length) throw new Error(s.radio.playlist ? '沒有其他符合條件的歌' : '曲庫沒有可以接續的歌');
+    if (!list.length) throw new Error(s.radio.playlist ? tr('沒有其他符合條件的歌') : tr('曲庫沒有可以接續的歌'));
     const q = player.get();
     player.set({ queue: [...q.queue, ...tag(list.map(fromTrack).map(autoItem))], radioError: null });
     return 'ok';
@@ -805,7 +806,7 @@ export function enqueue(items) {
   if (at < 0) at = queue.length;
   queue.splice(at, 0, ...list);
   player.set({ queue, original: s.original && [...s.original, ...list] });
-  toast(list.length > 1 ? `已將 ${list.length} 首加入佇列` : `已加入佇列：${list[0].title}`);
+  toast(list.length > 1 ? tr('已將 {n} 首加入佇列', { n: list.length }) : tr('已加入佇列：{title}', { title: list[0].title }));
 }
 
 // playNext puts items right after the current track.
@@ -823,7 +824,7 @@ export function playNext(items) {
     original.splice(original.findIndex((q) => q.qid === queue[s.index].qid) + 1, 0, ...list);
   }
   player.set({ queue, original });
-  toast(list.length > 1 ? `接下來播放 ${list.length} 首` : `下一首播放：${list[0].title}`);
+  toast(list.length > 1 ? tr('接下來播放 {n} 首', { n: list.length }) : tr('下一首播放：{title}', { title: list[0].title }));
 }
 
 // ---- modes and the queue (review #16) ----
@@ -1439,7 +1440,7 @@ function checkSleep() {
   if (s && s.until && Date.now() >= s.until) {
     endSleep();
     halt(); // as if the listener paused
-    toast('睡眠定時到了，已暫停播放');
+    toast(tr('睡眠定時到了，已暫停播放'));
     return;
   }
   applyVolume();
@@ -1509,7 +1510,7 @@ on('ended', () => {
   if (sleep && sleep.endOfTrack) { // before looping the song or the queue, before going on by itself
     endSleep();
     stopAtEnd();
-    toast('這首播完了，已依睡眠定時停止');
+    toast(tr('這首播完了，已依睡眠定時停止'));
     return;
   }
   if (player.get().repeat === 'one') load(player.get().index, true, true);
@@ -1564,17 +1565,17 @@ const stopped = () => audio.paused || audio.error !== null;
 
 function cantPlay(item, why, code) {
   const said = {
-    not_connected: '沒有連線 Google Drive，無法播放。請到「設定」連線。',
-    auth_expired: 'Google Drive 的授權已過期，無法播放。請到「設定」重新連線。',
-    gone: driveOnly() ? `「${item.title}」的檔案已不在 Google Drive。` : `「${item.title}」的檔案已不在原本的位置。`,
-    drive: `暫時無法從 Google Drive 讀取「${item.title}」，請稍後再試。`,
-    offline: `「${item.title}」所在的儲存位置目前無法使用（未掛載或連不上），請稍後再試。`,
-    store_auth: `「${item.title}」所在的儲存位置授權失效，無法播放。請到「設定」的「儲存位置」更新。`,
-    store: `暫時無法讀取「${item.title}」，請稍後再試。`,
-    cache: `伺服器的磁碟寫不進去，無法播放「${item.title}」。請檢查剩餘空間。`,
-    network: `連不上伺服器，無法播放「${item.title}」。`,
+    not_connected: tr('沒有連線 Google Drive，無法播放。請到「設定」連線。'),
+    auth_expired: tr('Google Drive 的授權已過期，無法播放。請到「設定」重新連線。'),
+    gone: driveOnly() ? tr('「{title}」的檔案已不在 Google Drive。', { title: item.title }) : tr('「{title}」的檔案已不在原本的位置。', { title: item.title }),
+    drive: tr('暫時無法從 Google Drive 讀取「{title}」，請稍後再試。', { title: item.title }),
+    offline: tr('「{title}」所在的儲存位置目前無法使用（未掛載或連不上），請稍後再試。', { title: item.title }),
+    store_auth: tr('「{title}」所在的儲存位置授權失效，無法播放。請到「設定」的「儲存位置」更新。', { title: item.title }),
+    store: tr('暫時無法讀取「{title}」，請稍後再試。', { title: item.title }),
+    cache: tr('伺服器的磁碟寫不進去，無法播放「{title}」。請檢查剩餘空間。', { title: item.title }),
+    network: tr('連不上伺服器，無法播放「{title}」。', { title: item.title }),
   }[why];
-  toast(said || (why === null && (code === 3 || code === 4) ? `這個瀏覽器無法播放「${item.title}」的格式。` : `無法播放「${item.title}」`), 'error');
+  toast(said || (why === null && (code === 3 || code === 4) ? tr('這個瀏覽器無法播放「{title}」的格式。', { title: item.title }) : tr('無法播放「{title}」', { title: item.title })), 'error');
 }
 
 // cut is the song playing when the network went away for longer than the browser keeps trying by

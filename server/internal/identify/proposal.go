@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/HHim8826/kanade/server/internal/library"
+	"github.com/HHim8826/kanade/server/internal/reason"
 )
 
 // Proposal is what applying a release to an album would change.
@@ -21,15 +22,16 @@ type Proposal struct {
 
 // ProposedChange is one field that would change. Key identifies it when the user picks changes.
 type ProposedChange struct {
-	Key     string `json:"key"`
-	Target  string `json:"target"`
-	ID      int64  `json:"id"`
-	Field   string `json:"field"`
-	Label   string `json:"label"` // which object: empty for the album, else "1-03 title"
-	Old     string `json:"old"`
-	New     string `json:"new"`
-	Warn    string `json:"warn,omitempty"`
-	Default bool   `json:"default"` // checked unless something looks off
+	Key     string         `json:"key"`
+	Target  string         `json:"target"`
+	ID      int64          `json:"id"`
+	Field   string         `json:"field"`
+	Label   string         `json:"label"` // which object: empty for the album, else "1-03 title"
+	Old     string         `json:"old"`
+	New     string         `json:"new"`
+	Warn    string         `json:"warn,omitempty"`
+	WarnIs  *reason.Reason `json:"warn_is,omitempty"` // the same as a code
+	Default bool           `json:"default"`           // checked unless something looks off
 }
 
 // CoverKey selects the release's front cover among the changes.
@@ -56,7 +58,7 @@ func propose(album *library.AlbumDetail, r *mbRelease, source string) *Proposal 
 			return
 		}
 		p.Changes = append(p.Changes, ProposedChange{Key: fmt.Sprintf("%s:%d:%s", target, id, field), Target: target, ID: id,
-			Field: field, Label: label, Old: old, New: new, Warn: warn, Default: warn == ""})
+			Field: field, Label: label, Old: old, New: new, Warn: warn, WarnIs: reason.Of(warn), Default: warn == ""})
 	}
 	add("album", album.ID, "title", "", album.Title, r.Title, "")
 	add("album", album.ID, "album_artist", "", album.AlbumArtist, creditString(r.ArtistCredit), "")
@@ -115,7 +117,7 @@ func propose(album *library.AlbumDetail, r *mbRelease, source string) *Proposal 
 		label := fmt.Sprintf("%d-%02d %s", max(e.DiscNo, 1), e.TrackNo, e.Title)
 		warn := ""
 		if d := e.Asset.DurationMS - t.Length; t.Length > 0 && e.Asset.DurationMS > 0 && (d > lengthSlack || d < -lengthSlack) {
-			warn = fmt.Sprintf("長度不符：檔案 %s，%s %s", clock(e.Asset.DurationMS), source, clock(t.Length))
+			warn = fmt.Sprintf("the length differs: %s here, %s in %s", clock(e.Asset.DurationMS), clock(t.Length), source)
 		}
 		artist := creditString(t.ArtistCredit)
 		add("track", e.TrackID, "title", label, e.Title, t.Title, warn)
@@ -133,7 +135,8 @@ func propose(album *library.AlbumDetail, r *mbRelease, source string) *Proposal 
 	if p.Matched > 0 && mismatched*2 > p.Matched {
 		for i := range p.Changes {
 			if c := &p.Changes[i]; c.Target == "album" {
-				c.Warn, c.Default = "多數歌曲長度不符，可能不是這張專輯", false
+				c.Warn, c.Default = "most songs differ in length: this may not be the album", false
+				c.WarnIs = reason.Of(c.Warn)
 			}
 		}
 	}

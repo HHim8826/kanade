@@ -1,6 +1,7 @@
 import { useEffect, useState } from '../../vendor/hooks.module.js';
 import { coverURL, get } from '../api.js';
 import { drawDots } from '../dots.js';
+import { fmtDate, fmtNumber, tr } from '../i18n.js';
 import { siteName } from '../site.js';
 import { coloursOf } from '../tint.js';
 import { Dialog, ErrorBox, Icon, Spinner, html, showDialog } from '../ui.js';
@@ -20,7 +21,7 @@ const picture = (id) => new Promise((done) => {
   img.src = coverURL(id, 300);
 });
 
-const hours = (ms) => (ms < 3_600_000 ? [String(Math.round(ms / 60_000)), '分鐘'] : [Math.round(ms / 3_600_000).toLocaleString('en'), '小時']);
+const hours = (ms) => (ms < 3_600_000 ? [String(Math.round(ms / 60_000)), tr('分鐘')] : [fmtNumber(Math.round(ms / 3_600_000)), tr('小時')]);
 const inWords = (ms) => hours(ms).join(' ');
 const dayMs = 86_400_000;
 
@@ -37,7 +38,7 @@ export function facts(year, days, today) {
   }
   const now = today.startsWith(year + '-');
   return { ms: months.reduce((a, b) => a + b, 0), days: heard.length, streak, months,
-    until: now ? `到 ${Number(today.slice(5, 7))} 月 ${Number(today.slice(8))} 日` : '' };
+    until: now ? tr('到 {date}', { date: fmtDate(today + 'T00:00:00Z', { timeZone: 'UTC', month: 'long', day: 'numeric' }) }) : '' };
 }
 
 async function make(year, q, today) {
@@ -109,7 +110,7 @@ async function make(year, q, today) {
 
   g.fillStyle = soft;
   type(32, 500);
-  text(`${year} 年聆聽回顧`, EDGE, 116);
+  text(tr('{year} 年聆聽回顧', { year }), EDGE, 116);
   g.fillStyle = ink;
   const [n, unit] = hours(f.ms);
   type(168, 600);
@@ -118,7 +119,7 @@ async function make(year, q, today) {
   text(unit, EDGE + wide + 14, 284);
   g.fillStyle = soft;
   type(30);
-  text([`${f.days} 天有聽`, f.streak > 1 && `最長連續 ${f.streak} 天`, f.until].filter(Boolean).join('　·　'), EDGE, 342, W - 2 * EDGE);
+  text([tr('{days} 天有聽', { days: f.days }), f.streak > 1 && tr('最長連續 {streak} 天', { streak: f.streak }), f.until].filter(Boolean).join('　·　'), EDGE, 342, W - 2 * EDGE);
 
   // The months: a column each, the longest bright, and how long it was (said once for several as
   // long: side by side, they would run into each other, review #324).
@@ -132,7 +133,7 @@ async function make(year, q, today) {
     g.fillStyle = best ? ink : soft;
     type(24, best ? 600 : 400);
     text(i + 1, x + (step - 12) / 2, base + 34, step, 'center');
-    if (i === f.months.indexOf(most)) text((f.months.lastIndexOf(most) > i ? '各 ' : '') + inWords(ms), Math.min(Math.max(x + (step - 12) / 2, EDGE + 60), W - EDGE - 60), base - h - 14, 200, 'center');
+    if (i === f.months.indexOf(most)) text((f.months.lastIndexOf(most) > i ? tr('各 ') : '') + inWords(ms), Math.min(Math.max(x + (step - 12) / 2, EDGE + 60), W - EDGE - 60), base - h - 14, 200, 'center');
   });
 
   const head = (words, x, y) => {
@@ -142,17 +143,17 @@ async function make(year, q, today) {
   };
   const left = 324, right = EDGE + left + 60, room = W - EDGE - right;
   if (album) {
-    head('最常聽的專輯', EDGE, 682);
+    head(tr('最常聽的專輯'), EDGE, 682);
     art(cover, EDGE, 706, left, 28);
     g.fillStyle = ink;
     type(34, 600);
     text(album.name, EDGE, 1082, left);
     g.fillStyle = soft;
     type(26);
-    text(album.artist || '未知歌手', EDGE, 1120, left);
+    text(album.artist || tr('未知歌手'), EDGE, 1120, left);
     text(inWords(album.ms), EDGE, 1156, left);
   }
-  if (artists.length) head('最常聽的歌手', right, 682);
+  if (artists.length) head(tr('最常聽的歌手'), right, 682);
   artists.forEach((a, i) => {
     const y = 728 + i * 46;
     g.fillStyle = soft;
@@ -163,7 +164,7 @@ async function make(year, q, today) {
     text(a.name, right, y, room - w - 24);
   });
   const under = artists.length ? 728 + artists.length * 46 + 24 : 682; // the songs follow, however many artists there are
-  if (songs.length) head('最常聽的歌', right, under);
+  if (songs.length) head(tr('最常聽的歌'), right, under);
   songs.forEach((s, i) => {
     const y = under + 22 + i * 58;
     art(pics[i], right, y, 46, 10);
@@ -176,9 +177,9 @@ async function make(year, q, today) {
   text(siteName(), EDGE, H - 66, left);
 
   const blob = await new Promise((done) => { canvas.toBlob(done, 'image/png'); });
-  if (!blob) throw new Error('瀏覽器沒有畫出圖片，請再試一次。');
-  const said = [`${year} 年共聽了 ${inWords(f.ms)}，${f.days} 天有聽。`, album && `最常聽的專輯：${album.name}。`,
-    artists.length && `最常聽的歌手：${artists.map((a) => a.name).join('、')}。`, songs.length && `最常聽的歌：${songs.map((s) => s.name).join('、')}。`];
+  if (!blob) throw new Error(tr('瀏覽器沒有畫出圖片，請再試一次。'));
+  const said = [tr('{year} 年共聽了 {total}，{n} 天有聽。', { year, total: inWords(f.ms), n: f.days }), album && tr('最常聽的專輯：{name}。', { name: album.name }),
+    artists.length && tr('最常聽的歌手：{artists}。', { artists: artists.map((a) => a.name).join(tr('、')) }), songs.length && tr('最常聽的歌：{songs}。', { songs: songs.map((s) => s.name).join(tr('、')) })];
   return { file: new File([blob], `${year}.png`, { type: 'image/png' }), said: said.filter(Boolean).join('') };
 }
 
@@ -208,10 +209,10 @@ function YearCard({ year, q, today, onClose }) {
   }, [year, q, again]);
   const canShare = made.file && navigator.canShare && navigator.canShare({ files: [made.file] });
   const share = () => navigator.share({ files: [made.file] }).catch(() => {}); // closed without sharing, say
-  return html`<${Dialog} title=${`${year} 年回顧圖卡`} onClose=${onClose} actions=${html`
-    <button class="btn text" onClick=${onClose}>關閉</button>
-    ${canShare && html`<button class="btn tonal" onClick=${share}>分享</button>`}
-    <a class=${'btn filled' + (made.url ? '' : ' disabled')} href=${made.url} download=${`${year}.png`} aria-disabled=${!made.url}><${Icon} name="download" />下載圖片</a>`}>
+  return html`<${Dialog} title=${tr('{year} 年回顧圖卡', { year })} onClose=${onClose} actions=${html`
+    <button class="btn text" onClick=${onClose}>${tr('關閉')}</button>
+    ${canShare && html`<button class="btn tonal" onClick=${share}>${tr('分享')}</button>`}
+    <a class=${'btn filled' + (made.url ? '' : ' disabled')} href=${made.url} download=${`${year}.png`} aria-disabled=${!made.url}><${Icon} name="download" />${tr('下載圖片')}</a>`}>
     <div class="year-card">${made.url ? html`<img src=${made.url} alt=${made.said} />`
       : made.error ? html`<${ErrorBox} error=${made.error} onRetry=${() => setAgain(again + 1)} />` : html`<${Spinner} />`}</div>
   <//>`;

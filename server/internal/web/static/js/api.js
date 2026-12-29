@@ -1,3 +1,5 @@
+import { lang, tr } from './i18n.js';
+import { reasonSaid } from './reasons.js';
 // Thin client for /api/v1. The session lives in an HttpOnly cookie; every request carries the
 // header the server requires from cookie-authenticated clients (CSRF protection).
 
@@ -22,9 +24,9 @@ function retryAfter(res) {
 // in front of the server (Cloudflare and the like), never shown as it is (review #79).
 function unreadable(status) {
   if (status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 530)) {
-    return `暫時連不上伺服器（HTTP ${status}），可能正在重新啟動或網路不穩，請稍後再試。`;
+    return tr('暫時連不上伺服器（HTTP {status}），可能正在重新啟動或網路不穩，請稍後再試。', { status });
   }
-  return status >= 200 && status < 300 ? '伺服器的回應無法讀取，請稍後再試。' : `伺服器回應錯誤（HTTP ${status}），請稍後再試。`;
+  return status >= 200 && status < 300 ? tr('伺服器的回應無法讀取，請稍後再試。') : tr('伺服器回應錯誤（HTTP {status}），請稍後再試。', { status });
 }
 
 let onUnauthorized = () => {};
@@ -33,7 +35,8 @@ export function setUnauthorizedHandler(f) {
 }
 
 export async function api(method, path, body, opts = {}) {
-  const headers = { 'X-Requested-With': 'kanade' };
+  // The language shown, for the few things the server says itself (the page a sign-in ends on).
+  const headers = { 'X-Requested-With': 'kanade', 'Accept-Language': lang.get().code };
   let payload;
   if (body instanceof Blob || body instanceof ArrayBuffer) {
     payload = body;
@@ -50,7 +53,7 @@ export async function api(method, path, body, opts = {}) {
     text = await res.text();
   } catch (e) { // status 0: no answer at all; the browser's own words for it ("Failed to fetch") say little
     if (e.name === 'AbortError') throw e;
-    throw new ApiError(0, e.name === 'TimeoutError' ? '伺服器沒有回應，請稍後再試' : '連不上伺服器，請檢查網路後再試');
+    throw new ApiError(0, e.name === 'TimeoutError' ? tr('伺服器沒有回應，請稍後再試') : tr('連不上伺服器，請檢查網路後再試'));
   }
   if (res.status === 401 && !opts.allow401) onUnauthorized();
   let data = null;
@@ -59,7 +62,10 @@ export async function api(method, path, body, opts = {}) {
   } catch {
     throw new ApiError(res.status, unreadable(res.status), null, retryAfter(res));
   }
-  if (!res.ok) throw new ApiError(res.status, (data && data.error) || unreadable(res.status), data, retryAfter(res));
+  if (!res.ok) {
+    const said = reasonSaid(data) || (data && data.error ? tr('伺服器回報：{error}', { error: data.error }) : unreadable(res.status));
+    throw new ApiError(res.status, said, data, retryAfter(res));
+  }
   return data;
 }
 

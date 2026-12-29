@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { get } from '../api.js';
 import { favs, trackMenu } from '../actions.js';
+import { tr } from '../i18n.js';
 import { fromEntry, fromTrack, intent, playQueue, player, warmStarts } from '../player.js';
 import { href, reaching } from '../router.js';
 import { useStore } from '../store.js';
@@ -9,7 +10,7 @@ import { Cover, Empty, Icon, IconButton, fmtQuality, fmtTime, html, memo } from 
 // Lists shared by the library, playlist, favorites and history pages.
 
 // AlbumGrid shows albums as cards; with sel (useSelection), they can be selected (review #83).
-export function AlbumGrid({ albums, empty = '還沒有專輯。到「任務」上傳音樂或加入下載。', sel }) {
+export function AlbumGrid({ albums, empty = tr('還沒有專輯。到「任務」上傳音樂或加入下載。'), sel }) {
   const drawn = useParts(albums.length);
   if (!albums.length) return html`<${Empty} icon="album">${empty}<//>`;
   const keys = albums.map((a) => a.id);
@@ -22,7 +23,7 @@ export function AlbumGrid({ albums, empty = '還沒有專輯。到「任務」�
         ${sel && sel.on && html`<span class="check" aria-hidden="true">${on ? html`<${Icon} name="check" size=${18} />` : ''}</span>`}
         <div class="card-text">
           <div class="title" title=${a.title}>${a.title}</div>
-          <div class="sub" title=${a.album_artist || ''}>${a.album_artist || '未知歌手'}</div>
+          <div class="sub" title=${a.album_artist || ''}>${a.album_artist || tr('未知歌手')}</div>
         </div>
       </a>`;
     })}
@@ -52,7 +53,7 @@ export function LoadMore({ onMore, busy, failed }) {
     return () => io.disconnect();
   }, [onMore, failed]);
   return html`<div class="actions center" ref=${ref}>
-    <button class="btn tonal" disabled=${busy} onClick=${onMore}>${busy ? '載入中…' : failed ? '沒能載入，再試一次' : '載入更多'}</button></div>`;
+    <button class="btn tonal" disabled=${busy} onClick=${onMore}>${busy ? tr('載入中…') : failed ? tr('沒能載入，再試一次') : tr('載入更多')}</button></div>`;
 }
 
 // useDrawn is which rows of a long list are drawn (review #332): the first hundred, a hundred more
@@ -88,7 +89,7 @@ export function useDrawn(n, at = 0) {
     setCount((c) => c + Math.min(first, STEP));
   };
   return { first, to, more: left && html`<${LoadMore} onMore=${more} />`,
-    before: first > 0 && html`<div class="actions center"><button class="btn text" onClick=${earlier}>前面還有 ${first} 首</button></div>` };
+    before: first > 0 && html`<div class="actions center"><button class="btn text" onClick=${earlier}>${tr('前面還有 {first} 首', { first })}</button></div>` };
 }
 
 // useParts is how many of n rows to draw now, of a list drawn whole: one that is long at once (back to
@@ -261,7 +262,7 @@ export function useReorder(keys, onReorder, first = 0) {
 }
 
 // DragHandle is the grip a row is dragged by.
-export const DragHandle = ({ onStart, label = '拖曳排序' }) => html`<span class="drag-handle" role="button" aria-label=${label}
+export const DragHandle = ({ onStart, label = tr('拖曳排序') }) => html`<span class="drag-handle" role="button" aria-label=${label}
   title=${label} onPointerDown=${onStart}><${Icon} name="drag" /></span>`;
 
 // TrackList plays the whole list starting from the row that was tapped; with queue (the whole
@@ -309,7 +310,7 @@ const TrackRow = memo(({ it, i, act, selecting, selected, drags, numbered, album
   const playing = useStore(player, (s) => s.queue[s.index]?.assetId === it.assetId);
   const fav = useStore(favs, (s) => s.tracks.has(it.trackId));
   return html`<div class=${'track' + (playing ? ' current' : '') + (selected ? ' selected' : '')}>
-    ${selecting && html`<input type="checkbox" class="row-check" checked=${selected} aria-label=${`選取「${it.title}」`}
+    ${selecting && html`<input type="checkbox" class="row-check" checked=${selected} aria-label=${tr('選取「{title}」', { title: it.title })}
       onClick=${(e) => act.select(e, i)} />`}
     ${drags && !selecting && html`<${DragHandle} onStart=${(e) => act.start(e, i)} />`}
     <button class="track-main" onPointerDown=${drags ? (e) => act.press(e, i) : undefined} onClick=${(e) => act.play(e, i)}
@@ -317,12 +318,12 @@ const TrackRow = memo(({ it, i, act, selecting, selected, drags, numbered, album
       ${numbered ? html`<span class="num">${it.number || ''}</span>` : html`<${Cover} id=${it.coverId} size=${96} className="thumb" />`}
       <span class="track-text">
         <span class="title">${it.title}</span>
-        <span class="sub">${it.tags && it.tags.map((t) => html`<span class="track-tag" title=${t.title}>${t.label}</span>`)}${[hideArtist && it.artist === hideArtist ? '' : it.artist || '未知歌手', album && it.album].filter(Boolean).join(' · ')}</span>
+        <span class="sub">${it.tags && it.tags.map((t) => html`<span class="track-tag" title=${t.title}>${t.label}</span>`)}${[hideArtist && it.artist === hideArtist ? '' : it.artist || tr('未知歌手'), album && it.album].filter(Boolean).join(' · ')}</span>
       </span>
       <span class="meta">${act.meta ? act.meta(it) : html`<span class="quality">${fmtQuality(it.asset)}</span><span>${fmtTime(it.durationMs)}</span>`}</span>
     </button>
-    ${fav && html`<span class="fav-mark" title="已收藏"><${Icon} name="favorite" size=${16} /></span>`}
-    <${IconButton} icon="more" label="更多" className="row-more" onClick=${(e) => act.menu(e, i)} />
+    ${fav && html`<span class="fav-mark" title=${tr('已收藏')}><${Icon} name="favorite" size=${16} /></span>`}
+    <${IconButton} icon="more" label=${tr('更多')} className="row-more" onClick=${(e) => act.menu(e, i)} />
   </div>`;
 });
 

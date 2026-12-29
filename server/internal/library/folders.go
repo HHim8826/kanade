@@ -42,13 +42,13 @@ func (s *Store) MakeAlbums(ctx context.Context, albums []NewAlbum) (int64, error
 		}
 		tracks += len(a.Entries)
 	}
-	summary := fmt.Sprintf("依資料夾整理 %d 張專輯（%d 首）", len(albums), tracks)
+	summary := Say("albums.folders", "n", len(albums), "songs", tracks)
 	if len(albums) == 1 {
 		title := albums[0].Title
 		if albums[0].AlbumID != 0 {
 			title, _ = s.name(ctx, "album", albums[0].AlbumID)
 		}
-		summary = fmt.Sprintf("依資料夾整理專輯「%s」（%d 首）", title, tracks)
+		summary = Say("albums.folder", "title", title, "songs", tracks)
 	}
 	return s.edit(ctx, SourceUser, summary, func(e *editor) error {
 		for _, a := range albums {

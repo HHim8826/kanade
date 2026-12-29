@@ -206,7 +206,7 @@ func TestSearchUsesTheIndex(t *testing.T) {
 	// A renamed object is found by its new name only: its old row was replaced.
 	var id int64
 	s.db.QueryRow(`SELECT id FROM tracks WHERE title = 'Common song 3'`).Scan(&id)
-	if _, err := s.ApplyChanges(ctx, SourceUser, "rename", []Change{{"track", id, "title", Str("Renamed tune")}}); err != nil {
+	if _, err := s.ApplyChanges(ctx, SourceUser, Say("track.edit", "title", "tune"), []Change{{"track", id, "title", Str("Renamed tune")}}); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := s.Search(ctx, "renamed", 20); len(r.Tracks) != 1 {

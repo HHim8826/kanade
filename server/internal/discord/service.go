@@ -16,7 +16,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/HHim8826/kanade/server/internal/db"
+	"github.com/HHim8826/kanade/server/internal/locale"
 	"github.com/HHim8826/kanade/server/internal/presence"
+	"github.com/HHim8826/kanade/server/internal/reason"
 )
 
 const (
@@ -43,11 +45,29 @@ type Link struct {
 	Error      string        `json:"error,omitempty"`
 }
 
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v Link) MarshalJSON() ([]byte, error) {
+	type plain Link
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
+}
+
 // State is how a link is doing now.
 type State struct {
 	Connected bool   `json:"connected"` // to Discord, showing something
 	Showing   string `json:"showing,omitempty"`
 	Error     string `json:"error,omitempty"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v State) MarshalJSON() ([]byte, error) {
+	type plain State
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 type Service struct {
@@ -238,6 +258,7 @@ type ShowChange struct {
 	Time   *bool   `json:"time"`
 	Paused *string `json:"paused"`
 	Cover  *string `json:"cover"`
+	Locale *string `json:"locale"`
 }
 
 // Change sets what a link follows and shows (nil: unchanged). Only what is given changes, and one
@@ -278,6 +299,12 @@ func (s *Service) Change(ctx context.Context, user int64, follow, followName *st
 				return fmt.Errorf("%w: cover is one of %s", ErrInvalid, strings.Join(presence.Covers, ", "))
 			}
 			l.Show.Cover = *show.Cover
+		}
+		if show.Locale != nil {
+			if !slices.Contains(locale.Codes, *show.Locale) {
+				return fmt.Errorf("%w: locale is one of %s", ErrInvalid, strings.Join(locale.Codes, ", "))
+			}
+			l.Show.Locale = *show.Locale
 		}
 	}
 	if status != nil {
@@ -546,10 +573,10 @@ func (s *Service) follow(ctx context.Context, user int64) {
 		if s.Name != nil {
 			name = s.Name()
 		}
-		act := Activity(name, shown, image, time.Now())
+		act := Activity(name, shown, image, l.Show.Locale, time.Now())
 		key := []byte("none")
 		if act != nil {
-			key, _ = json.Marshal([]any{shown.State, shown.Title, shown.Artist, shown.Album, shown.DurationMS > 0, l.Status, image, name})
+			key, _ = json.Marshal([]any{shown.State, shown.Title, shown.Artist, shown.Album, shown.DurationMS > 0, l.Status, image, name, l.Show.Locale})
 			key = fmt.Appendf(key, "|%d|%s", p.Changed, p.Player)
 		}
 		switch {
@@ -590,9 +617,9 @@ func (s *Service) follow(ctx context.Context, user int64) {
 		case err := <-done:
 			conn, done = nil, nil
 			if errors.Is(err, ErrAuth) {
-				msg := "Discord 不再接受這個連結（授權被撤銷或已失效），請重新連結。"
+				msg := ErrAuth.Error()
 				if errors.Is(err, errGatewayRefused) {
-					msg = "Discord 拒絕用這個連結更新狀態，換了新的授權也一樣：請確認應用程式的 Social SDK 仍然開著，再重新連結。"
+					msg = errGatewayRefused.Error()
 				}
 				s.Log.Warn("discord: the link is refused", "user", user, "err", err)
 				s.setError(user, l.LinkedAt, msg)

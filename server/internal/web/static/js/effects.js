@@ -1,4 +1,5 @@
 import { get, post } from './api.js';
+import { words } from './i18n.js';
 import { createStore } from './store.js';
 
 // ---- sound effects: the equalizer, and the volume balance (reviews #139, #136) ----
@@ -16,17 +17,17 @@ const KEY = 'kanade.effects';
 export const BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const MAX_DB = 12;
 // Built-in curves (dB per band).
-export const PRESETS = [
+export const PRESETS = words([
   ['flat', '平直', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
   ['bass', '低音增強', [6, 5, 4, 2, 0, 0, 0, 0, 0, 0]],
   ['vocal', '人聲', [-2, -2, -1, 0, 2, 4, 4, 2, 0, -1]],
   ['treble', '高音增強', [0, 0, 0, 0, 0, 0, 1, 3, 5, 6]],
   ['soft', '柔和', [0, 0, 0, 0, 0, 0, -1, -2, -3, -4]],
   ['loud', '響度', [4, 3, 1, 0, -1, -1, 0, 1, 3, 4]],
-];
+]);
 
 // Loudness the volume balance brings every song to (LUFS): ReplayGain's, or louder.
-export const TARGETS = [[-18, '標準（−18 LUFS）'], [-14, '較大聲（−14 LUFS）']];
+export const TARGETS = words([[-18, '標準（−18 LUFS）'], [-14, '較大聲（−14 LUFS）']]);
 
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 const curve = (g) => (Array.isArray(g) && g.length === BANDS.length && g.every((x) => typeof x === 'number' && isFinite(x))

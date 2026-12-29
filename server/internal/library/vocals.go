@@ -3,12 +3,14 @@ package library
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
 	"sync/atomic"
 
 	"github.com/HHim8826/kanade/server/internal/db"
+	"github.com/HHim8826/kanade/server/internal/reason"
 )
 
 // Vocals: whether a song has a singing voice, for shuffling and smart playlists. A song is, in this
@@ -348,6 +350,15 @@ type TrackVocals struct {
 	Error   string   `json:"error,omitempty"`   // why the model could not tell
 	Earlier bool     `json:"earlier,omitempty"` // the voice score is the voice model before's (not analyzed again yet)
 	Kind    string   `json:"kind"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v TrackVocals) MarshalJSON() ([]byte, error) {
+	type plain TrackVocals
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 func (s *Store) TrackVocals(ctx context.Context, trackID int64) (*TrackVocals, error) {

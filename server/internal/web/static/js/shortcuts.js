@@ -1,3 +1,4 @@
+import { tr, words } from './i18n.js';
 import { current, next, nudgeVolume, player, prev, seekBy, toggle, toggleMute } from './player.js';
 import { control } from './remote.js';
 import { Dialog, html, showDialog } from './ui.js';
@@ -11,7 +12,7 @@ import { openSearch } from './views/library.js';
 // arrow do.
 
 // Each: the key combinations (keys pressed together), and what they do; then those of the player.
-export const SHORTCUTS = [
+export const SHORTCUTS = words([
   [[['K']], '播放／暫停'],
   [[['J'], ['L']], '倒退／快轉 5 秒'],
   [[['Shift', '←'], ['Shift', '→']], '上一首／下一首'],
@@ -20,25 +21,25 @@ export const SHORTCUTS = [
   [[['Esc']], '收起正在播放'],
   [[['/'], ['Ctrl', 'K']], '搜尋'],
   [[['?']], '顯示這些快捷鍵'],
-];
-export const PLAYER_SHORTCUTS = [
+]);
+export const PLAYER_SHORTCUTS = words([
   [[['空白鍵']], '播放／暫停'],
   [[['←'], ['→']], '倒退／快轉 5 秒'],
   [[['↑'], ['↓']], '音量增減 5%'],
-];
+]);
 
 const combo = (keys) => keys.map((k, i) => html`${i > 0 && ' + '}<kbd>${k}</kbd>`);
 
 const list = (items) => html`<dl class="shortcuts">${items.map(([combos, what]) => html`<div key=${what}>
-  <dt>${combos.map((c, i) => html`${i > 0 && html`<span class="sub">或</span>`}<span>${combo(c)}</span>`)}</dt><dd>${what}</dd></div>`)}</dl>`;
+  <dt>${combos.map((c, i) => html`${i > 0 && html`<span class="sub">${tr('或')}</span>`}<span>${combo(c)}</span>`)}</dt><dd>${what}</dd></div>`)}</dl>`;
 
 export function showShortcuts() {
-  showDialog((close) => html`<${Dialog} title="鍵盤快捷鍵" onClose=${close}
-      actions=${html`<button class="btn filled" onClick=${close}>知道了</button>`}>
+  showDialog((close) => html`<${Dialog} title=${tr('鍵盤快捷鍵')} onClose=${close}
+      actions=${html`<button class="btn filled" onClick=${close}>${tr('知道了')}</button>`}>
     ${list(SHORTCUTS)}
-    <h3 class="shortcuts-sub">在播放列或「正在播放」上</h3>
+    <h3 class="shortcuts-sub">${tr('在播放列或「正在播放」上')}</h3>
     ${list(PLAYER_SHORTCUTS)}
-    <p class="hint">其他地方的空白鍵和方向鍵照常捲動頁面。輸入文字時，或有對話框、選單、封面開著時，快捷鍵都不會作用。</p>
+    <p class="hint">${tr('其他地方的空白鍵和方向鍵照常捲動頁面。輸入文字時，或有對話框、選單、封面開著時，快捷鍵都不會作用。')}</p>
   <//>`);
 }
 

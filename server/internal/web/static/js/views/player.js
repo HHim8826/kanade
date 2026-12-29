@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
 import { ApiError, api, get, post } from '../api.js';
 import { addToPlaylist, goToArtist, toggleFav, useFav } from '../actions.js';
+import { tr, words } from '../i18n.js';
 import {
   canOpus, cancelSleep, clearUpcoming, clock, current, cycleRepeat, endScrub, extendSleep, moveItem, next, now, playAfterCurrent, playAt, player, playLibraryShuffle, prev, toggleShuffle,
   removeAt, resetPlayer, retryRadio, scrubTo, seek, setPrefs, setSleep, setVolume, shrinks, sleepAfterTrack, toggle, toggleMute,
@@ -10,7 +11,7 @@ import { DragHandle, keeps, useDrawn, useReorder } from './common.js';
 import { createStore, useStore } from '../store.js';
 import { useLook } from '../theme.js';
 import { useScreenTint, useTint } from '../tint.js';
-import { Ambient, Cover, Dialog, Empty, ErrorBox, Icon, IconButton, PlayButton, SeekLine, Shape, Spinner, fmtQuality, fmtTime, html, memo, openMenu, showDialog, toast, useLayer, useLoad } from '../ui.js';
+import { Ambient, Cover, Dialog, Empty, ErrorBox, Icon, IconButton, PlayButton, SeekLine, Shape, Spinner, Tabs, fmtQuality, fmtTime, html, memo, openMenu, showDialog, toast, useLayer, useLoad } from '../ui.js';
 import { BookmarkDialog, BookmarkList } from './bookmarks.js';
 import { viewCover } from './coverview.js';
 import { songInfo } from './songinfo.js';
@@ -49,7 +50,7 @@ function Seek({ s, className }) {
   return html`<${SeekLine} pct=${pct} on=${s.playing}><input class=${'seek ' + className} type="range" min="0" max=${s.duration || 0} step="0.1" value=${t}
     onInput=${(e) => scrubTo(parseFloat(e.target.value))}
     onChange=${(e) => seek(parseFloat(e.target.value))} onPointerCancel=${() => endScrub(false)} onBlur=${() => endScrub(true)}
-    onKeyDown=${(e) => seekKey(e, s)} aria-label="播放位置" aria-valuetext=${`${fmtTime(t * 1000)} / ${fmtTime(s.duration * 1000)}`} /><//>`;
+    onKeyDown=${(e) => seekKey(e, s)} aria-label=${tr('播放位置')} aria-valuetext=${`${fmtTime(t * 1000)} / ${fmtTime(s.duration * 1000)}`} /><//>`;
 }
 
 // The arrow keys move five seconds, not the slider's fine step.
@@ -60,25 +61,25 @@ function seekKey(e, s) {
   seek(Math.min(Math.max(now() + by, 0), s.duration));
 }
 
-const repeatLook = { off: ['repeat', '不循環'], all: ['repeat', '列表循環'], one: ['repeatOne', '單曲循環'] };
+const repeatLook = words({ off: ['repeat', '不循環'], all: ['repeat', '列表循環'], one: ['repeatOne', '單曲循環'] });
 
 // ShuffleButton and RepeatButton are the two play mode switches (review 2.9); a device controlled
 // has its own (views/remote.js).
 export function ShuffleButton({ on, size }) {
-  return html`<${IconButton} icon="shuffle" label="隨機播放" pressed=${!!on} size=${size}
+  return html`<${IconButton} icon="shuffle" label=${tr('隨機播放')} pressed=${!!on} size=${size}
     className=${'mode' + (on ? ' on' : '')} onClick=${toggleShuffle} />`;
 }
 export function RepeatButton({ repeat, size }) {
   const [icon, name] = repeatLook[repeat] || repeatLook.off;
-  return html`<${IconButton} icon=${icon} label=${`循環：${name}（按一下切換）`} size=${size}
+  return html`<${IconButton} icon=${icon} label=${tr('循環：{name}（按一下切換）', { name })} size=${size}
     className=${'mode' + (repeat && repeat !== 'off' ? ' on' : '')} onClick=${cycleRepeat} />`;
 }
 
 function Volume({ s }) {
   const level = s.muted ? 0 : s.volume;
   return html`<div class="volume">
-    <${IconButton} icon=${level === 0 ? 'volumeOff' : 'volume'} label=${s.muted ? '取消靜音' : '靜音'} pressed=${s.muted} onClick=${toggleMute} />
-    <input type="range" min="0" max="1" step="0.01" value=${level} style=${{ '--p': level * 100 + '%' }} aria-label="音量"
+    <${IconButton} icon=${level === 0 ? 'volumeOff' : 'volume'} label=${s.muted ? tr('取消靜音') : tr('靜音')} pressed=${s.muted} onClick=${toggleMute} />
+    <input type="range" min="0" max="1" step="0.01" value=${level} style=${{ '--p': level * 100 + '%' }} aria-label=${tr('音量')}
       aria-valuetext=${Math.round(level * 100) + '%'} onInput=${(e) => setVolume(parseFloat(e.target.value))} />
   </div>`;
 }
@@ -93,30 +94,30 @@ export function PlayerBar() {
   const item = s.queue[s.index];
   if (remote) return html`<${RemoteBar} />`;
   if (!item) return html`<${Elsewhere} />`;
-  const song = html`<button class="now" onClick=${() => open(true)} aria-label="開啟正在播放">
+  const song = html`<button class="now" onClick=${() => open(true)} aria-label=${tr('開啟正在播放')}>
       <${Cover} id=${item.coverId} size=${96} className="thumb" />
-      <span class="track-text"><span class="title">${item.title}</span><span class="sub">${s.liteWait && s.buffering ? '正在轉成省流格式…' : item.artist || '未知歌手'}</span></span>
+      <span class="track-text"><span class="title">${item.title}</span><span class="sub">${s.liteWait && s.buffering ? tr('正在轉成省流格式…') : item.artist || tr('未知歌手')}</span></span>
     </button>`;
   const fav = html`<span class="wide-only">${item.trackId && html`<${FavButton} trackId=${item.trackId} />`}</span>`;
-  return html`<section class=${'player-bar' + (s.playing ? ' playing' : '')} aria-label="播放器">
-    ${s.blocked && html`<button class="blocked-note" onClick=${toggle}><${Icon} name="play" size=${18} />瀏覽器要你點一下才能開始播放：按這裡開始</button>`}
+  return html`<section class=${'player-bar' + (s.playing ? ' playing' : '')} aria-label=${tr('播放器')}>
+    ${s.blocked && html`<button class="blocked-note" onClick=${toggle}><${Icon} name="play" size=${18} />${tr('瀏覽器要你點一下才能開始播放：按這裡開始')}</button>`}
     ${classic ? html`<${Seek} s=${s} className="bar-seek" />${song}` : html`
       <div class="bar-line"><span class="bar-time"><${Elapsed} s=${s} /></span><${Seek} s=${s} className="bar-seek" /><span class="bar-time">${fmtTime(s.duration * 1000)}</span></div>
       <div class="bar-song">${song}${fav}</div>`}
     <div class="controls">
       <span class="wide-only"><${ShuffleButton} on=${s.shuffle} />${classic && html`<${RepeatButton} repeat=${s.repeat} />`}</span>
-      <span class="roomy"><${IconButton} icon="prev" label="上一首" onClick=${prev} /></span>
+      <span class="roomy"><${IconButton} icon="prev" label=${tr('上一首')} onClick=${prev} /></span>
       <${PlayButton} on=${s.playing} onClick=${toggle} />
-      <${IconButton} icon="next" label="下一首" onClick=${next} />
+      <${IconButton} icon="next" label=${tr('下一首')} onClick=${next} />
       ${!classic && html`<span class="wide-only"><${RepeatButton} repeat=${s.repeat} /></span>`}
     </div>
     <div class="bar-extra">
       ${s.sleep && html`<${SleepButton} s=${s} compact />`}
       ${classic && html`<span class="bar-time wide-only"><${Elapsed} s=${s} total /></span>${fav}`}
-      <span class="wide-only"><${IconButton} icon="lyrics" label="歌詞" onClick=${() => openTab('lyrics')} /></span>
+      <span class="wide-only"><${IconButton} icon="lyrics" label=${tr('歌詞')} onClick=${() => openTab('lyrics')} /></span>
       ${/* On a phone the bar keeps room for the title: the queue, the devices and going back a song
         are in now playing, a tap away (review 2.6). */ ''}
-      <span class="roomy"><${IconButton} icon="queue" label="播放佇列" onClick=${() => openTab('queue')} /></span>
+      <span class="roomy"><${IconButton} icon="queue" label=${tr('播放佇列')} onClick=${() => openTab('queue')} /></span>
       <span class="roomy"><${DevicesButton} /></span>
       <span class="wide-only"><${Volume} s=${s} /></span>
     </div>
@@ -125,7 +126,7 @@ export function PlayerBar() {
 
 function FavButton({ trackId }) {
   const on = useFav('track', trackId);
-  return html`<${IconButton} icon=${on ? 'favorite' : 'favoriteOff'} label=${on ? '取消收藏' : '收藏'} pressed=${on}
+  return html`<${IconButton} icon=${on ? 'favorite' : 'favoriteOff'} label=${on ? tr('取消收藏') : tr('收藏##do')} pressed=${on}
     className=${on ? 'fav-on' : ''} onClick=${() => toggleFav('track', trackId)} />`;
 }
 
@@ -178,25 +179,25 @@ function NowPlayingView() {
   };
   if (!item) return null;
   const menu = (e) => openMenu(e, [
-    item.trackId && { icon: 'playlistAdd', label: '加入歌單…', onClick: () => addToPlaylist([item]) },
-    item.albumId && { icon: 'album', label: '前往專輯', onClick: () => go('album/' + item.albumId) },
-    item.trackId && { icon: 'lyrics', label: '編輯歌詞', onClick: () => editLyrics(item) },
-    item.coverId && { icon: 'image', label: '檢視封面', onClick: () => viewCover(item.coverId, item.album || item.title) },
-    item.trackId && { icon: 'info', label: '歌曲資訊…', onClick: () => songInfo(item) },
-    !(s.radio && s.radio.chosen) && { icon: 'shuffle', label: '全曲庫隨機播放', onClick: () => playLibraryShuffle(kindOf(item)) },
-    { icon: 'equalizer', label: '音效…', onClick: showEffects },
-    { icon: 'dataSaver', label: s.lite ? '關閉省流模式' : '開啟省流模式', onClick: () => toggleLite(s) },
+    item.trackId && { icon: 'playlistAdd', label: tr('加入歌單…'), onClick: () => addToPlaylist([item]) },
+    item.albumId && { icon: 'album', label: tr('前往專輯'), onClick: () => go('album/' + item.albumId) },
+    item.trackId && { icon: 'lyrics', label: tr('編輯歌詞'), onClick: () => editLyrics(item) },
+    item.coverId && { icon: 'image', label: tr('檢視封面'), onClick: () => viewCover(item.coverId, item.album || item.title) },
+    item.trackId && { icon: 'info', label: tr('歌曲資訊…'), onClick: () => songInfo(item) },
+    !(s.radio && s.radio.chosen) && { icon: 'shuffle', label: tr('全曲庫隨機播放'), onClick: () => playLibraryShuffle(kindOf(item)) },
+    { icon: 'equalizer', label: tr('音效…'), onClick: showEffects },
+    { icon: 'dataSaver', label: s.lite ? tr('關閉省流模式') : tr('開啟省流模式'), onClick: () => toggleLite(s) },
   ]);
-  return html`<div class=${'now-playing' + tint.class + (s.playing ? ' playing' : '')} style=${tint.style} role="dialog" aria-modal="true" aria-label="正在播放" ref=${root} onScroll=${onScroll}>
+  return html`<div class=${'now-playing' + tint.class + (s.playing ? ' playing' : '')} style=${tint.style} role="dialog" aria-modal="true" aria-label=${tr('正在播放')} ref=${root} onScroll=${onScroll}>
     <${Ambient} />
     <div class="np-top">
-      <${IconButton} icon="expand" label="收起" onClick=${() => open(false)} />
-      <span class="np-top-end"><${IconButton} icon="queue" label="播放佇列" onClick=${showQueue} /><${DevicesButton} /><${IconButton} icon="more" label="更多" onClick=${menu} /></span>
+      <${IconButton} icon="expand" label=${tr('收起')} onClick=${() => open(false)} />
+      <span class="np-top-end"><${IconButton} icon="queue" label=${tr('播放佇列')} onClick=${showQueue} /><${DevicesButton} /><${IconButton} icon="more" label=${tr('更多')} onClick=${menu} /></span>
     </div>
     <div class="np-main">
       <div class="np-art"><${Shape} className="turning" /><${Shape} lobes=${4} depth=${0.1} className="turning back" />
         ${item.coverId
-          ? html`<button class="cover-open" onClick=${() => viewCover(item.coverId, item.album || item.title)} aria-label="檢視封面" title="檢視封面">
+          ? html`<button class="cover-open" onClick=${() => viewCover(item.coverId, item.album || item.title)} aria-label=${tr('檢視封面')} title=${tr('檢視封面')}>
               <${Cover} id=${item.coverId} size=${600} alt=${item.album || item.title} className="np-cover" /></button>`
           : html`<${Cover} id=${item.coverId} size=${600} alt=${item.album || item.title} className="np-cover" />`}
       </div>
@@ -204,35 +205,35 @@ function NowPlayingView() {
         <div class="np-title-row">
           <div class="grow">
             <div class="np-title" title=${item.title}>${item.title}</div>
-            ${item.trackId ? html`<button class="sub np-artist" onClick=${(e) => goToArtist(item, e.currentTarget)} title="前往歌手">${item.artist || '未知歌手'}</button>`
-              : html`<div class="sub">${item.artist || '未知歌手'}</div>`}
+            ${item.trackId ? html`<button class="sub np-artist" onClick=${(e) => goToArtist(item, e.currentTarget)} title=${tr('前往歌手')}>${item.artist || tr('未知歌手')}</button>`
+              : html`<div class="sub">${item.artist || tr('未知歌手')}</div>`}
             ${item.albumId ? html`<a class="sub link" href=${href('album/' + item.albumId)} onClick=${() => open(false)}>${item.album}</a>` : ''}
           </div>
           ${item.trackId && html`<${FavButton} trackId=${item.trackId} />`}
         </div>
         <div class="quality np-quality">${quality(s, item)}</div>
         <${Seek} s=${s} className="np-seek" />
-        <div class="times"><span><${Elapsed} s=${s} /></span><span>${s.buffering ? (s.liteWait ? '正在轉成省流格式…' : '緩衝中…') : ''}</span><span>${fmtTime(s.duration * 1000)}</span></div>
+        <div class="times"><span><${Elapsed} s=${s} /></span><span>${s.buffering ? (s.liteWait ? tr('正在轉成省流格式…') : tr('緩衝中…')) : ''}</span><span>${fmtTime(s.duration * 1000)}</span></div>
         <div class="np-controls">
           <${ShuffleButton} on=${s.shuffle} />
-          <${IconButton} icon="prev" label="上一首" onClick=${prev} size=${32} className="skip" />
+          <${IconButton} icon="prev" label=${tr('上一首')} onClick=${prev} size=${32} className="skip" />
           <${PlayButton} on=${s.playing} onClick=${toggle} size=${40} />
-          <${IconButton} icon="next" label="下一首" onClick=${next} size=${32} className="skip" />
+          <${IconButton} icon="next" label=${tr('下一首')} onClick=${next} size=${32} className="skip" />
           <${RepeatButton} repeat=${s.repeat} />
         </div>
         <${Volume} s=${s} />
         <div class="np-tools">
           <${SleepButton} s=${s} />
-          ${item.trackId && html`<button class="btn text" onClick=${() => addBookmark(item)} aria-label="在目前位置加書籤">
-            <${Icon} name="bookmarkAdd" />加書籤</button>`}
+          ${item.trackId && html`<button class="btn text" onClick=${() => addBookmark(item)} aria-label=${tr('在目前位置加書籤')}>
+            <${Icon} name="bookmarkAdd" />${tr('加書籤')}</button>`}
         </div>
       </div>
     </div>
     <div class="np-panel" ref=${panelEl}>
-      <nav class="tabs" role="tablist">
-        ${[['queue', '播放佇列'], ['lyrics', '歌詞'], ['bookmarks', '書籤']].map(([k, label]) => html`<button role="tab" aria-selected=${k === tab}
+      <${Tabs} role="tablist">
+        ${[['queue', tr('播放佇列')], ['lyrics', tr('歌詞')], ['bookmarks', tr('書籤')]].map(([k, label]) => html`<button role="tab" aria-selected=${k === tab}
           class=${k === tab ? 'active' : ''} onClick=${() => showTab(k)}>${label}</button>`)}
-      </nav>
+      <//>
       ${tab === 'queue' ? html`<${Queue} s=${s} />` : tab === 'lyrics' ? html`<${Lyrics} item=${item} />`
         : html`<${TrackBookmarks} item=${item} />`}
     </div>
@@ -246,17 +247,17 @@ function NowPlayingView() {
 function quality(s, item) {
   const orig = fmtQuality(item.asset);
   if (!s.liteLoaded || !shrinks(item.asset)) return orig;
-  if (s.liteGot === false && s.liteLater) return `${orig}（省流模式：這次播放原檔，省流版在背景轉換，下次播放就是省流）`;
-  return s.liteGot ? `省流 Opus 128k（原檔 ${orig}）` : s.liteGot === false ? `${orig}（省流模式：這首播放原檔）` : `${orig}（省流確認中）`;
+  if (s.liteGot === false && s.liteLater) return tr('{orig}（省流模式：這次播放原檔，省流版在背景轉換，下次播放就是省流）', { orig });
+  return s.liteGot ? tr('省流 Opus 128k（原檔 {orig}）', { orig }) : s.liteGot === false ? tr('{orig}（省流模式：這首播放原檔）', { orig }) : tr('{orig}（省流確認中）', { orig });
 }
 
 function toggleLite(s) {
   const on = !s.lite;
   setPrefs({ lite: on });
-  toast(!on ? '已關閉省流模式：下一首起播放原檔'
-    : !canOpus ? '已開啟省流模式，但這個瀏覽器不能播放 Opus，仍會播放原檔'
-      : s.liteServer === false ? '已開啟省流模式，但伺服器的 FFmpeg 不支援 Opus，仍會播放原檔'
-        : '已開啟省流模式：下一首起用 Opus 128k 播放');
+  toast(!on ? tr('已關閉省流模式：下一首起播放原檔')
+    : !canOpus ? tr('已開啟省流模式，但這個瀏覽器不能播放 Opus，仍會播放原檔')
+      : s.liteServer === false ? tr('已開啟省流模式，但伺服器的 FFmpeg 不支援 Opus，仍會播放原檔')
+        : tr('已開啟省流模式：下一首起用 Opus 128k 播放'));
 }
 
 // ---- sleep timer and bookmarks (review #98) ----
@@ -282,18 +283,18 @@ const fmtLeft = (ms) => {
 // player bar, only while it is on, as a short countdown, an icon alone on a phone: review #110).
 function SleepButton({ s, compact }) {
   const now = useNow(!!(s.sleep && s.sleep.until));
-  const label = !s.sleep ? '睡眠定時' : s.sleep.endOfTrack ? '播完這首停止' : `${fmtLeft(s.sleep.until - now)} 後停止`;
-  const short = s.sleep && (s.sleep.endOfTrack ? '本首' : fmtLeft(s.sleep.until - now));
+  const label = !s.sleep ? tr('睡眠定時') : s.sleep.endOfTrack ? tr('播完這首停止') : tr('{until} 後停止', { until: fmtLeft(s.sleep.until - now) });
+  const short = s.sleep && (s.sleep.endOfTrack ? tr('本首') : fmtLeft(s.sleep.until - now));
   const menu = (e) => openMenu(e, s.sleep ? [
-    s.sleep.until && { icon: 'add', label: '延長 15 分鐘', onClick: () => extendSleep(15) },
-    { icon: 'close', label: '取消睡眠定時', onClick: () => { cancelSleep(); toast('已取消睡眠定時'); } },
+    s.sleep.until && { icon: 'add', label: tr('延長 15 分鐘'), onClick: () => extendSleep(15) },
+    { icon: 'close', label: tr('取消睡眠定時'), onClick: () => { cancelSleep(); toast(tr('已取消睡眠定時')); } },
   ] : [
-    ...[15, 30, 60, 90].map((m) => ({ icon: 'bedtime', label: `${m} 分鐘後停止`, onClick: () => setSleep(m) })),
-    { icon: 'edit', label: '自訂時間…', onClick: () => showDialog((close) => html`<${SleepDialog} close=${close} />`) },
-    { icon: 'next', label: '播完這首後停止', onClick: sleepAfterTrack },
+    ...[15, 30, 60, 90].map((m) => ({ icon: 'bedtime', label: tr('{m} 分鐘後停止', { m }), onClick: () => setSleep(m) })),
+    { icon: 'edit', label: tr('自訂時間…'), onClick: () => showDialog((close) => html`<${SleepDialog} close=${close} />`) },
+    { icon: 'next', label: tr('播完這首後停止'), onClick: sleepAfterTrack },
   ]);
   return html`<button class=${'btn ' + (s.sleep ? 'tonal' : 'text') + (compact ? ' sleep-chip' : '')} onClick=${menu}
-    aria-label=${s.sleep ? `睡眠定時：${label}` : '睡眠定時'}><${Icon} name="bedtime" />${compact ? short && html`<span class="sleep-left">${short}</span>` : label}</button>`;
+    aria-label=${s.sleep ? tr('睡眠定時：{label}', { label }) : tr('睡眠定時')}><${Icon} name="bedtime" />${compact ? short && html`<span class="sleep-left">${short}</span>` : label}</button>`;
 }
 
 function SleepDialog({ close }) {
@@ -301,11 +302,11 @@ function SleepDialog({ close }) {
   const n = Number(min);
   const ok = Number.isFinite(n) && n >= 1 && n <= 720;
   const submit = () => { setSleep(n); close(); };
-  return html`<${Dialog} title="睡眠定時" onClose=${close} actions=${html`
-      <button class="btn text" onClick=${close}>取消</button>
-      <button class="btn filled" disabled=${!ok} onClick=${submit}>開始</button>`}>
-    <label class="field">幾分鐘後停止<input type="number" min="1" max="720" value=${min} onInput=${(e) => setMin(e.target.value)} /></label>
-    <p class="hint">時間到會暫停並記住播放位置，最後 20 秒音量會漸弱（不改你的音量設定）。定時只在這台裝置有效，關閉網頁就取消。</p>
+  return html`<${Dialog} title=${tr('睡眠定時')} onClose=${close} actions=${html`
+      <button class="btn text" onClick=${close}>${tr('取消')}</button>
+      <button class="btn filled" disabled=${!ok} onClick=${submit}>${tr('開始')}</button>`}>
+    <label class="field">${tr('幾分鐘後停止')}<input type="number" min="1" max="720" value=${min} onInput=${(e) => setMin(e.target.value)} /></label>
+    <p class="hint">${tr('時間到會暫停並記住播放位置，最後 20 秒音量會漸弱（不改你的音量設定）。定時只在這台裝置有效，關閉網頁就取消。')}</p>
   <//>`;
 }
 
@@ -325,8 +326,8 @@ function TrackBookmarks({ item }) {
   if (data.error) return html`<${ErrorBox} error=${data.error} onRetry=${data.reload} />`;
   return html`<div class="np-bookmarks">
     ${data.data.length ? html`<${BookmarkList} items=${data.data} onChanged=${data.reload} />`
-      : html`<${Empty} icon="bookmark">這首還沒有書籤。播放到想記住的地方，按「加書籤」。<//>`}
-    <a class="btn text" href=${href('me/bookmarks')} onClick=${() => open(false)}>所有書籤 ›</a>
+      : html`<${Empty} icon="bookmark">${tr('這首還沒有書籤。播放到想記住的地方，按「加書籤」。')}<//>`}
+    <a class="btn text" href=${href('me/bookmarks')} onClick=${() => open(false)}>${tr('所有書籤 ›')}</a>
   </div>`;
 }
 
@@ -336,29 +337,29 @@ function Queue({ s }) {
   const drawn = useDrawn(s.queue.length, s.index);
   const { drag, start, press, lift } = useReorder(s.queue.map((q, i) => q.qid || i), moveItem, drawn.first);
   const menu = (e, i) => openMenu(e, [
-    i !== s.index && i !== s.index + 1 && { icon: 'playNext', label: '移到下一首播放', onClick: () => playAfterCurrent(i) },
-    i > 0 && { icon: 'up', label: '上移', onClick: keeps(e, -1, () => moveItem(i, i - 1)) },
-    i < last && { icon: 'down', label: '下移', onClick: keeps(e, 1, () => moveItem(i, i + 1)) },
-    { icon: 'close', label: '從佇列移除', onClick: keeps(e, 0, () => removeAt(i)) },
+    i !== s.index && i !== s.index + 1 && { icon: 'playNext', label: tr('移到下一首播放'), onClick: () => playAfterCurrent(i) },
+    i > 0 && { icon: 'up', label: tr('上移'), onClick: keeps(e, -1, () => moveItem(i, i - 1)) },
+    i < last && { icon: 'down', label: tr('下移'), onClick: keeps(e, 1, () => moveItem(i, i + 1)) },
+    { icon: 'close', label: tr('從佇列移除'), onClick: keeps(e, 0, () => removeAt(i)) },
   ]);
   const act = useRef({}).current; // the same object, so the rows are not all drawn again (TrackList)
   Object.assign(act, { start, press, menu });
-  const going = !s.radio ? '' : s.radio.playlist ? `依智慧歌單「${s.radio.name}」的條件一直挑歌接著播`
-    : s.radio.chosen ? '全曲庫隨機：會一直從曲庫挑歌接著播' : '已播完佇列，正從曲庫隨機挑歌接著播';
-  const mode = s.radio && s.radio.chosen ? '全曲庫隨機' : [s.shuffle && '隨機播放', s.repeat !== 'off' && repeatLook[s.repeat][1]].filter(Boolean).join('、') || '順序播放';
+  const going = !s.radio ? '' : s.radio.playlist ? tr('依智慧歌單「{name}」的條件一直挑歌接著播', { name: s.radio.name })
+    : s.radio.chosen ? tr('全曲庫隨機：會一直從曲庫挑歌接著播') : tr('已播完佇列，正從曲庫隨機挑歌接著播');
+  const mode = s.radio && s.radio.chosen ? tr('全曲庫隨機') : [s.shuffle && tr('隨機播放'), s.repeat !== 'off' && repeatLook[s.repeat][1]].filter(Boolean).join(tr('、')) || tr('順序播放');
   return html`<div class="queue">
     <div class="queue-head">
-      <span class="sub grow">${s.queue.length} 首 · ${mode}</span>
-      <button class="btn text" disabled=${s.index >= last} onClick=${clearUpcoming}>清除待播</button>
-      <button class="btn text" onClick=${() => resetPlayer()}>停止並清空</button>
+      <span class="sub grow">${tr('{n} 首 · {mode}', { n: s.queue.length, mode })}</span>
+      <button class="btn text" disabled=${s.index >= last} onClick=${clearUpcoming}>${tr('清除待播')}</button>
+      <button class="btn text" onClick=${() => resetPlayer()}>${tr('停止並清空')}</button>
     </div>
     <label class="toggle-row queue-toggle">
-      <span class="grow"><span class="title">播完後自動接續</span>
-        <span class="sub">${going || (s.repeat === 'all' ? '列表循環中：播完會從頭再播一次' : s.repeat === 'one' ? '單曲循環中' : '佇列播完後，從曲庫隨機挑歌接著播')}</span></span>
+      <span class="grow"><span class="title">${tr('播完後自動接續')}</span>
+        <span class="sub">${going || (s.repeat === 'all' ? tr('列表循環中：播完會從頭再播一次') : s.repeat === 'one' ? tr('單曲循環中') : tr('佇列播完後，從曲庫隨機挑歌接著播'))}</span></span>
       <input type="checkbox" role="switch" checked=${s.autoContinue} onChange=${(e) => setPrefs({ autoContinue: e.target.checked })} />
     </label>
-    ${s.radioError && html`<div class="error-box" role="alert"><span>沒能${s.radio && s.radio.playlist ? '依條件' : '從曲庫'}挑歌接著播：${s.radioError}</span>
-      <button class="btn text" onClick=${retryRadio}>重試</button></div>`}
+    ${s.radioError && html`<div class="error-box" role="alert"><span>${s.radio && s.radio.playlist ? tr('沒能依條件挑歌接著播：{error}', { error: s.radioError }) : tr('沒能從曲庫挑歌接著播：{error}', { error: s.radioError })}</span>
+      <button class="btn text" onClick=${retryRadio}>${tr('重試')}</button></div>`}
     ${drawn.before}
     <ol class=${'tracks queue-list' + (drag ? ' dragging' : '')} start=${drawn.first + 1}>${s.queue.slice(drawn.first, drawn.to).map((q, k) => {
       const i = drawn.first + k;
@@ -372,14 +373,14 @@ function Queue({ s }) {
 const QueueRow = memo(({ it: q, i, act }) => {
   const current = useStore(player, (s) => s.queue[s.index]?.qid === q.qid);
   return html`<div class=${'track' + (current ? ' current' : '')}>
-    <${DragHandle} onStart=${(e) => act.start(e, i)} label=${`拖曳「${q.title}」改變播放順序`} />
+    <${DragHandle} onStart=${(e) => act.start(e, i)} label=${tr('拖曳「{title}」改變播放順序', { title: q.title })} />
     <button class="track-main" onPointerDown=${(e) => act.press(e, i)} onClick=${() => playAt(i)} aria-current=${current ? 'true' : undefined}>
       <span class="num">${i + 1}</span>
-      <span class="track-text"><span class="title">${q.title}${q.auto ? html` <span class="pill">自動</span>` : ''}</span><span class="sub">${q.artist}</span></span>
+      <span class="track-text"><span class="title">${q.title}${q.auto ? html` <span class="pill">${tr('自動')}</span>` : ''}</span><span class="sub">${q.artist}</span></span>
       <span class="meta">${fmtTime(q.durationMs)}</span>
     </button>
-    <${IconButton} icon="more" label=${`「${q.title}」的佇列選項`} className="row-more" onClick=${(e) => act.menu(e, i)} />
-    <${IconButton} icon="close" label=${`從佇列移除「${q.title}」`} className="row-more" onClick=${(e) => keeps(e, 0, () => removeAt(i))()} />
+    <${IconButton} icon="more" label=${tr('「{title}」的佇列選項', { title: q.title })} className="row-more" onClick=${(e) => act.menu(e, i)} />
+    <${IconButton} icon="close" label=${tr('從佇列移除「{title}」', { title: q.title })} className="row-more" onClick=${(e) => keeps(e, 0, () => removeAt(i))()} />
   </div>`;
 });
 
@@ -424,7 +425,7 @@ function findLyrics(trackId, query = '') {
   const key = trackId + '?' + query;
   if (foundCache.has(key)) return Promise.resolve(foundCache.get(key));
   // 503 with Kanade's own answer: LRCLIB, not this server, failed.
-  const said = (e) => (e.status === 503 && e.body ? new ApiError(503, 'LRCLIB 暫時沒有回應，請稍後再試。', e.body, e.retryAfter) : e);
+  const said = (e) => (e.status === 503 && e.body ? new ApiError(503, tr('LRCLIB 暫時沒有回應，請稍後再試。'), e.body, e.retryAfter) : e);
   return get(`/tracks/${trackId}/lyrics/online${query ? '?' + query : ''}`).catch((e) => (e.status === 404 ? [] : Promise.reject(said(e)))).then((list) => {
     foundCache.set(key, list);
     return list;
@@ -492,7 +493,7 @@ function FoundLyrics({ item, auto, onChosen, query = '', onAdjust, frame = (body
     setBusy(c.id);
     try {
       await applyFound(item.trackId, c.id);
-      toast('已套用 LRCLIB 的歌詞');
+      toast(tr('已套用 LRCLIB 的歌詞'));
       onChosen && onChosen();
     } catch (e) {
       toast(e.message, 'error');
@@ -500,25 +501,25 @@ function FoundLyrics({ item, auto, onChosen, query = '', onAdjust, frame = (body
     }
   };
   if (data.loading || pick) {
-    return auto ? html`<${LyricsWait} label="正在 LRCLIB 尋找歌詞…" />` : html`<div class="found-wait sub"><${Spinner} />正在 LRCLIB 尋找歌詞…</div>`;
+    return auto ? html`<${LyricsWait} label=${tr('正在 LRCLIB 尋找歌詞…')} />` : html`<div class="found-wait sub"><${Spinner} />${tr('正在 LRCLIB 尋找歌詞…')}</div>`;
   }
-  const adjust = onAdjust && html`<div class="actions center"><button class="btn text" onClick=${onAdjust}><${Icon} name="search" />調整搜尋</button></div>`;
+  const adjust = onAdjust && html`<div class="actions center"><button class="btn text" onClick=${onAdjust}><${Icon} name="search" />${tr('調整搜尋')}</button></div>`;
   if (data.error) {
-    return frame(html`<p class="sub found-none">線上歌詞暫時查不到，不代表 LRCLIB 沒有這首歌的歌詞。</p>
+    return frame(html`<p class="sub found-none">${tr('線上歌詞暫時查不到，不代表 LRCLIB 沒有這首歌的歌詞。')}</p>
       <${ErrorBox} error=${data.error} onRetry=${retry} />${adjust}`);
   }
   if (!list.length) {
-    return frame(html`<p class="sub found-none">${query ? '這樣搜尋沒有找到歌詞，可以換個曲名、歌手或關鍵字。' : 'LRCLIB 沒有找到吻合這首歌標題的歌詞；改用其他曲名、歌手或關鍵字也許找得到。'}</p>${adjust}`);
+    return frame(html`<p class="sub found-none">${query ? tr('這樣搜尋沒有找到歌詞，可以換個曲名、歌手或關鍵字。') : tr('LRCLIB 沒有找到吻合這首歌標題的歌詞；改用其他曲名、歌手或關鍵字也許找得到。')}</p>${adjust}`);
   }
   return frame(html`<div class="found">
-    <p class="sub">LRCLIB 找到 ${list.length} 個可能的歌詞，選一個套用：</p>
+    <p class="sub">${tr('LRCLIB 找到 {n} 個可能的歌詞，選一個套用：', { n: list.length })}</p>
     <ul class="found-list">${list.map((c) => html`<li key=${c.id}><button class="found-item" disabled=${busy !== 0} onClick=${() => choose(c)}>
-      <span class="title">${c.title}${c.exact ? html` <span class="pill good">吻合</span>` : ''}</span>
-      <span class="sub">${[c.artist, c.album, c.duration ? fmtSec(c.duration) : '', c.instrumental ? '純音樂' : c.synced ? '逐行同步' : '純文字']
+      <span class="title">${c.title}${c.exact ? html` <span class="pill good">${tr('吻合')}</span>` : ''}</span>
+      <span class="sub">${[c.artist, c.album, c.duration ? fmtSec(c.duration) : '', c.instrumental ? tr('純音樂') : c.synced ? tr('逐行同步') : tr('純文字')]
         .filter(Boolean).join(' · ')}</span>
       ${c.preview && html`<span class="found-preview">${c.preview}</span>`}
     </button></li>`)}</ul>
-    ${onAdjust && html`<div class="actions center"><button class="btn text" onClick=${onAdjust}><${Icon} name="search" />都不對？調整搜尋</button></div>`}
+    ${onAdjust && html`<div class="actions center"><button class="btn text" onClick=${onAdjust}><${Icon} name="search" />${tr('都不對？調整搜尋')}</button></div>`}
   </div>`);
 }
 
@@ -569,18 +570,18 @@ function Lyrics({ item }) {
     if (li) el.scrollTo({ top: li.offsetTop - el.clientHeight / 2 + li.clientHeight / 2, behavior: 'smooth' });
   }, [at]);
 
-  if (!item.trackId) return html`<${Empty} icon="lyrics">這首歌沒有歌詞。<//>`;
-  if (data.loading) return html`<${LyricsWait} label="正在載入歌詞…" />`;
+  if (!item.trackId) return html`<${Empty} icon="lyrics">${tr('這首歌沒有歌詞。')}<//>`;
+  if (data.loading) return html`<${LyricsWait} label=${tr('正在載入歌詞…')} />`;
   if (data.error) return html`<${ErrorBox} error=${data.error} onRetry=${data.reload} />`;
   if (!data.data) { // none of its own: LRCLIB is asked (not for drama and radio, rarely there)
     // "No lyrics" is said once LRCLIB has answered too, not while it is asked (review #133).
     const none = (found) => html`<div class="lyrics-none">
-      <${Empty} icon="lyrics">這首歌沒有歌詞。<//>
+      <${Empty} icon="lyrics">${tr('這首歌沒有歌詞。')}<//>
       ${found}
-      <div class="actions center"><button class="btn tonal" onClick=${() => editLyrics(item)}>自己輸入歌詞</button></div>
+      <div class="actions center"><button class="btn tonal" onClick=${() => editLyrics(item)}>${tr('自己輸入歌詞')}</button></div>
     </div>`;
     if (item.kind === 'spoken' && !lookFor.has(item.trackId)) {
-      return none(html`<div class="actions center"><button class="btn text" onClick=${() => { lookFor.add(item.trackId); lyricsRev.set((v) => ({ n: v.n + 1 })); }}>在 LRCLIB 尋找</button></div>`);
+      return none(html`<div class="actions center"><button class="btn text" onClick=${() => { lookFor.add(item.trackId); lyricsRev.set((v) => ({ n: v.n + 1 })); }}>${tr('在 LRCLIB 尋找')}</button></div>`);
     }
     return html`<${FoundLyrics} item=${item} auto=${item.kind !== 'spoken'} onAdjust=${() => editLyrics(item, true)} frame=${none} />`;
   }
@@ -592,10 +593,10 @@ function Lyrics({ item }) {
             <button onClick=${() => seek(Math.max(l.t, 0) / 1000)}>${l.text || '♪'}</button></li>`)}</ol>`
       : html`<div class="lyrics plain">${data.data.text.replace(/\[[^\]]*\]/g, '')}</div>`}
     <div class="lyrics-foot sub">
-      <span>${{ embedded: '來自音檔標籤', lrc: '來自 LRC 檔', manual: '手動輸入', lrclib: '來自 LRCLIB' }[data.data.source] || ''}</span>
+      <span>${{ embedded: tr('來自音檔標籤'), lrc: tr('來自 LRC 檔'), manual: tr('手動輸入'), lrclib: tr('來自 LRCLIB') }[data.data.source] || ''}</span>
       <span>
-        ${data.data.source === 'lrclib' && html`<button class="btn text" onClick=${() => editLyrics(item, true)}>換一個</button>`}
-        <button class="btn text" onClick=${() => editLyrics(item)}>編輯</button>
+        ${data.data.source === 'lrclib' && html`<button class="btn text" onClick=${() => editLyrics(item, true)}>${tr('換一個')}</button>`}
+        <button class="btn text" onClick=${() => editLyrics(item)}>${tr('編輯')}</button>
       </span>
     </div>
   </div>`;
@@ -619,11 +620,11 @@ function AdjustSearch({ item, onSearch }) {
   };
   return html`<form class="adjust-search" onSubmit=${search}>
     <div class="form-grid">
-      <${Field} label="曲名" value=${title} onInput=${setTitle} />
-      <${Field} label="歌手" value=${artist} onInput=${setArtist} />
+      <${Field} label=${tr('曲名')} value=${title} onInput=${setTitle} />
+      <${Field} label=${tr('歌手')} value=${artist} onInput=${setArtist} />
     </div>
-    <${Field} label="或用關鍵字（填了就只用關鍵字搜尋）" value=${q} onInput=${setQ} placeholder="曲名、歌手" />
-    <div class="actions"><button class="btn tonal" type="submit" disabled=${!q.trim() && !title.trim()}><${Icon} name="search" />搜尋</button></div>
+    <${Field} label=${tr('或用關鍵字（填了就只用關鍵字搜尋）')} value=${q} onInput=${setQ} placeholder=${tr('曲名、歌手')} />
+    <div class="actions"><button class="btn tonal" type="submit" disabled=${!q.trim() && !title.trim()}><${Icon} name="search" />${tr('搜尋')}</button></div>
   </form>`;
 }
 
@@ -644,7 +645,7 @@ function LyricsEditor({ item, close, online: startOnline }) {
       if (body) await api('PUT', `/tracks/${item.trackId}/lyrics`, { text: body });
       else await api('DELETE', `/tracks/${item.trackId}/lyrics`);
       await lyricsChanged(item.trackId);
-      toast(body ? '已儲存歌詞' : '已刪除歌詞');
+      toast(body ? tr('已儲存歌詞') : tr('已刪除歌詞'));
       close();
     } catch (e) {
       toast(e.message, 'error');
@@ -652,23 +653,23 @@ function LyricsEditor({ item, close, online: startOnline }) {
     }
   };
   if (online) {
-    return html`<${Dialog} title=${`線上尋找歌詞：${item.title}`} onClose=${close} actions=${html`
-        <button class="btn text" onClick=${() => setOnline(false)}>自己輸入</button>
+    return html`<${Dialog} title=${tr('線上尋找歌詞：{title}', { title: item.title })} onClose=${close} actions=${html`
+        <button class="btn text" onClick=${() => setOnline(false)}>${tr('自己輸入')}</button>
         <span class="grow"></span>
-        <button class="btn text" onClick=${close}>取消</button>`}>
-      <p class="hint">只會把下面的曲名和歌手（或關鍵字）送到 LRCLIB（lrclib.net）查詢。選擇的歌詞會取代目前的歌詞。</p>
+        <button class="btn text" onClick=${close}>${tr('取消')}</button>`}>
+      <p class="hint">${tr('只會把下面的曲名和歌手（或關鍵字）送到 LRCLIB（lrclib.net）查詢。選擇的歌詞會取代目前的歌詞。')}</p>
       <${AdjustSearch} item=${item} onSearch=${setQuery} />
       <${FoundLyrics} item=${item} onChosen=${close} query=${query} />
     <//>`;
   }
-  return html`<${Dialog} title=${`歌詞：${item.title}`} onClose=${close} actions=${html`
-      ${data.data && html`<button class="btn text danger-text" disabled=${busy} onClick=${() => save('')}>刪除</button>`}
-      <button class="btn text" onClick=${() => setOnline(true)}>線上尋找</button>
+  return html`<${Dialog} title=${tr('歌詞：{title}', { title: item.title })} onClose=${close} actions=${html`
+      ${data.data && html`<button class="btn text danger-text" disabled=${busy} onClick=${() => save('')}>${tr('刪除')}</button>`}
+      <button class="btn text" onClick=${() => setOnline(true)}>${tr('線上尋找')}</button>
       <span class="grow"></span>
-      <button class="btn text" onClick=${close}>取消</button>
-      <button class="btn filled" disabled=${busy || data.loading || !!data.error || !value.trim()} onClick=${() => save(value)}>儲存</button>`}>
+      <button class="btn text" onClick=${close}>${tr('取消')}</button>
+      <button class="btn filled" disabled=${busy || data.loading || !!data.error || !value.trim()} onClick=${() => save(value)}>${tr('儲存')}</button>`}>
     ${data.loading ? html`<${Spinner} />` : data.error ? html`<${ErrorBox} error=${data.error} onRetry=${data.reload} />` : html`
-      <p class="hint">可貼上一般文字，或含時間標記的 LRC（例如 <code>[01:23.45]歌詞</code>），有時間標記時播放頁會逐行顯示。手動輸入的歌詞不會被之後的匯入覆蓋。</p>
-      <label class="field">歌詞<textarea rows="14" value=${value} onInput=${(e) => setText(e.target.value)}></textarea></label>`}
+      <p class="hint">${tr('可貼上一般文字，或含時間標記的 LRC（例如 {sample}），有時間標記時播放頁會逐行顯示。手動輸入的歌詞不會被之後的匯入覆蓋。', { sample: html`<code>${tr('[01:23.45]歌詞')}</code>` })}</p>
+      <label class="field">${tr('歌詞')}<textarea rows="14" value=${value} onInput=${(e) => setText(e.target.value)}></textarea></label>`}
   <//>`;
 }

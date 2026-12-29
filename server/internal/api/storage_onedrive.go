@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"html"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -55,6 +54,7 @@ func (s *Server) connectStore(w http.ResponseWriter, r *http.Request) {
 			s.storeError(w, r, err)
 			return
 		}
+		s.keepLang(r, u)
 		writeJSON(w, http.StatusOK, map[string]any{"url": u, "redirect_uri": redirect, "paste": s.oneDrivePaste()})
 		return
 	}
@@ -84,23 +84,18 @@ func (s *Server) connectStore(w http.ResponseWriter, r *http.Request) {
 // oneDriveCallback is public: Microsoft sends the administrator's browser here. It only succeeds
 // with a state an authenticated connect made.
 func (s *Server) oneDriveCallback(w http.ResponseWriter, r *http.Request) {
+	lang := s.signInLang(r)
 	st, err := s.files.OneDriveComplete(r.Context(), r.URL.Query(), s.oneDriveRedirect())
-	title, msg, code := "授權完成", "", http.StatusOK
 	if err != nil {
-		title, msg, code = "授權未完成", err.Error(), http.StatusBadRequest
+		code := http.StatusBadRequest
 		if errors.Is(err, storage.ErrBadState) {
 			code = http.StatusForbidden
 		}
 		s.log.Warn("onedrive callback rejected", "err", err)
-	} else {
-		msg = fmt.Sprintf("%s 已連線 OneDrive（%s），可以關閉這個頁面，回到設定頁選擇資料夾。", s.site.Name(), st.Name)
+		s.signInPage(w, lang, code, err)
+		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>%[1]s</title><body style="font:16px/1.6 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem">
-<h1>%[1]s</h1><p>%[2]s</p></body>`, html.EscapeString(title), html.EscapeString(msg))
+	s.signInPage(w, lang, http.StatusOK, nil, strings.NewReplacer("{site}", s.site.Name(), "{store}", st.Name).Replace(signInSaid[lang].OneDrive))
 }
 
 // storeFolders lists a OneDrive store's folders below ?parent= (its drive's root without).

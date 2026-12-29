@@ -163,7 +163,7 @@ func (s *Store) DeleteCategory(ctx context.Context, id int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return s.edit(ctx, SourceUser, "刪除分類「"+name+"」", func(e *editor) error {
+	return s.edit(ctx, SourceUser, Say("class.delete", "name", name), func(e *editor) error {
 		cur, _, err := e.current("category", id, "row")
 		if err != nil {
 			return err
@@ -229,14 +229,14 @@ func (s *Store) Categorize(ctx context.Context, req CategorizeRequest) (group in
 			return 0, nil, err
 		}
 	}
-	summary := fmt.Sprintf("調整 %d 張專輯的分類", len(albums))
+	summary := Say("albums.classes", "n", len(albums))
 	switch {
 	case create != "" && len(add) == 0 && len(remove) == 0:
-		summary = fmt.Sprintf("將 %d 張專輯加入新分類「%s」", len(albums), create)
+		summary = Say("albums.new_class", "n", len(albums), "name", create)
 	case create == "" && len(add) == 1 && len(remove) == 0:
-		summary = fmt.Sprintf("將 %d 張專輯加入「%s」", len(albums), names[add[0]])
+		summary = Say("albums.class", "n", len(albums), "name", names[add[0]])
 	case create == "" && len(add) == 0 && len(remove) == 1:
-		summary = fmt.Sprintf("將 %d 張專輯移出「%s」", len(albums), names[remove[0]])
+		summary = Say("albums.unclass", "n", len(albums), "name", names[remove[0]])
 	}
 	group, err = s.edit(ctx, SourceUser, summary, func(e *editor) error {
 		if create != "" {
@@ -422,21 +422,29 @@ func (e *editor) writeCategoryRow(id int64, v *string) error {
 	return nil
 }
 
-// categoryNames names categories for the edit log, in order of name.
-func (s *Store) categoryNames(ctx context.Context, v *string) string {
+// categoriesAre names categories for the edit log, in order of name, those deleted since last.
+func (s *Store) categoriesAre(ctx context.Context, v *string) []Said {
 	if v == nil || *v == "" {
-		return "（無）"
+		return []Said{Say("none")}
 	}
 	var names []string
+	gone := 0
 	for _, id := range decodeIDs(*v) {
-		n, err := s.name(ctx, "category", id)
-		if err != nil {
-			n = "（已刪除的分類）"
+		if n, err := s.name(ctx, "category", id); err == nil {
+			names = append(names, n)
+		} else {
+			gone++
 		}
-		names = append(names, n)
 	}
 	slices.Sort(names)
-	return strings.Join(names, "、")
+	var out []Said
+	for _, n := range names {
+		out = append(out, Say("name", "name", n))
+	}
+	for range gone {
+		out = append(out, Say("category_gone"))
+	}
+	return out
 }
 
 // AlbumCategories are the categories an album is in, by name.

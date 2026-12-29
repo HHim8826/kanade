@@ -2,6 +2,7 @@ import { Fragment, h } from '../vendor/preact.module.js';
 import { useEffect, useErrorBoundary, useId, useLayoutEffect, useRef, useState } from '../vendor/hooks.module.js';
 import htm from '../vendor/htm.module.js';
 import { coverURL } from './api.js';
+import { lang, tr } from './i18n.js';
 import { href, takeBack } from './router.js';
 import { createStore, useStore } from './store.js';
 import { useLook } from './theme.js';
@@ -13,10 +14,11 @@ const alike = (a, b) => {
   return k.length === Object.keys(b).length && k.every((x) => Object.is(a[x], b[x]));
 };
 // memo draws a component again only when a prop of it changed (as preact/compat's), or, for a prop
-// named it (a list's item, made anew each time the list is), something in that did.
+// named it (a list's item, made anew each time the list is), something in that did; or the language.
 export function memo(C) {
   return function Memo(props) {
-    this.shouldComponentUpdate = (next) => !alike({ ...this.props, it: 0 }, { ...next, it: 0 }) || !alike(this.props.it || {}, next.it || {});
+    const drawn = lang.get().code; // in this language
+    this.shouldComponentUpdate = (next) => drawn !== lang.get().code || !alike({ ...this.props, it: 0 }, { ...next, it: 0 }) || !alike(this.props.it || {}, next.it || {});
     return h(C, props);
   };
 }
@@ -48,6 +50,7 @@ const icons = {
   add: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
   upload: 'M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z',
   download: 'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z',
+  language: 'M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zm6.93 6h-2.95a15.65 15.65 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.92 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96zM4.26 14C4.1 13.36 4 12.69 4 12s.1-1.36.26-2h3.38c-.08.66-.14 1.32-.14 2s.06 1.34.14 2H4.26zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.987 7.987 0 0 1 5.08 16zm2.95-8H5.08a7.987 7.987 0 0 1 4.33-3.56A15.65 15.65 0 0 0 8.03 8zM12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96zM14.34 14H9.66c-.09-.66-.16-1.32-.16-2s.07-1.35.16-2h4.68c.09.65.16 1.32.16 2s-.07 1.34-.16 2zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56zM16.36 14c.08-.66.14-1.32.14-2s-.06-1.34-.14-2h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z',
   passkey: 'M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z',
   check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
   devices: 'M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4V6zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1zm-1 9h-4v-7h4v7z',
@@ -121,7 +124,7 @@ export function Shape({ lobes = 9, depth = 0.06, className = '' }) {
 
 // PlayButton says whether it plays (.on): each look shows that its own way.
 export function PlayButton({ on, onClick, size, label }) {
-  return html`<${IconButton} icon=${on ? 'pause' : 'play'} label=${label || (on ? '暫停' : '播放')} onClick=${onClick} filled size=${size}
+  return html`<${IconButton} icon=${on ? 'pause' : 'play'} label=${label || (on ? tr('暫停') : tr('播放'))} onClick=${onClick} filled size=${size}
     className=${'play' + (on ? ' on' : '')} />`;
 }
 
@@ -159,7 +162,7 @@ export function useTip(text, control) {
     host: ' has-tip', at: ' tip-at', by: id,
     mark: control
       ? html`<span class="tip-mark" aria-hidden="true" onClick=${tipToggle}><${Icon} name="info" size=${18} /></span>`
-      : html`<button type="button" class="tip-mark" aria-label="說明" aria-describedby=${id} onClick=${tipToggle}><${Icon} name="info" size=${18} /></button>`,
+      : html`<button type="button" class="tip-mark" aria-label=${tr('說明')} aria-describedby=${id} onClick=${tipToggle}><${Icon} name="info" size=${18} /></button>`,
     // Hidden from screen readers where it is: read as the description of what it is about instead,
     // and not part of the name of a control its label holds.
     tip: html`<span class="tip" id=${id} aria-hidden="true" onClick=${tipClick}>${text}</span>`,
@@ -288,7 +291,7 @@ export function FilePick({ label, icon, onPick, disabled, accept, multiple, dire
       ${icon && html`<${Icon} name=${icon} />`}${label}</button>
     <input ref=${input} type="file" class="visually-hidden" tabindex="-1" aria-hidden="true" accept=${accept} multiple=${multiple}
       webkitdirectory=${directory} disabled=${disabled} onChange=${onPick} />
-    ${chosen !== undefined && html`<span class="file-chosen">${chosen || '尚未選擇檔案'}</span>`}
+    ${chosen !== undefined && html`<span class="file-chosen">${chosen || tr('尚未選擇檔案')}</span>`}
   </span>`;
 }
 
@@ -339,7 +342,7 @@ export async function copyText(text) {
     t.select();
     const ok = document.execCommand('copy');
     t.remove();
-    if (!ok) throw new Error('無法複製，請自己選取後複製。');
+    if (!ok) throw new Error(tr('無法複製，請自己選取後複製。'));
   }
 }
 
@@ -367,7 +370,7 @@ export function fmtQuality(a) {
 
 // Spinner shows a wait, once it goes on (style.css).
 export function Spinner() {
-  return html`<div class="spinner" role="status" aria-label="載入中"></div>`;
+  return html`<div class="spinner" role="status" aria-label=${tr('載入中')}></div>`;
 }
 
 // PageTitle is a page's title. A page under another names that one first, as a link back to it, on
@@ -377,6 +380,20 @@ export function PageTitle({ up, className, children }) {
   const h1 = html`<h1 class=${'page-title' + (className ? ' ' + className : '')}>${children}</h1>`;
   if (!up) return h1;
   return html`<div class="title-path"><a class="up" href=${href(up[0])}>${up[1]}</a><span class="sep" aria-hidden="true">›</span>${h1}</div>`;
+}
+
+// Tabs is a row of tabs, the chosen one (.active) in view where they are wider than the page.
+export function Tabs({ label, role, children }) {
+  const nav = useRef(), seen = useRef('');
+  useLayoutEffect(() => {
+    const a = nav.current.querySelector(':scope > .active');
+    if (!a || a.textContent === seen.current) return;
+    seen.current = a.textContent;
+    const r = a.getBoundingClientRect(), box = nav.current.getBoundingClientRect();
+    if (r.right > box.right) nav.current.scrollLeft += r.right - box.right + 24;
+    else if (r.left < box.left) nav.current.scrollLeft += r.left - box.left - 24;
+  });
+  return html`<nav class="tabs" ref=${nav} role=${role} aria-label=${label}>${children}</nav>`;
 }
 
 export function Empty({ icon = 'note', children }) {
@@ -397,7 +414,7 @@ export function ErrorBox({ error, onRetry }) {
   }, [error]);
   if (!error) return null;
   return html`<div class="error-box" role="alert"><span>${error.message || String(error)}</span>
-    ${onRetry && html`<button class="btn text" disabled=${left > 0} onClick=${onRetry}>${left > 0 ? `${left} 秒後可重試` : '重試'}</button>`}</div>`;
+    ${onRetry && html`<button class="btn text" disabled=${left > 0} onClick=${onRetry}>${left > 0 ? tr('{left} 秒後可重試', { left }) : tr('重試')}</button>`}</div>`;
 }
 
 // useLoad runs an async loader and keeps loading / error / data together. Data loaded for other
@@ -446,8 +463,8 @@ export function useLoad(loader, deps, refresh, keep) {
 export function Boundary({ children }) {
   const [error, reset] = useErrorBoundary((e) => console.error(e));
   if (error) {
-    return html`<div class="error-box" role="alert"><span>這個頁面發生錯誤：${String(error.message || error)}</span>
-      <button class="btn text" onClick=${reset}>重新載入</button></div>`;
+    return html`<div class="error-box" role="alert"><span>${tr('這個頁面發生錯誤：{String}', { String: String(error.message || error) })}</span>
+      <button class="btn text" onClick=${reset}>${tr('重新載入')}</button></div>`;
   }
   return children;
 }
@@ -492,7 +509,7 @@ export function openMenu(e, items) {
   let rect;
   if (e.type === 'contextmenu') {
     e.preventDefault();
-    rect = { top: e.clientY, bottom: e.clientY, right: e.clientX + MENU_W }; // it opens to the right of the pointer
+    rect = { top: e.clientY, bottom: e.clientY, right: e.clientX + menuW() }; // it opens to the right of the pointer
   } else {
     const r = opener.getBoundingClientRect();
     rect = { top: r.top, bottom: r.bottom, right: r.right };
@@ -502,7 +519,7 @@ export function openMenu(e, items) {
   menus.set({ menu: { rect, items: list, opener } });
 }
 
-const MENU_W = 240;
+const menuW = () => (/^zh/.test(lang.get().code) ? 240 : 296); // the same thing takes more room in the others
 
 // closeMenu with refocus puts the keyboard focus back on the button that opened the menu.
 const closeMenu = (refocus = false) => {
@@ -553,7 +570,7 @@ export function MenuHost() {
   if (!menu) return null;
   const { rect, items } = menu;
   const lines = items.filter((it) => it === '-').length;
-  const width = MENU_W, height = (items.length - lines) * 48 + lines * 9 + 16;
+  const width = menuW(), height = (items.length - lines) * 48 + lines * 9 + 16;
   const left = Math.max(8, Math.min(rect.right - width, innerWidth - width - 8));
   const place = placeMenu(rect, height);
   const style = { left: left + 'px', width: width + 'px', maxHeight: place.maxHeight + 'px',
@@ -726,7 +743,7 @@ export function Dialog({ title, onClose, children, actions, wide, dirty }) {
     setNudged((n) => n + 1);
     if (Date.now() - told.current > 8000) { // one toast up at a time
       told.current = Date.now();
-      toastID.current = toast('還有輸入的內容沒存，所以沒有關閉', 'info', { label: '捨棄並關閉', onClick: onClose });
+      toastID.current = toast(tr('還有輸入的內容沒存，所以沒有關閉'), 'info', { label: tr('捨棄並關閉'), onClick: onClose });
     }
     return true;
   };

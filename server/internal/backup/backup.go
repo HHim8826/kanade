@@ -29,6 +29,7 @@ import (
 
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/gdrive"
+	"github.com/HHim8826/kanade/server/internal/reason"
 	"github.com/HHim8826/kanade/server/internal/staging"
 	"github.com/HHim8826/kanade/server/internal/storage"
 )
@@ -111,6 +112,15 @@ type State struct {
 	Reason  string `json:"reason,omitempty"`
 	ErrorAt int64  `json:"error_at,omitempty"`
 	Keep    int    `json:"keep"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v State) MarshalJSON() ([]byte, error) {
+	type plain State
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 // State is now's.

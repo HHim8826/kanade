@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -668,7 +667,7 @@ func (s *Server) identifyApply(w http.ResponseWriter, r *http.Request) {
 		writeGroup(w, 0)
 		return
 	}
-	g, err := s.lib.ApplyChanges(ctx, library.SourceIdentify, fmt.Sprintf("套用 MusicBrainz 資料到「%s」", a.Title), changes)
+	g, err := s.lib.ApplyChanges(ctx, library.SourceIdentify, library.Say("album.identify", "title", a.Title), changes)
 	if err != nil {
 		s.libError(w, r, err)
 		return
@@ -761,7 +760,7 @@ func (s *Server) vgmdbApply(w http.ResponseWriter, r *http.Request) {
 		writeGroup(w, 0)
 		return
 	}
-	g, err := s.lib.ApplyChanges(ctx, library.SourceVGMdb, fmt.Sprintf("套用 VGMdb 資料到「%s」", a.Title), changes)
+	g, err := s.lib.ApplyChanges(ctx, library.SourceVGMdb, library.Say("album.vgmdb", "title", a.Title), changes)
 	if err != nil {
 		s.libError(w, r, err)
 		return

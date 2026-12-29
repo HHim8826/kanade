@@ -125,7 +125,7 @@ func TestCredits(t *testing.T) {
 		t.Fatalf("renamed: %s", got)
 	}
 	// Each role is a field to edit and undo.
-	edit, err := s.ApplyChanges(ctx, SourceUser, "arranger", []Change{{"track", two.TrackID, "arranger", Str("kz、ryo")}})
+	edit, err := s.ApplyChanges(ctx, SourceUser, Say("track.edit", "title", "two"), []Change{{"track", two.TrackID, "arranger", Str("kz、ryo")}})
 	if err != nil {
 		t.Fatal(err)
 	}

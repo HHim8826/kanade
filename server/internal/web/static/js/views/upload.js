@@ -1,5 +1,6 @@
 import { useEffect } from '../../vendor/hooks.module.js';
 import { ApiError, api, get, post } from '../api.js';
+import { fmtMoment, tr } from '../i18n.js';
 import { go } from '../router.js';
 import { createStore, useStore } from '../store.js';
 import { ErrorBox, FilePick, Icon, PageTitle, fmtBytes, html, toast, useLoad } from '../ui.js';
@@ -11,6 +12,8 @@ const IMAGE = /\.(jpe?g|png)$/i;
 const SIDECAR = /\.(lrc|cue|log)$/i; // lyrics; CUE sheets and rip logs are kept with the album
 const ARCHIVE = /\.zip$/i; // expanded on the server, after its limits are checked
 
+// some names the first n of a list.
+const some = (list, n) => list.slice(0, n).join(tr('、')) + (list.length > n ? '…' : '');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // again sends a request until it is answered: one the network lost, or the server failed at, is sent
@@ -131,20 +134,20 @@ function Unfinished({ rev, sending, onChange }) {
   }, [others]);
   if (!groups.length) return null;
   const cancel = (g) => confirmDialog({
-    title: '取消這次上傳', action: '取消上傳', danger: true,
-    children: html`<p>刪除伺服器上這次上傳已收到的 ${fmtBytes(g.received)}，釋出它預留的暫存空間。檔案還在你的電腦上，之後可以重新上傳。</p>`,
+    title: tr('取消這次上傳'), action: tr('取消上傳'), danger: true,
+    children: html`<p>${tr('刪除伺服器上這次上傳已收到的 {received}，釋出它預留的暫存空間。檔案還在你的電腦上，之後可以重新上傳。', { received: fmtBytes(g.received) })}</p>`,
     onConfirm: async () => {
       await api('DELETE', '/uploads/groups/' + encodeURIComponent(g.group));
-      toast('已取消上傳');
+      toast(tr('已取消上傳'));
       onChange();
     },
   });
-  return html`<h2 class="section-title">未完成的上傳</h2>
-    <p class="hint">重新選擇同樣的檔案或資料夾並按「開始上傳」，會從中斷的地方繼續。一週沒有動靜的上傳會自動清除。</p>
+  return html`<h2 class="section-title">${tr('未完成的上傳')}</h2>
+    <p class="hint">${tr('重新選擇同樣的檔案或資料夾並按「開始上傳」，會從中斷的地方繼續。一週沒有動靜的上傳會自動清除。')}</p>
     <ul class="items">${groups.map((g) => html`<li key=${g.group}>
-      <span class="grow"><span class="title">${g.files} 個檔案，已收到 ${fmtBytes(g.received)} / ${fmtBytes(g.size)}</span>
-        <span class="sub">${g.elsewhere ? '正在另一個分頁上傳' : g.complete === g.files ? '已傳完，尚未匯入' : '上傳中斷'} · ${new Date(g.updated_at).toLocaleString('zh-TW')}</span></span>
-      ${!g.elsewhere && html`<button class="btn text danger-text" onClick=${() => cancel(g)}>取消上傳</button>`}
+      <span class="grow"><span class="title">${tr('{files} 個檔案，已收到 {received} / {size}', { files: g.files, received: fmtBytes(g.received), size: fmtBytes(g.size) })}</span>
+        <span class="sub">${g.elsewhere ? tr('正在另一個分頁上傳') : g.complete === g.files ? tr('已傳完，尚未匯入') : tr('上傳中斷')} · ${fmtMoment(g.updated_at)}</span></span>
+      ${!g.elsewhere && html`<button class="btn text danger-text" onClick=${() => cancel(g)}>${tr('取消上傳')}</button>`}
     </li>`)}</ul>`;
 }
 
@@ -182,16 +185,16 @@ async function sendAll(entries, key, group) {
     const r = await again(() => post('/imports', { upload_group: group, preview: true })); // asked again, it is the same import
     forgetGroup(key);
     job.set((s) => ({ entries: [], empty: 0, group: null, progress: null, rev: s.rev + 1 }));
-    const but = refused.length ? `（${refused.length} 個檔案伺服器沒有收：${refused.slice(0, 3).join('、')}${refused.length > 3 ? '…' : ''}）` : '';
+    const but = refused.length ? tr('（{n} 個檔案伺服器沒有收：{refused}）', { n: refused.length, refused: some(refused, 3) }) : '';
     if (shown) {
-      toast(`已上傳${but}，請確認要怎麼匯入`, but ? 'error' : 'info');
+      toast(tr('已上傳{but}，請確認要怎麼匯入', { but }), but ? 'error' : 'info');
       go('import/' + r.id);
     } else { // on another page: left there
-      toast(`已上傳${but}，確認要怎麼匯入後才會開始`, but ? 'error' : 'info', { label: '前往確認', onClick: () => go('import/' + r.id) });
+      toast(tr('已上傳{but}，確認要怎麼匯入後才會開始', { but }), but ? 'error' : 'info', { label: tr('前往確認'), onClick: () => go('import/' + r.id) });
     }
   } catch (e) {
     job.set((s) => ({ error: e, refused, group: null, progress: null, rev: s.rev + 1 }));
-    if (!shown) toast('上傳中斷：' + e.message, 'error', { label: '查看', onClick: () => go('upload') });
+    if (!shown) toast(tr('上傳中斷：') + e.message, 'error', { label: tr('查看'), onClick: () => go('upload') });
   }
 }
 
@@ -214,7 +217,7 @@ export function Upload() {
     const { list: entries = [], clash, error = null } = await apart(full).catch((error) => ({ error }));
     if (job.get().progress) return; // begun meanwhile
     job.set({ entries, empty: list.length - full.length, refused: [], error: clash
-      ? new Error(`選到了同名的檔案（${clash.slice(0, 3).join('、')}${clash.length > 3 ? '…' : ''}），分不出 CUE 或歌詞是哪一首的。請用「選擇資料夾」，或分開上傳。`) : error });
+      ? new Error(tr('選到了同名的檔案（{clash}），分不出 CUE 或歌詞是哪一首的。請用「選擇資料夾」，或分開上傳。', { clash: some(clash, 3) })) : error });
   };
 
   const audioCount = entries.filter((e) => AUDIO.test(e.path)).length;
@@ -225,28 +228,28 @@ export function Upload() {
 
   const busy = progress !== null;
   return html`<section>
-    <${PageTitle} up=${['tasks', '任務']}>上傳音樂<//>
-    <p class="hint">選擇資料夾時會保留資料夾結構，Disc 子資料夾、封面與掃描圖都會用來整理專輯。也可以上傳 ZIP 壓縮檔。上傳後會先列出要怎麼分成專輯，確認了才開始匯入。</p>
+    <${PageTitle} up=${['tasks', tr('任務')]}>${tr('上傳音樂')}<//>
+    <p class="hint">${tr('選擇資料夾時會保留資料夾結構，Disc 子資料夾、封面與掃描圖都會用來整理專輯。也可以上傳 ZIP 壓縮檔。上傳後會先列出要怎麼分成專輯，確認了才開始匯入。')}</p>
     <div class="actions">
-      <${FilePick} label="選擇檔案" icon="note" multiple disabled=${busy} onPick=${pick}
+      <${FilePick} label=${tr('選擇檔案')} icon="note" multiple disabled=${busy} onPick=${pick}
         accept="audio/*,.flac,.ape,.tak,.wv,.opus,.lrc,.cue,.log,.zip,application/zip" />
-      <${FilePick} label="選擇資料夾" icon="album" directory disabled=${busy} onPick=${pick} />
+      <${FilePick} label=${tr('選擇資料夾')} icon="album" directory disabled=${busy} onPick=${pick} />
     </div>
-    ${!entries.length && empty > 0 && html`<p class="hint">選擇的檔案都是空的（0 位元組），沒有可以上傳的。</p>`}
+    ${!entries.length && empty > 0 && html`<p class="hint">${tr('選擇的檔案都是空的（0 位元組），沒有可以上傳的。')}</p>`}
     ${entries.length > 0 && html`<div class="card pad">
-      <div class="title">${[audioCount && `${audioCount} 首音樂`, zipCount && `${zipCount} 個壓縮檔`, imageCount && `${imageCount} 張圖片`, otherCount && `${otherCount} 個歌詞或附屬檔`].filter(Boolean).join('、')}，共 ${fmtBytes(totalBytes)}</div>
+      <div class="title">${tr('{what}，共 {size}', { what: [audioCount && tr('{audioCount} 首音樂', { audioCount }), zipCount && tr('{zipCount} 個壓縮檔', { zipCount }), imageCount && tr('{imageCount} 張圖片', { imageCount }), otherCount && tr('{otherCount} 個歌詞或附屬檔', { otherCount })].filter(Boolean).join(tr('、')), size: fmtBytes(totalBytes) })}</div>
       <ul class="items compact">${entries.slice(0, 50).map((e, i) => html`<li key=${e.path} class=${busy && i === progress.index ? 'current' : ''}>
-        <span class="grow path">${e.path}</span><span class="sub">${!busy ? fmtBytes(e.file.size) : i < progress.index ? '已上傳'
-          : i === progress.index ? `上傳中 ${fmtBytes(progress.fileSent)} / ${fmtBytes(e.file.size)}` : `等待中 · ${fmtBytes(e.file.size)}`}</span></li>`)}</ul>
-      ${entries.length > 50 && html`<div class="sub">…還有 ${entries.length - 50} 個檔案</div>`}
-      ${empty > 0 && html`<div class="sub">略過 ${empty} 個空的檔案</div>`}
-      ${refused.length > 0 && !busy && html`<div class="sub">伺服器沒有收 ${refused.length} 個檔案：${refused.slice(0, 5).join('、')}${refused.length > 5 ? '…' : ''}</div>`}
+        <span class="grow path">${e.path}</span><span class="sub">${!busy ? fmtBytes(e.file.size) : i < progress.index ? tr('已上傳')
+          : i === progress.index ? tr('上傳中 {fileSent} / {size}', { fileSent: fmtBytes(progress.fileSent), size: fmtBytes(e.file.size) }) : tr('等待中 · {size}', { size: fmtBytes(e.file.size) })}</span></li>`)}</ul>
+      ${entries.length > 50 && html`<div class="sub">${tr('…還有 {n} 個檔案', { n: entries.length - 50 })}</div>`}
+      ${empty > 0 && html`<div class="sub">${tr('略過 {empty} 個空的檔案', { empty })}</div>`}
+      ${refused.length > 0 && !busy && html`<div class="sub">${tr('伺服器沒有收 {n} 個檔案：{refused}', { n: refused.length, refused: some(refused, 5) })}</div>`}
       ${busy
         ? html`<div class="upload-progress">
             <div class="progress"><div style=${{ width: `${(progress.sent / progress.total) * 100}%` }}></div></div>
-            ${(progress.importing || entries.length > 1) && html`<div class="sub">${progress.importing ? '已上傳，正在建立匯入…'
-              : `第 ${progress.index + 1} / ${entries.length} 個檔案 · 共 ${fmtBytes(progress.sent)} / ${fmtBytes(progress.total)}`}</div>`}</div>`
-        : html`<div class="actions"><button class="btn filled" disabled=${!audioCount && !zipCount} onClick=${start}><${Icon} name="upload" />${error ? '繼續上傳' : '開始上傳'}</button></div>`}
+            ${(progress.importing || entries.length > 1) && html`<div class="sub">${progress.importing ? tr('已上傳，正在建立匯入…')
+              : tr('第 {index} / {n} 個檔案 · 共 {sent} / {total}', { index: progress.index + 1, n: entries.length, sent: fmtBytes(progress.sent), total: fmtBytes(progress.total) })}</div>`}</div>`
+        : html`<div class="actions"><button class="btn filled" disabled=${!audioCount && !zipCount} onClick=${start}><${Icon} name="upload" />${error ? tr('繼續上傳') : tr('開始上傳')}</button></div>`}
     </div>`}
     <${ErrorBox} error=${error} />
     <${Unfinished} rev=${rev} sending=${group} onChange=${() => job.set((s) => ({ rev: s.rev + 1 }))} />

@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/ffmpeg"
 	"github.com/HHim8826/kanade/server/internal/library"
+	"github.com/HHim8826/kanade/server/internal/reason"
 	"github.com/HHim8826/kanade/server/internal/staging"
 	"github.com/HHim8826/kanade/server/internal/storage"
 )
@@ -140,6 +142,15 @@ type ScanState struct {
 	Reason  string `json:"reason,omitempty"` // as loudness.ScanState's
 }
 
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v ScanState) MarshalJSON() ([]byte, error) {
+	type plain ScanState
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
+}
+
 type scan struct {
 	ScanState
 	cancel   context.CancelFunc
@@ -154,6 +165,15 @@ type Download struct {
 	Got     int64  `json:"got"`
 	Size    int64  `json:"size"`
 	Error   string `json:"error,omitempty"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v Download) MarshalJSON() ([]byte, error) {
+	type plain Download
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 var firstScan = time.Minute // a variable for the tests

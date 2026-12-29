@@ -30,6 +30,19 @@
     f.href = document.currentScript.src.replace(/js\/theme-init\.js.*$/, 'vendor/google-sans-flex.woff2');
     document.head.appendChild(f);
   }
+  // The texts of the language chosen (js/i18n.js), asked for before the modules are.
+  try {
+    var said = localStorage.getItem('kanade.locale');
+    if (said === 'zh-Hans' || said === 'en' || said === 'ja') {
+      d.lang = said;
+      var t = document.createElement('link');
+      t.rel = 'preload';
+      t.as = 'fetch';
+      t.crossOrigin = '';
+      t.href = document.currentScript.src.replace(/js\/theme-init\.js.*$/, 'locales/' + said + '.json');
+      document.head.appendChild(t);
+    }
+  } catch (e) { /* no storage */ }
   var bars = { classic: { violet: ['#fbf8ff', '#121318'], teal: ['#f4fbfa', '#0e1515'], rose: ['#fff8f7', '#1a1111'] },
     material: { violet: ['#fefdff', '#131217'], teal: ['#fcfffe', '#101413'], rose: ['#fffdfd', '#171214'] },
     neural: { violet: ['#f8f8fa', '#101116'] } }[look][theme || 'violet'];

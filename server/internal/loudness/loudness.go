@@ -11,6 +11,7 @@ package loudness
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/ffmpeg"
 	"github.com/HHim8826/kanade/server/internal/library"
+	"github.com/HHim8826/kanade/server/internal/reason"
 	"github.com/HHim8826/kanade/server/internal/staging"
 	"github.com/HHim8826/kanade/server/internal/storage"
 )
@@ -74,6 +76,15 @@ type ScanState struct {
 	// (Drive), drive (Drive kept failing, or some files could not be read), room (no staging room
 	// for a copy), changed (files replaced where they are), ffmpeg (it could not run).
 	Reason string `json:"reason,omitempty"`
+}
+
+// MarshalJSON puts what Error is known as beside it (D17).
+func (v ScanState) MarshalJSON() ([]byte, error) {
+	type plain ScanState
+	return json.Marshal(struct {
+		plain
+		reason.Is
+	}{plain(v), reason.For(v.Error)})
 }
 
 // A location failing this many files in a row is given up for the rest of a scan: it is not going to

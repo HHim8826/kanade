@@ -127,7 +127,7 @@ func TestImportedDownloadBecomesCollection(t *testing.T) {
 		p.Moves[2].Disc != 2 || p.Moves[2].Track != 1 {
 		t.Fatalf("plan %+v", p)
 	}
-	album, g, err := lib.Arrange(ctx, p, "collection")
+	album, g, err := lib.Arrange(ctx, p, library.Say("albums.collect", "title", "Set", "songs", 1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestImportedDownloadBecomesCollection(t *testing.T) {
 	if got := albums(); len(got) != 2 || got["musicbox Red"] != 2 {
 		t.Fatalf("after undo: %v", got)
 	}
-	if album, _, err = lib.Arrange(ctx, p, "collection"); err != nil {
+	if album, _, err = lib.Arrange(ctx, p, library.Say("albums.collect", "title", "Set", "songs", 1)); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.SetGrouping(ctx, 1, &importer.Grouping{Mode: importer.GroupCollection, Title: "The Collection"}); err != nil {
@@ -252,7 +252,7 @@ func TestCollectionGathersSongsOnNoAlbum(t *testing.T) {
 			t.Fatalf("not told apart as on no album: %+v", a)
 		}
 	}
-	album, _, err := lib.Arrange(ctx, p, "collection")
+	album, _, err := lib.Arrange(ctx, p, library.Say("albums.collect", "title", "Set", "songs", 1))
 	if err != nil {
 		t.Fatal(err)
 	}

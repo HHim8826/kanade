@@ -272,7 +272,7 @@ func TestStorageOneDrive(t *testing.T) {
 	if rec := callback("state=onedrive.1.forged&code=" + g.Code); rec.Code != http.StatusForbidden {
 		t.Fatalf("a forged state: %d", rec.Code)
 	}
-	if rec := callback(url.Values{"state": {state}, "error": {"access_denied"}, "error_description": {"The user declined."}}.Encode()); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "access_denied") {
+	if rec := callback(url.Values{"state": {state}, "error": {"access_denied"}, "error_description": {"The user declined."}}.Encode()); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "你在 Microsoft 按了取消或拒絕") {
 		t.Fatalf("declined: %d %s", rec.Code, rec.Body)
 	}
 	state, _ = connect(1)
