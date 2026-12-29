@@ -77,7 +77,8 @@ func (im *Importer) local(ctx context.Context, batchID int64, a *audioItem) erro
 	if a.driveID != "" {
 		p, err = im.fetchDrive(ctx, batchID, a.id, a.driveID, a.rel, a.driveSize)
 	} else {
-		p, err = im.fetchRef(ctx, batchID, a.id, a.ref, a.rel, a.driveSize, a.fetch, false)
+		songs, first, _ := im.ready(ctx, batchID) // with its pictures, after the songs before it (errLater), rather than without
+		p, err = im.fetchRef(ctx, batchID, a.id, a.ref, a.rel, a.driveSize, a.fetch, songs && first)
 	}
 	if err != nil {
 		return err
@@ -427,9 +428,9 @@ func (im *Importer) splitImage(ctx context.Context, batchID int64, img *audioIte
 			kept = append(kept, e.id)
 		default:
 			r, err := tx.ExecContext(ctx, `INSERT INTO import_items (batch_id, local_path, rel_path, state, role, temp,
-				source_path, source_kind, source_sha256, source_size, source_piece, source_cut, drive_parent, updated_at)
-				VALUES (?, ?, ?, 'pending', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				batchID, d, rel, RoleAudio, img.path, SourceSplit, sha, size, outputs[i].Number, outputs[i].Cut, img.driveParent, now)
+				source_path, source_kind, source_sha256, source_size, source_piece, source_cut, drive_parent, fetch, updated_at)
+				VALUES (?, ?, ?, 'pending', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				batchID, d, rel, RoleAudio, img.path, SourceSplit, sha, size, outputs[i].Number, outputs[i].Cut, img.driveParent, img.fetch, now)
 			if err != nil {
 				return err
 			}

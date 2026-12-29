@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"log/slog"
@@ -419,5 +420,35 @@ func TestPictureReadWhileMade(t *testing.T) {
 	wg.Wait()
 	if made.Load() != 3 {
 		t.Fatal(made.Load())
+	}
+}
+
+// A picture's clear places are white in its sizes, which are JPEGs: black drawings on nothing came
+// out all black.
+func TestClearPlacesAreWhite(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 200, 200))
+	for x := range 200 {
+		for y := range 100 {
+			img.Set(x, y, color.NRGBA{A: 255}) // black above, nothing below
+		}
+	}
+	var orig bytes.Buffer
+	if err := png.Encode(&orig, img); err != nil {
+		t.Fatal(err)
+	}
+	var opens atomic.Int32
+	data, err := newStore(t, 1<<30).Get(context.Background(), "clear", Size(96), source(orig.Bytes(), &opens))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := got.Bounds()
+	above, _, _, _ := got.At(b.Dx()/2, b.Dy()/4).RGBA()
+	below, _, _, _ := got.At(b.Dx()/2, b.Dy()*3/4).RGBA()
+	if above > 0x1000 || below < 0xf000 {
+		t.Errorf("above %#x, below %#x", above, below)
 	}
 }

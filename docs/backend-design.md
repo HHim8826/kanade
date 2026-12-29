@@ -161,7 +161,7 @@ DIR/
 | `POST /players/{pid}/commands`、`POST /players/{pid}/acks` | 送指令給另一個分頁（`{from, op, args}`，對方沒連線回 409；全曲庫隨機 `shuffle`、智慧歌單 `smart`、隨機專輯 `album` 由播放的分頁自己挑，#204、#312）；分頁回覆收到的指令（`{seq, ok, error, data}`），回覆轉給送出的分頁 |
 | `PUT /devices/{device}` | 幫自己的瀏覽器取名字（`{name}`，空字串改回瀏覽器自己的名稱） |
 | `GET /covers/{id}?size=N` | 封面縮圖（預設 300，`size=0` 為原圖） |
-| `POST /imports` | `{"path": "..."}` 匯入伺服器上 `imports/`、`downloads/`、`staging/` 內的資料夾；或 `{"upload_group": "..."}` 匯入一組客戶端上傳；`"preview": true` 時分析後等待確認 |
+| `POST /imports` | `{"path": "..."}` 匯入伺服器上 `imports/`、`downloads/`、`staging/` 內的資料夾；或 `{"upload_group": "..."}` 匯入一組客戶端上傳（同一組再要求一次，回答同一個批次，狀態 200）；`"preview": true` 時分析後等待確認 |
 | `GET /imports/{id}/preview`、`POST /imports/{id}/plan` | 預覽（各組、單曲、其他檔案、偵測到的編碼）；修改計畫（`op`：`group`、`items`、`move`、`standalone`、`folders`、`encoding`、`exclude`、`include`），回傳新的預覽 |
 | `POST /imports/{id}/start`、`POST /imports/{id}/cancel` | 開始執行；取消（只限等待確認或分析中） |
 | `GET /sidecars/{id}` | 下載與專輯一起保存的 CUE／LOG |

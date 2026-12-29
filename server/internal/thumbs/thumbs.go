@@ -309,6 +309,7 @@ func (s *Store) resize(ctx context.Context, orig []byte, size int) ([]byte, erro
 	b := img.Bounds()
 	scale := min(float64(size)/float64(max(b.Dx(), b.Dy())), 1)
 	dst := image.NewRGBA(image.Rect(0, 0, max(int(float64(b.Dx())*scale), 1), max(int(float64(b.Dy())*scale), 1)))
+	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src) // what a picture leaves clear: a JPEG has no such places, they came out black
 	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Over, nil)
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 85}); err != nil {

@@ -120,14 +120,25 @@ func TestUploadImportedOnce(t *testing.T) {
 		if r := do(t, h, "POST", fmt.Sprintf("/api/v1/uploads/%d/complete", c.Upload.ID), tok, nil); r.Code != 200 {
 			t.Fatalf("complete: %d %s", r.Code, r.Body)
 		}
-		codes := make(chan int, 2)
-		for range 2 {
-			go func() {
-				codes <- do(t, h, "POST", "/api/v1/imports", tok, map[string]string{"upload_group": group}).Code
-			}()
+		type answer struct {
+			code      int
+			ID, Files int64
 		}
-		if a, b := <-codes, <-codes; a+b != 201+409 {
-			t.Errorf("answers %d and %d", a, b)
+		got := make(chan answer, 2)
+		ask := func() {
+			r := do(t, h, "POST", "/api/v1/imports", tok, map[string]string{"upload_group": group})
+			a := answer{code: r.Code}
+			json.Unmarshal(r.Body.Bytes(), &a)
+			got <- a
+		}
+		go ask()
+		go ask()
+		a, b := <-got, <-got
+		if a.code+b.code != 201+200 || a.ID == 0 || a.ID != b.ID || a.Files != b.Files {
+			t.Errorf("answers %+v and %+v", a, b)
+		}
+		if ask(); (<-got).ID != a.ID { // later: the answer was lost
+			t.Error("asked again, it is another import")
 		}
 		var n int
 		if s.db.QueryRow(`SELECT count(*) FROM import_batches WHERE source = ?`, group).Scan(&n); n != 1 {

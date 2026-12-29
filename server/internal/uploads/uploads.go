@@ -474,10 +474,13 @@ func (s *Store) ReadyForImport(ctx context.Context, group string) (complete int,
 		return complete, fmt.Errorf("%d file(s) in this group are still uploading", receiving)
 	}
 	if complete == 0 {
-		return 0, errors.New("nothing uploaded in this group")
+		return 0, ErrNothing
 	}
 	return complete, nil
 }
+
+// ErrNothing is a group with no file to hand to an import: none was sent, or an import has them.
+var ErrNothing = errors.New("nothing uploaded in this group")
 
 // ErrImported is a group that was handed to an import already.
 var ErrImported = errors.New("these files are being imported already")

@@ -103,9 +103,24 @@ func (s *Server) completeUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, u)
 }
 
-// importUploadGroup turns a fully uploaded group into an import batch.
+// importUploadGroup turns a fully uploaded group into an import batch. Asked again (the answer was
+// lost, two tabs), it answers with the batch made the first time.
 func (s *Server) importUploadGroup(w http.ResponseWriter, r *http.Request, group string, preview bool) {
-	if _, err := s.uploads.ReadyForImport(r.Context(), group); err != nil {
+	again := func(err error) {
+		id, n, was := s.importer.BatchOf(r.Context(), "upload", group)
+		switch {
+		case was == nil:
+			writeJSON(w, http.StatusOK, map[string]any{"id": id, "files": n})
+		case errors.Is(was, sql.ErrNoRows):
+			writeError(w, http.StatusConflict, err)
+		default:
+			s.internal(w, r, was)
+		}
+	}
+	if _, err := s.uploads.ReadyForImport(r.Context(), group); errors.Is(err, uploads.ErrNothing) {
+		again(err)
+		return
+	} else if err != nil {
 		writeError(w, http.StatusConflict, err)
 		return
 	}
@@ -113,7 +128,7 @@ func (s *Server) importUploadGroup(w http.ResponseWriter, r *http.Request, group
 	id, n, err := s.importer.CreateBatchDir(r.Context(), "upload", group, s.uploads.GroupDir(group), preview,
 		func(tx *sql.Tx, _ int64) error { return s.uploads.MarkImported(r.Context(), tx, group) })
 	if errors.Is(err, uploads.ErrImported) {
-		writeError(w, http.StatusConflict, err)
+		again(err)
 		return
 	}
 	if err != nil {

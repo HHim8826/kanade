@@ -466,8 +466,8 @@ func (im *Importer) queueSource(ctx context.Context, st *storage.Store, root str
 		switch {
 		case root != "":
 			local = filepath.Join(root, filepath.FromSlash(o.Key))
-		case isImage(o.Path):
-			fetch = besides{}.fetchFor(o) // a picture alone, without what is beside it
+		case roleFor(o.Path) != RoleAudio:
+			fetch = besides{}.fetchFor(o) // alone, without what is beside it: that is for the songs
 		default:
 			fetch = beside.fetchFor(o)
 		}
@@ -651,6 +651,11 @@ func (im *Importer) RemoveSource(ctx context.Context, id int64, prefix string, r
 // as let go of (as songs deleted from the library: not imported again until they change). A file
 // queued again by a later scan is that one's.
 func settleSource(ctx context.Context, q execer, batchID int64, canceled bool) error {
+	if canceled {
+		if err := forgetConverted(ctx, q, batchID); err != nil {
+			return err
+		}
+	}
 	var ref string
 	if err := q.QueryRowContext(ctx, `SELECT ref FROM import_items WHERE batch_id = ? AND ref != '' LIMIT 1`, batchID).Scan(&ref); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -678,6 +683,16 @@ func settleSource(ctx context.Context, q execer, batchID int64, canceled bool) e
 	return err
 }
 
+// forgetConverted leaves the files a source's canceled batch had converted unknown again: converted,
+// their items have no ref any more. Imported, such a file stays queued: known, and not imported again
+// until it changes, whatever becomes of the song.
+func forgetConverted(ctx context.Context, q execer, batchID int64) error {
+	_, err := q.ExecContext(ctx, `DELETE FROM source_files WHERE state = 'queued'
+		AND store_id = (SELECT json_extract(options, '$.store') FROM import_batches WHERE id = ?1)
+		AND path IN (SELECT rel_path FROM import_items WHERE batch_id = ?1 AND ref = '' AND source_kind = ?2)`, batchID, SourceConverted)
+	return err
+}
+
 // settleLeft settles a source's files still queued though the batches they were in have ended (a stop
 // came between the two, or the write failed): queued for ever, no scan would take them up again.
 func (im *Importer) settleLeft(ctx context.Context, st *storage.Store) error {
@@ -701,11 +716,7 @@ func (im *Importer) settleLeft(ctx context.Context, st *storage.Store) error {
 		return err
 	}
 	for _, id := range ended {
-		if id == 0 { // its batch is not there any more
-			if _, err := im.db.ExecContext(ctx, `DELETE FROM source_files WHERE store_id = ?1 AND state = 'queued'
-				AND NOT EXISTS (SELECT 1 FROM import_items i WHERE i.ref = ?2 || source_files.key)`, st.ID, storage.Ref(st.Kind, st.ID, "")); err != nil {
-				return err
-			}
+		if id == 0 { // converted: see forgetConverted
 			continue
 		}
 		var state string

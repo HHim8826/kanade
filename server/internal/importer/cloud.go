@@ -90,6 +90,18 @@ func (b besides) fetchFor(o storage.Object) string {
 	return string(raw)
 }
 
+// alone is a fetch record without what is beside the file (a sheet or an archive queued before v0.3.21
+// has it).
+func alone(raw string) string {
+	var fi fetchInfo
+	if json.Unmarshal([]byte(raw), &fi) != nil || len(fi.With) == 0 {
+		return raw
+	}
+	fi.With = nil
+	b, _ := json.Marshal(fi)
+	return string(b)
+}
+
 // workPath is where a cloud source's file at rel is fetched: the source's folders again, below the
 // batch's work folder, so a song finds its pictures and lyrics as it would in a folder.
 func (im *Importer) workPath(batchID int64, rel string) string {
@@ -286,7 +298,7 @@ func (im *Importer) fetchSourceLocal(ctx context.Context, batchID int64) error {
 			im.itemFailed(ctx, it.id, StateSkipped, "larger than 16 MB: not a CUE sheet or rip log")
 			continue
 		}
-		if _, err := im.fetchRef(ctx, batchID, it.id, it.ref, it.rel, it.size, it.fetch, false); err != nil {
+		if _, err := im.fetchRef(ctx, batchID, it.id, it.ref, it.rel, it.size, alone(it.fetch), false); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

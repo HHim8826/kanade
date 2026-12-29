@@ -228,6 +228,14 @@ func (im *Importer) CreateBatchDir(ctx context.Context, kind, source, dir string
 	return im.CreateBatchLinked(ctx, kind, source, dir, files, preview, link)
 }
 
+// BatchOf is the last batch made of a source of a kind, and its files as CreateBatch counts them;
+// sql.ErrNoRows when there is none.
+func (im *Importer) BatchOf(ctx context.Context, kind, source string) (id int64, files int, err error) {
+	err = im.db.QueryRowContext(ctx, `SELECT b.id, (SELECT count(*) FROM import_items i WHERE i.batch_id = b.id AND i.role IN (?, ?))
+		FROM import_batches b WHERE b.kind = ? AND b.source = ? ORDER BY b.id DESC LIMIT 1`, RoleAudio, RoleZip, kind, source).Scan(&id, &files)
+	return id, files, err
+}
+
 // ErrNothingToImport is a batch with no audio file or archive among its files.
 var ErrNothingToImport = errors.New("no audio files found")
 
@@ -753,7 +761,10 @@ type item struct {
 func (im *Importer) next(ctx context.Context) (*item, error) {
 	for _, batch := range im.batchIDs(ctx, `SELECT id FROM import_batches WHERE state = ? ORDER BY id`, BatchRunning) {
 		if again, ok := im.passed[batch]; ok {
-			if time.Now().Before(again) {
+			if time.Now().Before(again) { // but for its songs in staging already: imported, they leave it room
+				if it, err := im.nextOf(ctx, batch, nextHere); it != nil || err != nil {
+					return it, err
+				}
 				continue
 			}
 			delete(im.passed, batch)
@@ -772,6 +783,7 @@ func (im *Importer) next(ctx context.Context) (*item, error) {
 const (
 	nextFrom  = ` FROM import_items i JOIN import_batches b ON b.id = i.batch_id WHERE i.batch_id = ? AND i.state = 'pending' AND i.later = 0 AND i.role`
 	nextAudio = nextFrom + ` = '` + RoleAudio + `' ORDER BY i.id LIMIT 1`
+	nextHere  = nextFrom + ` = '` + RoleAudio + `' AND i.temp = 1 AND i.local_path != '' ORDER BY i.id LIMIT 1`
 	nextOther = nextFrom + ` IN ('` + RoleSidecar + `', '` + RoleImage + `') AND NOT EXISTS (SELECT 1 FROM import_items l
 		WHERE l.batch_id = i.batch_id AND l.state = 'pending' AND l.later = 1) ORDER BY i.id LIMIT 1`
 )
@@ -814,6 +826,17 @@ func (e *waitsForRoom) Error() string { return "waiting for staging space: " + e
 func (e *waitsForRoom) Unwrap() error { return e.err }
 
 const roomAgain = 15 * time.Second
+
+// roomComes says whether waiting can get a cloud source's song its staging space: once others let go of
+// theirs, or the batch's own songs in staging are imported (next takes them meanwhile). What else the
+// batch keeps there, it keeps to its end.
+func (im *Importer) roomComes(ctx context.Context, it *item) bool {
+	if im.mayFit(it.driveSize + im.ownStaging(ctx, it.batchID, "", 0)) {
+		return true
+	}
+	here, err := im.nextOf(ctx, it.batchID, nextHere)
+	return err == nil && here != nil && im.mayFit(it.driveSize)
+}
 
 func (im *Importer) handle(ctx context.Context, it *item) {
 	ictx, done, removed := im.itemContext(ctx, it)
@@ -872,9 +895,9 @@ func (im *Importer) handle(ctx context.Context, it *item) {
 	}
 	if it.ref != "" {
 		im.noteSource(ctx, it, out)
-		im.letBesideGo(ctx, it)
 	}
-	if saved(out.state) { // only what is safely in the library; everything else stays for a retry or a decision (review #1)
+	im.letBesideGo(ctx, it) // converted here, a cloud source's song has no ref any more
+	if saved(out.state) {   // only what is safely in the library; everything else stays for a retry or a decision (review #1)
 		switch {
 		case it.temp:
 			im.removeUnder(im.workDir(it.batchID), it.path) // extracted from an archive, or made by FFmpeg
@@ -1105,8 +1128,11 @@ func (im *Importer) process(ctx context.Context, it *item) (outcome, error) {
 	}
 	if it.ref != "" && it.path == "" { // in a cloud source: fetched now
 		p, err := im.fetchRef(ctx, it.batchID, it.id, it.ref, it.rel, it.driveSize, it.fetch, true)
-		if err != nil && noRoom(err) && im.mayFit(it.driveSize) {
-			return outcome{}, &waitsForRoom{err}
+		if err != nil && noRoom(err) {
+			if im.roomComes(ctx, it) {
+				return outcome{}, &waitsForRoom{err}
+			}
+			p, err = im.fetchRef(ctx, it.batchID, it.id, it.ref, it.rel, it.driveSize, it.fetch, false) // without what is beside it, then
 		}
 		if err != nil {
 			return outcome{}, fmt.Errorf("cannot fetch it: %w", err)
