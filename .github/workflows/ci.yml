@@ -43,7 +43,7 @@ jobs:
           cache-dependency-path: server/go.sum
 
       - name: aria2 and FFmpeg for the tests
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq aria2 ffmpeg
+        run: .github/apt-install.sh aria2 ffmpeg
 
       - name: Tests (race detector)
         working-directory: server
@@ -82,10 +82,10 @@ jobs:
         with:
           node-version: 22
       - name: FFmpeg for the demo library
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: .github/apt-install.sh ffmpeg
       - name: A font for the pages' language, for the pictures
         if: matrix.part == 'basics'
-        run: sudo apt-get install -y -qq fonts-noto-cjk
+        run: .github/apt-install.sh fonts-noto-cjk
       - name: puppeteer-core and axe-core
         working-directory: server/scripts/webtest
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -118,7 +118,7 @@ jobs:
           persist-credentials: false
 
       - name: shellcheck
-        run: shellcheck -S warning scripts/*.sh
+        run: shellcheck -S warning scripts/*.sh .github/*.sh
 
       - name: what uninstalling removes
         run: bash scripts/uninstall_test.sh
