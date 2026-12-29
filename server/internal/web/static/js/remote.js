@@ -72,7 +72,10 @@ function connect() {
     connected();
   });
   es.addEventListener('players', (e) => devices.set({ list: JSON.parse(e.data), at: Date.now() }));
-  es.addEventListener('command', (e) => run(JSON.parse(e.data)));
+  es.addEventListener('command', (e) => {
+    used = true;
+    run(JSON.parse(e.data));
+  });
   es.addEventListener('ack', (e) => answered(JSON.parse(e.data)));
   es.onerror = () => {
     devices.set({ connected: false });
@@ -88,9 +91,12 @@ function connect() {
 
 // Without HTTP/2 (the server's own address, no proxy before it) a browser has six connections to a
 // site for all its tabs, and each tab's stream holds one: a seventh tab would load nothing. So with
-// more than a few open, those out of view playing nothing let theirs go until they are looked at
-// again, but for two, which other devices still reach.
+// more than a few open, those out of view that never played let theirs go until they are looked at
+// again, but for two, which other devices still reach. One that played, or was asked something by
+// another device, is one that may be controlled from there now: it stays.
 const KEPT = 2;
+let used = false;
+P.player.subscribe((s) => { if (s.playing) used = true; });
 const few = location.protocol === 'http:' || performance.getEntriesByType('navigation')[0]?.nextHopProtocol === 'http/1.1';
 let restTimer = 0;
 function considerRest() {
@@ -99,7 +105,7 @@ function considerRest() {
   if (!restTimer) restTimer = setTimeout(() => {
     restTimer = 0;
     const tabs = devices.get().list.filter((d) => d.device === device && d.online && d.player).map((d) => d.player).sort();
-    if (!source || document.visibilityState === 'visible' || P.player.get().playing || control.get().target || tabs.indexOf(tab) < KEPT) return;
+    if (!source || document.visibilityState === 'visible' || used || control.get().target || tabs.indexOf(tab) < KEPT) return;
     source.close();
     source = null;
     devices.set({ connected: false });
