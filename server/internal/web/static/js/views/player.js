@@ -6,7 +6,7 @@ import {
   removeAt, resetPlayer, retryRadio, scrubTo, seek, setPrefs, setSleep, setVolume, shrinks, sleepAfterTrack, toggle, toggleMute,
 } from '../player.js';
 import { go, href } from '../router.js';
-import { DragHandle, useDrawn, useReorder } from './common.js';
+import { DragHandle, keeps, useDrawn, useReorder } from './common.js';
 import { createStore, useStore } from '../store.js';
 import { useLook } from '../theme.js';
 import { useScreenTint, useTint } from '../tint.js';
@@ -337,9 +337,9 @@ function Queue({ s }) {
   const { drag, start, press, lift } = useReorder(s.queue.map((q, i) => q.qid || i), moveItem, drawn.first);
   const menu = (e, i) => openMenu(e, [
     i !== s.index && i !== s.index + 1 && { icon: 'playNext', label: '移到下一首播放', onClick: () => playAfterCurrent(i) },
-    i > 0 && { icon: 'up', label: '上移', onClick: () => moveItem(i, i - 1) },
-    i < last && { icon: 'down', label: '下移', onClick: () => moveItem(i, i + 1) },
-    { icon: 'close', label: '從佇列移除', onClick: () => removeAt(i) },
+    i > 0 && { icon: 'up', label: '上移', onClick: keeps(e, -1, () => moveItem(i, i - 1)) },
+    i < last && { icon: 'down', label: '下移', onClick: keeps(e, 1, () => moveItem(i, i + 1)) },
+    { icon: 'close', label: '從佇列移除', onClick: keeps(e, 0, () => removeAt(i)) },
   ]);
   const act = useRef({}).current; // the same object, so the rows are not all drawn again (TrackList)
   Object.assign(act, { start, press, menu });
@@ -379,7 +379,7 @@ const QueueRow = memo(({ it: q, i, act }) => {
       <span class="meta">${fmtTime(q.durationMs)}</span>
     </button>
     <${IconButton} icon="more" label=${`「${q.title}」的佇列選項`} className="row-more" onClick=${(e) => act.menu(e, i)} />
-    <${IconButton} icon="close" label=${`從佇列移除「${q.title}」`} className="row-more" onClick=${() => removeAt(i)} />
+    <${IconButton} icon="close" label=${`從佇列移除「${q.title}」`} className="row-more" onClick=${(e) => keeps(e, 0, () => removeAt(i))()} />
   </div>`;
 });
 
@@ -394,6 +394,20 @@ function loadLyrics(trackId) {
   return get(`/tracks/${trackId}/lyrics`).catch((e) => (e.status === 404 ? null : Promise.reject(e))).then((l) => {
     lyricsCache.set(trackId, l);
     return l;
+  });
+}
+
+// freshLyrics reads a song's lyrics as the server has them now, to edit: what this page read before
+// may have been changed since on another device, whose lyrics saving the old ones would undo.
+function freshLyrics(trackId) {
+  const had = lyricsCache.get(trackId);
+  lyricsCache.delete(trackId);
+  return loadLyrics(trackId).then((l) => {
+    if (had !== undefined && (had && had.text) !== (l && l.text)) lyricsRev.set((s) => ({ n: s.n + 1 })); // shown as they are now, too
+    return l;
+  }, (e) => {
+    if (had !== undefined && !lyricsCache.has(trackId)) lyricsCache.set(trackId, had);
+    throw e;
   });
 }
 
@@ -618,7 +632,7 @@ function editLyrics(item, online = false) {
 }
 
 function LyricsEditor({ item, close, online: startOnline }) {
-  const data = useLoad(() => loadLyrics(item.trackId), [item.trackId]);
+  const data = useLoad(() => freshLyrics(item.trackId), [item.trackId]);
   const [online, setOnline] = useState(!!startOnline);
   const [query, setQuery] = useState('');
   const [text, setText] = useState(null);

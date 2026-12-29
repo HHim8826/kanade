@@ -184,6 +184,7 @@ div.track { padding: 0 0 0 4px; gap: 0; cursor: default; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--outline-variant); margin-bottom: 16px; overflow-x: auto; scrollbar-width: none; }
 .tabs a, .tabs button { padding: 10px 16px; color: var(--on-surface-variant); border: 0; border-bottom: 3px solid transparent; font-weight: 500;
   background: none; cursor: pointer; white-space: nowrap; flex: none; }
+.tabs :focus-visible, .seg :focus-visible { outline-offset: -4px; } /* these scroll or clip: it would be cut off outside */
 .tabs a.active, .tabs button.active { color: var(--primary); border-color: var(--primary); }
 /* On a phone the tabs of "my" page (six) fit a 375px screen, none of them out of sight (review #190). */
 @media (max-width: 480px) { .tabs { gap: 2px; } .tabs a, .tabs button { padding: 10px 8px; } }

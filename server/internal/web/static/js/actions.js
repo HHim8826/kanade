@@ -3,7 +3,7 @@ import { api, get, post } from './api.js';
 import { enqueue, playNext } from './player.js';
 import { go } from './router.js';
 import { createStore, useStore } from './store.js';
-import { Cover, Dialog, ErrorBox, Spinner, html, openMenu, showDialog, toast, useLoad } from './ui.js';
+import { Cover, Dialog, ErrorBox, Spinner, dropToast, html, openMenu, showDialog, staying, toast, useLoad } from './ui.js';
 import { editTrack } from './views/organize.js';
 import { vocalsDialog } from './views/vocals.js';
 import { songInfo } from './views/songinfo.js';
@@ -12,11 +12,15 @@ import { songInfo } from './views/songinfo.js';
 
 // ---- favorites ----
 // All favorite IDs are loaded once, so any row, the album page and the player can show the heart
-// without each query carrying a flag.
+// without each query carrying a flag. Not answered, they are asked for again, a while later each time.
 export const favs = createStore({ tracks: new Set(), albums: new Set() });
 
-export function loadFavorites() {
-  return get('/favorites/ids').then((r) => favs.set({ tracks: new Set(r.tracks), albums: new Set(r.albums) }), () => {});
+let retry = 0;
+export function loadFavorites(wait = 2000) {
+  clearTimeout(retry);
+  return get('/favorites/ids').then((r) => favs.set({ tracks: new Set(r.tracks), albums: new Set(r.albums) }), (e) => {
+    if (e.status !== 401) retry = setTimeout(loadFavorites, wait, Math.min(wait * 2, 60_000));
+  });
 }
 
 export const useFav = (kind, id) => useStore(favs, (s) => s[kind + 's'].has(id));
@@ -62,14 +66,21 @@ export function trackMenu(e, item, extra = []) {
 }
 
 // goToArtist goes to the page of the song's artist; when it has several (a duet, a character and
-// its voice), a menu by opener asks which (review 2.7).
+// its voice), a menu by opener asks which (review 2.7). An answer that comes once the user went on to
+// something else leads nowhere.
 export async function goToArtist(item, opener) {
-  let credits;
+  const still = staying();
+  let credits, said = 0;
+  const slow = setTimeout(() => { said = toast('正在讀取歌手…'); }, 600);
   try {
     credits = (await get('/tracks/' + item.trackId)).credits || [];
   } catch (err) {
     return toast(err.message, 'error');
+  } finally {
+    clearTimeout(slow);
+    if (said) dropToast(said);
   }
+  if (!still()) return;
   const seen = new Set();
   const people = credits.filter((c) => (c.role === 'artist' || c.role === 'voice') && !seen.has(c.artist_id) && seen.add(c.artist_id));
   if (!people.length) return toast('這首歌沒有歌手資料');

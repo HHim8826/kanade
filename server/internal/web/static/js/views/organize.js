@@ -255,6 +255,14 @@ export function editAlbum(album) {
   showDialog((close) => html`<${AlbumEditor} album=${album} close=${close} />`);
 }
 
+// numberIn reads a disc or a track number typed (in the row-th row of several), or fails saying it is
+// none: "9/12", say.
+export function numberIn(typed, disc, row = 0) {
+  const n = Number(typed);
+  if (!Number.isInteger(n) || n < (disc ? 1 : 0) || n > 999) throw new Error(`${row ? `第 ${row} 列的` : ''}${disc ? '碟號' : '曲序'}不是有效的數字`);
+  return n;
+}
+
 function AlbumEditor({ album, close }) {
   const init = { title: album.title, album_artist: album.album_artist, date: album.date, catalog: album.catalog, edition: album.edition,
     aliases: album.aliases.join('\n'), kind: '' };
@@ -275,9 +283,7 @@ function AlbumEditor({ album, close }) {
       const o = start[i], e = { entry_id: r.entry_id };
       for (const k of ['disc_no', 'track_no']) {
         if (r[k] === o[k]) continue;
-        const n = Number(r[k]);
-        if (!Number.isInteger(n) || n < (k === 'disc_no' ? 1 : 0) || n > 999) throw new Error(`第 ${i + 1} 列的${k === 'disc_no' ? '碟號' : '曲序'}不是有效的數字`);
-        e[k] = n;
+        e[k] = numberIn(r[k], k === 'disc_no', i + 1);
       }
       if (r.title !== o.title) {
         if (!r.title.trim()) throw new Error(`第 ${i + 1} 列的曲名是空白`);
@@ -305,9 +311,9 @@ function AlbumEditor({ album, close }) {
     </div>
     <div class="section-head"><h3 class="section-title small">歌曲</h3>
       <button class="btn text" disabled=${!f.album_artist.trim()} onClick=${() => setRows(rows.map((r) => ({ ...r, artist: f.album_artist })))}>全部的歌手設為專輯歌手</button></div>
-    <div class="entry-rows" role="table" aria-label="歌曲">
-      <div class="entry-row head" role="row"><span>碟</span><span>曲序</span><span>曲名</span><span>歌手</span></div>
-      ${rows.map((r, i) => html`<div class="entry-row" role="row" key=${r.entry_id}>
+    <div class="entry-rows">
+      <div class="entry-row head" aria-hidden="true"><span>碟</span><span>曲序</span><span>曲名</span><span>歌手</span></div>
+      ${rows.map((r, i) => html`<div class="entry-row" role="group" aria-label=${`第 ${i + 1} 列`} key=${r.entry_id}>
         <input aria-label="碟號" inputmode="numeric" value=${r.disc_no} onInput=${(e) => setRow(i, 'disc_no')(e.target.value)} />
         <input aria-label="曲序" inputmode="numeric" value=${r.track_no} onInput=${(e) => setRow(i, 'track_no')(e.target.value)} />
         <input aria-label="曲名" value=${r.title} onInput=${(e) => setRow(i, 'title')(e.target.value)} />

@@ -21,29 +21,39 @@ const fmtWhen = (ms) => new Date(ms).toLocaleString('zh-TW', { month: 'numeric',
 // Bangumi can take half a minute to answer. What it last said, which the server keeps, shows at once
 // while it is asked again. The album page's chip and the dialog share one asking: a second request
 // for the same address would wait in the browser until the first has its answer.
-const collections = createStore({}); // album and entry -> { data, asking, saving, error }
+const collections = createStore({}); // album and entry -> { data, asking, saving, error, draft }
 const keyOf = (album) => `${album.id}:${album.subject.id}`;
 const put = (key, patch) => collections.set((s) => ({ [key]: { ...s[key], ...patch } }));
 const asks = new Map(); // key -> the asking under way
-const saves = new Map(); // key -> { n, last }: collections saved here, one after another
+const saves = new Map(); // key -> { n, last, unsure }: collections saved here, one after another
 
-// readCollection reads how the album is collected: as known, then as Bangumi says now (sure: that
-// alone). An answer asked for before a collection was saved here shows nothing.
-function readCollection(album, sure = false) {
+// readCollection reads how the album is collected: as known, then as Bangumi says now (that alone,
+// once a save failed: it may have been written all the same). While one is being saved here it waits
+// for that, and an answer asked for before one was saved shows nothing: it may tell of the time before.
+function readCollection(album) {
   const key = keyOf(album), path = `/albums/${album.id}/collection`;
   if (asks.has(key)) return;
-  const n = saves.get(key)?.n;
-  const show = (data) => saves.get(key)?.n === n && put(key, { data });
   put(key, { asking: true, error: null });
   asks.set(key, (async () => {
-    try {
-      let d = sure ? null : await get(path);
-      if (d) show(d);
-      if (!d || (d.linked && d.stale)) show(await get(path + '?fresh=1'));
-    } catch (e) {
-      if (e.body && e.body.reason === 'not_linked') show({ linked: false });
-      else put(key, { error: e });
-    }
+    let save, n;
+    const now = () => saves.get(key)?.n === n;
+    const show = (data) => now() && put(key, { data });
+    do {
+      while ((save = saves.get(key)) && save.n !== n) {
+        n = save.n;
+        await save.last;
+      }
+      const sure = save && save.unsure;
+      if (sure) save.unsure = false;
+      try {
+        let d = sure ? null : await get(path);
+        if (d) show(d);
+        if (!d || (d.linked && d.stale)) show(await get(path + '?fresh=1'));
+      } catch (e) {
+        if (e.body && e.body.reason === 'not_linked') show({ linked: false });
+        else if (now()) put(key, { error: e });
+      }
+    } while (!now());
     asks.delete(key);
     put(key, { asking: false });
   })());
@@ -51,16 +61,16 @@ function readCollection(album, sure = false) {
 
 // saveCollection writes to Bangumi what was changed in the form (was: as it was opened), apart: the
 // page shows it as saved meanwhile, and says so once it is. It goes on when the page is closed. One
-// that failed can be opened again as it was filled in.
+// that failed opens again as it was filled in (draft), until it is saved or let go of.
 function saveCollection(album, form, was, tags) {
   const key = keyOf(album), before = collections.get()[key].data;
-  const save = saves.get(key) || { n: 0, last: Promise.resolve() };
+  const save = saves.get(key) || { n: 0, last: Promise.resolve(), unsure: false };
   saves.set(key, save);
   const my = ++save.n;
   const now = { type: form.type, rate: form.rate, comment: form.comment.trim(), private: form.private, tags: [...new Set(tags)] };
   const body = { type: now.type };
   for (const k of ['rate', 'comment', 'private', 'tags']) if (form[k] !== was[k]) body[k] = now[k];
-  put(key, { data: { ...before, known: true, collection: { ...before.collection, ...now } }, saving: true, error: null });
+  put(key, { data: { ...before, known: true, collection: { ...before.collection, ...now } }, saving: true, error: null, draft: null });
   save.last = save.last.then(async () => {
     try {
       const r = await api('PUT', `/albums/${album.id}/collection`, body, { keepalive: true });
@@ -68,11 +78,13 @@ function saveCollection(album, form, was, tags) {
       if (my === save.n) put(key, { data: { ...collections.get()[key].data, collection: r.collection, read_at: r.read_at }, saving: false });
       toast(`已更新 Bangumi 收藏：${statusNames[form.type]}`);
     } catch (e) {
+      put(key, { draft: { form, was: collections.get()[key].draft?.was || was } }); // with what one before it did not save
       if (my === save.n) {
         put(key, { data: before, saving: false });
-        readCollection(album, true); // it may have been written all the same
+        save.unsure = true;
+        readCollection(album);
       }
-      toast(`沒能更新 Bangumi 收藏：${unavailable(e)}`, 'error', { label: '重新開啟', onClick: () => editCollection(album, form) });
+      toast(`沒能更新 Bangumi 收藏：${unavailable(e)}`, 'error', { label: '重新開啟', onClick: () => editCollection(album) });
     }
   });
 }
@@ -94,7 +106,7 @@ export function SubjectChips({ album }) {
       <${Icon} name=${c ? 'favorite' : 'favoriteOff'} size=${16} />${label}</button>`;
 }
 
-export const editCollection = (album, draft) => showDialog((close) => html`<${CollectionDialog} album=${album} draft=${draft} close=${close} />`);
+export const editCollection = (album) => showDialog((close) => html`<${CollectionDialog} album=${album} close=${close} />`);
 
 const formOf = (c) => ({ type: c ? c.type : 2, rate: c ? c.rate : 0, tags: c ? c.tags.join(' ') : '', comment: c ? c.comment || '' : '', private: c ? c.private : false });
 
@@ -110,11 +122,18 @@ function Waiting() {
 
 // CollectionDialog changes how the owner collected the album's subject in Bangumi, as Bangumi's own
 // "修改收藏" does. It opens with what is known; what Bangumi says now, a moment later, replaces only
-// what was not changed in the form meanwhile. draft is a form filled in before (a save that failed).
-function CollectionDialog({ album, draft, close }) {
-  const { data, asking, error } = useStore(collections, (s) => s[keyOf(album)]) || {};
+// what was not changed in the form meanwhile.
+function CollectionDialog({ album, close }) {
+  const { data, asking, error, draft } = useStore(collections, (s) => s[keyOf(album)]) || {};
   // form is what is filled in; was, the same as Bangumi has it, to tell what was changed (#281).
-  const [{ form, was }, setBoth] = useState({ form: draft || null, was: null });
+  const [{ form, was }, setBoth] = useState(draft || { form: null, was: null });
+  // Closed by the user, what a save that failed left is let go of; by going to another page, not.
+  const left = useRef(draft).current;
+  const page = useRef(location.hash);
+  const leave = () => {
+    if (location.hash === page.current) put(keyOf(album), { draft: null });
+    close();
+  };
   const setForm = (f) => setBoth((v) => ({ ...v, form: typeof f === 'function' ? f(v.form) : f }));
   const [picks, setPicks] = useState(null); // tags to pick from, once asked for
   useEffect(() => readCollection(album), [album.id]);
@@ -153,8 +172,8 @@ function CollectionDialog({ album, draft, close }) {
   const offered = [['常用標籤', picks && picks.subject_tags.length ? picks.subject_tags : (data && data.subject_tags) || [], '還沒有人加標籤'],
     ['我的標籤', picks && picks.tags.length ? picks.tags : (data && data.my_tags) || [], '還沒有用過標籤']];
   const sub = album.subject;
-  return html`<${Dialog} title="修改收藏" dirty=${!!ready && JSON.stringify(form) !== JSON.stringify(was)} onClose=${close} actions=${!data || linked ? html`
-      <button class="btn text" onClick=${close}>取消</button>
+  return html`<${Dialog} title="修改收藏" dirty=${!!ready && JSON.stringify(form) !== JSON.stringify(was)} onClose=${leave} actions=${!data || linked ? html`
+      <button class="btn text" onClick=${leave}>取消</button>
       <button class="btn filled" disabled=${!ready} onClick=${save}>儲存到 Bangumi</button>` : html`<button class="btn text" onClick=${close}>關閉</button>`}>
     <div class="collection-head">
       <${WorkImage} id=${sub.image ? sub.id : 0} size=${96} className="thumb" />
@@ -166,7 +185,7 @@ function CollectionDialog({ album, draft, close }) {
     ${data && !data.linked && html`<p>連結你的 Bangumi 帳號後，就能在這裡標記想聽、聽過，評分、加標籤和吐槽。</p>
       <button class="btn tonal" onClick=${() => { close(); go('settings?s=linked'); }}><${Icon} name="link" />到設定連結 Bangumi</button>`}
     ${ready && html`
-      <p class="hint tight collection-as" role="status">${asking ? '正在向 Bangumi 確認…'
+      <p class="hint tight collection-as" role="status">${left ? '這是上次沒能儲存的內容。' : ''}${asking ? '正在向 Bangumi 確認…'
         : error ? html`沒能向 Bangumi 確認，這是 ${fmtWhen(data.read_at)} 的狀態。<button class="link" onClick=${() => readCollection(album)}>再試一次</button>`
           : `Bangumi 上 ${fmtWhen(data.read_at)} 的狀態`}</p>
       <div class="seg collection-type" role="radiogroup" aria-label="收藏狀態">${Object.entries(statusNames).map(([k, label]) => html`<label key=${k}

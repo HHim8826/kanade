@@ -13,31 +13,37 @@ const ARCHIVE = /\.zip$/i; // expanded on the server, after its limits are check
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// again sends a request until it is answered: one the network lost, or the server failed at, is sent
+// again up to five times, each time later. What the server refuses (a full disk, too: 507) is not.
+async function again(send) {
+  for (let attempt = 0; ;) {
+    try {
+      return await send();
+    } catch (e) {
+      if (attempt++ >= 5 || (e instanceof ApiError && e.status && (e.status < 500 || e.status === 507))) throw e;
+      await sleep(1000 * 2 ** attempt);
+    }
+  }
+}
+
 // Sends one file in chunks, resuming from whatever the server already has (decision D4).
 async function sendFile(group, entry, onProgress) {
-  const { upload: up, chunk_size: chunk } = await post('/uploads', { group, path: entry.path, size: entry.file.size }).catch((e) => {
+  const { upload: up, chunk_size: chunk } = await again(() => post('/uploads', { group, path: entry.path, size: entry.file.size })).catch((e) => {
     if (e.status === 400) e.refused = true; // this file, for good: its name, say
     throw e;
   });
   if (up.state !== 'receiving') return;
   let offset = up.received;
-  for (let attempt = 0; offset < entry.file.size;) {
-    const end = Math.min(offset + chunk, entry.file.size);
-    try {
-      const r = await api('PUT', `/uploads/${up.id}?offset=${offset}`, entry.file.slice(offset, end), { contentType: 'application/octet-stream' });
-      offset = r.received;
-      attempt = 0;
-      onProgress(offset);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && e.body && typeof e.body.received === 'number') {
-        offset = e.body.received; // the server has a different count: continue from there
-        continue;
-      }
-      if (attempt++ >= 5 || (e instanceof ApiError && e.status && e.status < 500 && e.status !== 409)) throw e;
-      await sleep(1000 * 2 ** attempt); // network hiccup: back off and retry the chunk
-    }
+  while (offset < entry.file.size) {
+    const part = entry.file.slice(offset, Math.min(offset + chunk, entry.file.size));
+    const r = await again(() => api('PUT', `/uploads/${up.id}?offset=${offset}`, part, { contentType: 'application/octet-stream' })).catch((e) => {
+      if (e instanceof ApiError && e.status === 409 && e.body && typeof e.body.received === 'number') return e.body; // the server has a different count: continue from there
+      throw e;
+    });
+    offset = r.received;
+    onProgress(offset);
   }
-  await post(`/uploads/${up.id}/complete`);
+  await again(() => post(`/uploads/${up.id}/complete`));
 }
 
 // The same selection keeps its upload group across retries and reloads (review #6): choosing the
@@ -104,11 +110,25 @@ function forgetGroup(key) {
   } catch { /* nothing kept */ }
 }
 
+// A tab holds this lock while it sends a group: other tabs then tell it from one that was broken off.
+const lockOf = (group) => 'kanade.upload.' + group;
+const locked = () => (navigator.locks ? navigator.locks.query().then((q) => q.held.map((l) => l.name), () => []) : []);
+const holding = (group, send) => (navigator.locks ? navigator.locks.request(lockOf(group), { ifAvailable: true }, send) : send());
+
 // Unfinished lists selections the server still holds: sent in part, or sent and not imported; not
 // the one being sent from here (sending).
 function Unfinished({ rev, sending, onChange }) {
-  const list = useLoad(() => get('/uploads'), [rev]);
+  const list = useLoad(async () => {
+    const [groups, locks] = await Promise.all([get('/uploads'), locked()]);
+    return groups.map((g) => ({ ...g, elsewhere: locks.includes(lockOf(g.group)) }));
+  }, [rev]);
   const groups = (list.data || []).filter((g) => !g.importing && g.group !== sending);
+  const others = groups.some((g) => g.elsewhere);
+  useEffect(() => { // how far another tab is
+    if (!others) return;
+    const t = setInterval(list.reload, 5000);
+    return () => clearInterval(t);
+  }, [others]);
   if (!groups.length) return null;
   const cancel = (g) => confirmDialog({
     title: '取消這次上傳', action: '取消上傳', danger: true,
@@ -123,8 +143,8 @@ function Unfinished({ rev, sending, onChange }) {
     <p class="hint">重新選擇同樣的檔案或資料夾並按「開始上傳」，會從中斷的地方繼續。一週沒有動靜的上傳會自動清除。</p>
     <ul class="items">${groups.map((g) => html`<li key=${g.group}>
       <span class="grow"><span class="title">${g.files} 個檔案，已收到 ${fmtBytes(g.received)} / ${fmtBytes(g.size)}</span>
-        <span class="sub">${g.complete === g.files ? '已傳完，尚未匯入' : '上傳中斷'} · ${new Date(g.updated_at).toLocaleString('zh-TW')}</span></span>
-      <button class="btn text danger-text" onClick=${() => cancel(g)}>取消上傳</button>
+        <span class="sub">${g.elsewhere ? '正在另一個分頁上傳' : g.complete === g.files ? '已傳完，尚未匯入' : '上傳中斷'} · ${new Date(g.updated_at).toLocaleString('zh-TW')}</span></span>
+      ${!g.elsewhere && html`<button class="btn text danger-text" onClick=${() => cancel(g)}>取消上傳</button>`}
     </li>`)}</ul>`;
 }
 
@@ -134,14 +154,18 @@ function Unfinished({ rev, sending, onChange }) {
 const job = createStore({ entries: [], empty: 0, group: null, progress: null, error: null, refused: [], rev: 0 });
 let shown = 0; // the upload page on screen
 
-async function start() {
+function start() {
   const { entries } = job.get();
+  const key = selectionKey(entries), group = groupFor(key);
+  job.set({ group, error: null, refused: [] });
+  return holding(group, () => sendAll(entries, key, group));
+}
+
+// sendAll sends the files chosen one after another, then hands them to an import.
+async function sendAll(entries, key, group) {
   const total = entries.reduce((a, e) => a + e.file.size, 0);
-  const key = selectionKey(entries);
-  const group = groupFor(key);
   const refused = [];
   let sent = 0;
-  job.set({ group, error: null, refused });
   try {
     for (const [index, entry] of entries.entries()) {
       const base = sent;
@@ -155,7 +179,7 @@ async function start() {
       sent = base + entry.file.size;
     }
     job.set({ progress: { sent: total, total, index: entries.length, importing: true } });
-    const r = await post('/imports', { upload_group: group, preview: true });
+    const r = await again(() => post('/imports', { upload_group: group, preview: true })); // asked again, it is the same import
     forgetGroup(key);
     job.set((s) => ({ entries: [], empty: 0, group: null, progress: null, rev: s.rev + 1 }));
     const but = refused.length ? `（${refused.length} 個檔案伺服器沒有收：${refused.slice(0, 3).join('、')}${refused.length > 3 ? '…' : ''}）` : '';

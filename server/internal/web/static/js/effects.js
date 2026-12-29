@@ -61,14 +61,27 @@ export function setEffects(patch) {
   try {
     localStorage.setItem(KEY, JSON.stringify({ eq, preset, gains, customs, balance, target }));
   } catch { /* this page only */ }
-  settle();
-  if ('balance' in patch || 'target' in patch) {
-    held = null; // a choice made now applies now
-    learn(around());
-    reapply();
-    if (balance !== 'off') scanWhenOn();
-  }
+  applied('balance' in patch || 'target' in patch);
+  if (('balance' in patch || 'target' in patch) && balance !== 'off') scanWhenOn();
 }
+
+// applied puts the settings as they are now into effect; loudness: the balance's too.
+function applied(loudness) {
+  settle();
+  if (!loudness) return;
+  held = null; // a choice made now applies now
+  learn(around());
+  reapply();
+}
+
+// Settings changed in another tab are this browser's: kept here too, or the next change made in this
+// tab would write the old ones back, a curve saved there among them.
+addEventListener('storage', (e) => {
+  if (e.key !== KEY) return;
+  const was = effects.get(), now = load();
+  effects.set(now);
+  applied(now.balance !== was.balance || now.target !== was.target);
+});
 
 // scanWhenOn has the server measure the library by itself once the balance is on (review #155):
 // unless someone turned that off there, it is turned on (and starts) the first time.

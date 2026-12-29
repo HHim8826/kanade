@@ -113,7 +113,7 @@ function DeviceList({ done = () => {}, tipped }) {
           <span class="sub">${status(d)}</span></span>
         <span class="device-actions">
           ${d.online && hasSong(d) && html`<${IconButton} icon=${d.state === 'playing' ? 'pause' : 'play'}
-            label=${`${d.state === 'playing' ? '暫停' : '播放'}「${nameOf(d)}」`} onClick=${() => send(d.player, 'toggle').catch((e) => toast(`「${nameOf(d)}」${e.message}`, 'error'))} />`}
+            label=${`${d.state === 'playing' ? '暫停' : '播放'}「${nameOf(d)}」`} onClick=${() => send(d.player, d.state === 'playing' ? 'pause' : 'play').catch((e) => toast(`「${nameOf(d)}」${e.message}`, 'error'))} />`}
           ${(hasSong(d) || d.gone) && html`<button class="btn tonal" onClick=${act(() => takeOver(d))}>在這裡接續</button>`}
           ${d.online && d.player && (d.player === controlled
             ? html`<button class="btn text" onClick=${act(endControl)}>結束控制</button>`

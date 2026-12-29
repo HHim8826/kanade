@@ -155,13 +155,29 @@ export function takeBack() {
   addEventListener('popstate', done);
   history.back();
 }
+// go leads to a page. From a dialog or now playing (a layer, ui.js) it takes the place of their entry:
+// else going back would stop at that one first, showing the same page as the one before it.
 export const go = (path) => {
-  if (taking) waiting = href(path);
-  else location.hash = href(path);
+  const to = href(path);
+  if (taking) waiting = to;
+  else if (layered() && to !== location.hash) location.replace(to);
+  else location.hash = to;
 };
+const layered = () => !!(history.state && history.state.kanadeLayer);
+// pageLink is the link to another page of the app a click was on, one that opens here.
+function pageLink(e) {
+  const a = e.button === 0 && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) && e.target.closest?.('a[href^="#/"]');
+  return a && !a.target ? a.getAttribute('href') : '';
+}
 addEventListener('click', (e) => { // a link pressed in that moment, the same
-  const a = taking && e.button === 0 && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) && e.target.closest?.('a[href^="#/"]');
-  if (!a || a.target) return;
+  const to = taking && pageLink(e);
+  if (!to) return;
   e.preventDefault();
-  waiting = a.getAttribute('href');
+  waiting = to;
 }, true);
+addEventListener('click', (e) => { // and one pressed in a layer, unless it does something of its own
+  const to = !e.defaultPrevented && layered() && pageLink(e);
+  if (!to) return;
+  e.preventDefault();
+  go(to.slice(2));
+});

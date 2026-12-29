@@ -86,6 +86,28 @@ function connect() {
   };
 }
 
+// Without HTTP/2 (the server's own address, no proxy before it) a browser has six connections to a
+// site for all its tabs, and each tab's stream holds one: a seventh tab would load nothing. So with
+// more than a few open, those out of view playing nothing let theirs go until they are looked at
+// again, but for two, which other devices still reach.
+const KEPT = 2;
+const few = location.protocol === 'http:' || performance.getEntriesByType('navigation')[0]?.nextHopProtocol === 'http/1.1';
+let restTimer = 0;
+function considerRest() {
+  if (!on || !few) return;
+  if (document.visibilityState === 'visible') return connect();
+  if (!restTimer) restTimer = setTimeout(() => {
+    restTimer = 0;
+    const tabs = devices.get().list.filter((d) => d.device === device && d.online && d.player).map((d) => d.player).sort();
+    if (!source || document.visibilityState === 'visible' || P.player.get().playing || control.get().target || tabs.indexOf(tab) < KEPT) return;
+    source.close();
+    source = null;
+    devices.set({ connected: false });
+  }, 3000);
+}
+document.addEventListener('visibilitychange', considerRest);
+devices.subscribe(() => document.visibilityState === 'hidden' && considerRest());
+
 // ---- asking another device ----
 
 const waiting = new Map(); // command ID -> what to do with its answer
@@ -338,6 +360,9 @@ function route(op, args = {}) {
   if (executing || !control.get().target) return false;
   const d = target(), name = control.get().name;
   switch (op) {
+    case 'toggle': // what the button shows is meant: that device may have been paused there since
+      quietly(command(d && d.state === 'playing' ? 'pause' : 'play'));
+      break;
     case 'toggleShuffle':
     case 'cycleRepeat': {
       const m = P.parseMode(d && d.mode);

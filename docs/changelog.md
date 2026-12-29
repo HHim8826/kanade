@@ -1139,17 +1139,36 @@ Leo：「開兩個 sub agents 持續來找問題，然後你來優化這個專�
 伺服器與安裝腳本：
 
 - 大批匯入：每匯入一首都會把整批的檔案看過一遍，3 萬首的批次每秒只有 3 到 4 首。遷移 61 加上索引、改寫查詢後，同一批每秒約 300 首。
-- 取消來源的匯入：原本先標成已取消，再逐一處理每個檔案；中途關掉頁面，剩下的檔案就再也不會被掃描找到。現在一次做完，不是全部取消就是都沒有；先前卡住的檔案，下次掃描會自己恢復。
+- 取消來源的匯入：原本先標成已取消，再逐一處理每個檔案；中途關掉頁面，剩下的檔案就再也不會被掃描找到。現在一次做完，不是全部取消就是都沒有；先前卡住的檔案，下次掃描會自己恢復。已轉檔或依 CUE 分軌的歌也記得是取消的，不會又被匯入一次。
 - `kanade-manager restore`：目前的資料庫損壞、不見或被較新的版本升級過時，因為「無法先備份」而拒絕還原，但這正是需要還原的時候。現在原樣保留它的檔案後繼續還原。選單標出更新失敗留下的檔案，也不再把它當成預設。更新後啟動較慢（資料庫升級）時會等到 5 分鐘，不會誤判失敗而退回。
 - 標籤或檔名有反斜線的歌：匯入到資料夾會失敗，從來源匯入的不能播放。已修正。
-- 雲端來源（S3、OneDrive）：和歌一起讀取的圖片留到整批結束才刪，專輯很多時會佔滿暫存空間，之後的歌失敗或沒有封面。現在依資料夾順序匯入，一個資料夾完成就清掉；空間被下載佔用時排隊等待，不再整批失敗，也讓下載完成的檔案先匯入。
+- 雲端來源（S3、OneDrive）：和歌一起讀取的圖片留到整批結束才刪，專輯很多時會佔滿暫存空間，之後的歌失敗或沒有封面。現在依資料夾順序匯入，一個資料夾完成就清掉，轉檔和分軌的歌也一樣；空間被下載佔用時排隊等待，不再整批失敗，也讓下載完成的檔案先匯入，已經讀到暫存的歌則先做完。
 - 伺服器的磁碟滿了：播到一半會中斷。現在剩下的部分直接從來源讀取，省流模式也一樣。
 - 刻意做壞的檔案（幾萬個作曲者、幾百萬個空區塊）不再佔住匯入好幾分鐘或用掉大量記憶體。
 - 檔名過長而被縮短的整軌檔案，CUE 現在找得到。
 - 把歌從專輯移除、專輯再合併到另一張後，復原「移除」會把歌放回已經合併掉的那張。現在放到合併後的專輯；復原「刪除分類」也一樣。
 - 上傳到 Google Drive 途中，續傳的工作階段被 Google 丟掉時，改為重新開始上傳，不再重試同一個位址直到失敗。
 - 磁碟空間不夠時，`kanade backup` 做到一半的資料庫副本會留著，把剩下的空間也佔滿。現在失敗就刪掉。
-- 測試：`TestCancelSourceCutShort`、`TestImportQueriesIndexed`、`TestBackslashNames`、`TestCueLongImageNames`、`TestCloudPicturesLeaveStaging`、`TestCloudSongsWaitForStaging`、`TestCacheDiskFull`、`TestHostileTags`、`TestUndoneRemovalFollowsMerge`、`TestUndoneCategoryFollowsMerge`、`TestSessionGoneMidUpload`、`TestBackupLeavesNoHalfCopy`、`scripts/restore_test.sh`（進 CI）。
+- 上傳完成後，「建立匯入」的回答遺失，再按一次會一直失敗。現在同一批上傳再要求一次，得到的是同一個匯入。
+- 透明背景的 PNG 封面，縮圖原本整張變黑；現在墊白底。已經做好的縮圖不會自己重做，換一次封面才會更新。
+- 測試：`TestCancelSourceCutShort`、`TestImportQueriesIndexed`、`TestBackslashNames`、`TestCueLongImageNames`、`TestConvertedNotImportedAgain`、`TestCloudPicturesLeaveStaging`、`TestCloudSongsWaitForStaging`、`TestCloudWaitsForPicturesOfLogs`、`TestCloudPicturesOfConvertedLeaveStaging`、`TestCloudPicturesOfCutLeaveStaging`、`TestUploadImportedOnce`、`TestClearPlacesAreWhite`、`TestCacheDiskFull`、`TestHostileTags`、`TestUndoneRemovalFollowsMerge`、`TestUndoneCategoryFollowsMerge`、`TestSessionGoneMidUpload`、`TestBackupLeavesNoHalfCopy`、`scripts/restore_test.sh`（進 CI）。
+
+網頁端：
+
+- 播放：斷網等待時按了暫停，網路回來仍會自己播放；播完後重播的那一次沒有記進播放紀錄。
+- 遙控：按鈕顯示「暫停」時按下，若那台裝置剛好自己停了，反而會開始播放。現在送出的就是按鈕上寫的動作。
+- 不經 HTTPS 開很多分頁時，第七個起打不開（瀏覽器對同一台伺服器的連線數有上限）。現在背景分頁會讓出連線，回到前景再接上。
+- 歌詞：另一台裝置改過歌詞後，這一頁的編輯器仍打開舊的，儲存就蓋掉新的。現在打開編輯時重新讀取。
+- 設定：兩個分頁各自更改播放設定或等化器時，後存的會把另一個分頁的蓋掉，連自存的曲線也不見；現在一起保留。設定頁儲存中，在另一格輸入的內容不再被還原。
+- Bangumi 收藏：儲存失敗時，填好的內容留著，再打開還在；儲存中讀到的舊資料不再蓋過剛存的。
+- 上傳：每個請求斷線都會重試，不只檔案內容；另一個分頁正在上傳的，標成「正在另一個分頁上傳」，不再寫「上傳中斷」。
+- 匯入預覽：分析中有一次讀取失敗，就一直轉圈；連續做兩個修改，畫面可能停在前一個的結果；曲序填「9/12」會被默默忽略，現在會說明哪一列不對。
+- 換頁與返回：慢回答的歌手頁不再把人從別頁拉走；從對話框或播放頁按連結後，返回一次就到。
+- 清單：幾千張專輯、幾千首歌分批畫出來，打開不再停頓，返回時停在原位。
+- 收藏清單第一次讀取失敗後會再試，愛心不再整個工作階段都空著。
+- 拖曳歌曲時按 Escape 只取消拖曳，不再關掉整個播放頁。
+- 鍵盤與朗讀：上移、下移、移除一首歌後，焦點留在清單裡；經典風格的頁籤與分段鈕，焦點框完整顯示；搜尋結果會朗讀；專輯編輯視窗的每一列有名稱。
+- 測試：`run.mjs` 新增 `edits` 一項（CI 多一個並行工作），另外擴充 `lastWord`、`longLists`、`slowBangumi`、`staleAndRemote`，新增 `lateLinks`、`manyTabs`。
 
 ### 網頁端（2026-10-02，D8）
 

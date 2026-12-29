@@ -10,10 +10,11 @@ import { Cover, Empty, Icon, IconButton, fmtQuality, fmtTime, html, memo } from 
 
 // AlbumGrid shows albums as cards; with sel (useSelection), they can be selected (review #83).
 export function AlbumGrid({ albums, empty = '還沒有專輯。到「任務」上傳音樂或加入下載。', sel }) {
+  const drawn = useParts(albums.length);
   if (!albums.length) return html`<${Empty} icon="album">${empty}<//>`;
   const keys = albums.map((a) => a.id);
   return html`<div class=${'grid' + (sel && sel.on ? ' selecting' : '')}>
-    ${albums.map((a, i) => {
+    ${albums.slice(0, drawn).map((a, i) => {
       const on = sel && sel.has(a.id);
       return html`<a key=${a.id} class=${'card album-card' + (on ? ' selected' : '')} href=${href('album/' + a.id)}
         onClick=${sel && ((e) => sel.click(e, keys, i))} role=${sel && sel.on ? 'checkbox' : undefined} aria-checked=${sel && sel.on ? !!on : undefined}>
@@ -90,6 +91,47 @@ export function useDrawn(n, at = 0) {
     before: first > 0 && html`<div class="actions center"><button class="btn text" onClick=${earlier}>前面還有 ${first} 首</button></div>` };
 }
 
+// useParts is how many of n rows to draw now, of a list drawn whole: one that is long at once (back to
+// the library with many pages loaded) is drawn a part each frame, the page answering meanwhile.
+export function useParts(n) {
+  const drawn = useRef(0), [, next] = useState(0);
+  const to = drawn.current = Math.min(n, drawn.current + 2 * STEP);
+  useEffect(() => {
+    if (to >= n) return;
+    const frame = requestAnimationFrame(() => next((x) => x + 1));
+    return () => cancelAnimationFrame(frame);
+  });
+  return to;
+}
+
+// keeps is an action on a list's row that moves the row (by rows down) or takes it away (0), and with
+// it the button that was pressed, e's: the keyboard then goes on from the same button of the row at
+// that place, not from the top of the page.
+export function keeps(e, by, act) {
+  const button = e.currentTarget, row = button.closest('li'), list = row && row.parentElement;
+  return () => {
+    if (list) {
+      const at = [...list.children].indexOf(row) + by, nth = [...row.querySelectorAll('button')].indexOf(button);
+      const seen = new MutationObserver(() => {
+        off();
+        const on = document.activeElement;
+        if (on && on !== document.body && !on.disabled) return; // it is somewhere already
+        const to = list.children[Math.min(at, list.children.length - 1)];
+        const all = to ? [...to.querySelectorAll('button')] : [];
+        const b = all[nth] && !all[nth].disabled ? all[nth] : all.findLast((x) => !x.disabled);
+        if (b) b.focus();
+      });
+      const late = setTimeout(() => off(), 10_000); // it failed, or changed nothing
+      const off = () => {
+        seen.disconnect();
+        clearTimeout(late);
+      };
+      seen.observe(list, { childList: true });
+    }
+    return act();
+  };
+}
+
 // useReorder drags list rows to a new place: by a row's handle with a mouse, a pen or a finger, or
 // by the row itself with a mouse or a pen (a finger on a row scrolls the list). The rows stay where
 // they are in the page while one is dragged: it follows the pointer and the rows it passes make
@@ -143,7 +185,11 @@ export function useReorder(keys, onReorder, first = 0) {
     });
     const up = mine(() => end(true));
     const cancel = mine(() => end(false));
-    const key = (ev) => ev.key === 'Escape' && end(false);
+    const key = (ev) => {
+      if (ev.key !== 'Escape') return;
+      ev.stopPropagation(); // it ends the drag, not what the list is in (the player's page, a dialog)
+      end(false);
+    };
     const end = (drop) => {
       stop.current = null;
       clearInterval(edge);
@@ -233,7 +279,7 @@ export function TrackList({ items, queue, showNumber, showAlbum, menuExtra, onRe
   useEffect(() => { if (warmKey) warmStarts(items.slice(0, 24)); }, [warmKey]);
   const key = (it, i) => it.key || it.assetId + '-' + i;
   const { drag, start, press, lift } = useReorder(items.map(key), onReorder);
-  const drawn = useDrawn(whole ? 0 : items.length);
+  const drawn = useDrawn(whole ? 0 : items.length), parts = useParts(whole ? items.length : 0);
   const keys = sel ? items.map(selKey) : [];
   const selecting = !!(sel && sel.on);
   // What the rows do, by their place in the list: the same object, so a row is drawn again only when
@@ -246,11 +292,11 @@ export function TrackList({ items, queue, showNumber, showAlbum, menuExtra, onRe
       if (sel && sel.click(e, keys, i)) return;
       queue ? playQueue(queue, Math.max(queue.indexOf(items[i]), 0)) : playQueue(items, i);
     },
-    menu: (e, i) => trackMenu(e, items[i], menuExtra ? menuExtra(items[i], i) : []),
+    menu: (e, i) => trackMenu(e, items[i], menuExtra ? menuExtra(items[i], i, e) : []),
   });
 
   return html`<ol class=${'tracks' + (drag ? ' dragging' : '') + (selecting ? ' selecting' : '')}>
-    ${(whole ? items : items.slice(0, drawn.to)).map((it, i) => html`<li key=${key(it, i)} ...${lift(i)}>
+    ${items.slice(0, whole ? parts : drawn.to).map((it, i) => html`<li key=${key(it, i)} ...${lift(i)}>
       <${TrackRow} it=${it} i=${i} act=${act} selecting=${selecting} selected=${!!(sel && sel.has(keys[i]))} drags=${!!onReorder}
         numbered=${!!showNumber} album=${!!showAlbum} hideArtist=${hideArtist} />
     </li>`)}

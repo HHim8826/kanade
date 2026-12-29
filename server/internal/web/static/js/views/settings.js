@@ -173,10 +173,20 @@ function DriveSync({ first, conf }) {
 }
 
 // useForm keeps a form's values beside the saved ones it started from; changed tells them apart.
+// Saved ones that come in (a save's answer) leave alone what was typed after sends(body), which
+// notes what goes out and returns it.
 function useForm(saved) {
   const [v, setV] = useState(saved);
-  useEffect(() => setV(saved), [JSON.stringify(saved)]);
-  return [v, (patch) => setV((x) => ({ ...x, ...patch })), JSON.stringify(v) !== JSON.stringify(saved)];
+  const was = useRef(saved), sent = useRef({});
+  useEffect(() => {
+    const old = was.current, out = sent.current;
+    was.current = saved;
+    sent.current = {};
+    const typed = (x, k) => k in old && String(x[k]) !== String(old[k]) && !(k in out && String(x[k]) === String(out[k]));
+    setV((x) => Object.fromEntries(Object.entries(saved).map(([k, s]) => [k, typed(x, k) ? x[k] : s])));
+  }, [JSON.stringify(saved)]);
+  const sends = (body) => (sent.current = body);
+  return [v, (patch) => setV((x) => ({ ...x, ...patch })), JSON.stringify(v) !== JSON.stringify(saved), sends];
 }
 
 // saveSection PUTs a settings group and shows the answer (the settings now) in the page.
@@ -196,11 +206,11 @@ const num = (v) => (v === '' ? NaN : Number(v));
 // an inbox folder must go without new files (review #77).
 function DriveTiming({ conf }) {
   const saved = conf.data ? conf.data.drive : null;
-  const [v, set, changed] = useForm(saved || {});
+  const [v, set, changed, sends] = useForm(saved || {});
   if (!saved) return null;
   const ok = num(v.check_minutes) >= 1 && num(v.check_minutes) <= 1440 && num(v.settle_minutes) >= 0 && num(v.settle_minutes) <= 1440;
   const save = () => saveSection(conf, '/settings/drive',
-    { auto_inbox: v.auto_inbox, check_minutes: num(v.check_minutes), settle_minutes: num(v.settle_minutes) }, '已儲存 Drive 同步設定');
+    sends({ auto_inbox: v.auto_inbox, check_minutes: num(v.check_minutes), settle_minutes: num(v.settle_minutes) }), '已儲存 Drive 同步設定');
   return html`<div class="settings-form">
     <${Toggle} label="自動匯入收件匣" sub="關閉後只在按「立即檢查收件匣」時匯入；Drive 變更的同步照常進行。"
       checked=${v.auto_inbox} onChange=${(on) => set({ auto_inbox: on })} />
@@ -217,15 +227,15 @@ function DriveTiming({ conf }) {
 // Downloads: speed limits, how many at once, connections and seeding (review #75).
 function DownloadSettings({ conf }) {
   const saved = conf.data ? conf.data.downloads : null;
-  const [v, set, changed] = useForm(saved || {});
+  const [v, set, changed, sends] = useForm(saved || {});
   if (!saved) return null;
   const n = (k) => num(v[k]);
   const ok = n('down_kib') >= 0 && n('up_kib') >= 0 && n('concurrent') >= 1 && n('concurrent') <= 5 && n('max_peers') >= 1 &&
     n('max_peers') <= 500 && n('seed_ratio') >= 0 && n('seed_hours') >= 0;
-  const save = () => saveSection(conf, '/settings/downloads', {
+  const save = () => saveSection(conf, '/settings/downloads', sends({
     down_kib: n('down_kib'), up_kib: n('up_kib'), concurrent: n('concurrent'), max_peers: n('max_peers'),
     seed: v.seed, seed_ratio: n('seed_ratio'), seed_hours: n('seed_hours'), local_links: !!v.local_links,
-  }, '已儲存下載設定');
+  }), '已儲存下載設定');
   const forever = v.seed && !n('seed_ratio') && !n('seed_hours');
   return html`<${Tip} as="h2" className="section-title" tip="儲存後立即套用到進行中的下載。重新啟動服務後，做種中的下載會繼續做種。">下載<//>
     <div class="card pad settings-form">
@@ -258,14 +268,14 @@ const flagName = { cache_mib: '--cache-mib', staging_mib: '--staging-mib', reser
 function StorageSettings({ conf, status }) {
   const data = conf.data;
   const saved = data ? data.resources.saved : null;
-  const [v, set, changed] = useForm(saved || {});
+  const [v, set, changed, sends] = useForm(saved || {});
   const [busy, setBusy] = useState(false);
   if (!data) return html`<h2 class="section-title">快取與暫存</h2><div class="card pad"><${ErrorBox} error=${conf.error} onRetry=${conf.reload} /></div>`;
   const r = data.resources;
   const n = (k) => num(v[k]);
   const ok = n('cache_mib') >= 64 && n('staging_mib') >= 256 && n('reserve_gib') >= 1;
   const save = () => saveSection(conf, '/settings/resources',
-    { cache_mib: n('cache_mib'), staging_mib: n('staging_mib'), reserve_gib: n('reserve_gib') }, '已儲存快取與暫存設定');
+    sends({ cache_mib: n('cache_mib'), staging_mib: n('staging_mib'), reserve_gib: n('reserve_gib') }), '已儲存快取與暫存設定');
   const trim = async () => {
     setBusy(true);
     try {

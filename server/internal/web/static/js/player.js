@@ -118,18 +118,43 @@ function routed(op, args) {
 }
 export const now = () => clock.get().time;
 
+const OWN = ['volume', 'muted', 'mode']; // each tab's own while it is open; the last one chosen is kept
+const PREF_KEYS = [...OWN, 'autoContinue', 'plain', 'sung', 'sungMaybe', 'sungUnknown', 'preload', 'warm', 'gapless', 'lite', 'liteGrow', 'resume'];
+const prefsNow = () => Object.fromEntries(PREF_KEYS.map((k) => [k, player.get()[k]]));
+let prefs = prefsNow(); // as this tab last read or kept them
+
+// savePrefs keeps what was changed in this tab, and leaves the rest as it is kept: another tab may
+// have changed it since.
 function savePrefs() {
-  const { volume, muted, mode, autoContinue, plain, sung, sungMaybe, sungUnknown, preload, warm: warmOn, gapless, lite, liteGrow, resume } = player.get();
+  const mine = prefsNow();
   try {
-    localStorage.setItem(PREFS, JSON.stringify({ volume, muted, mode, autoContinue, plain, sung, sungMaybe, sungUnknown, preload, warm: warmOn, gapless, lite, liteGrow, resume }));
+    const kept = JSON.parse(localStorage.getItem(PREFS) || '{}') || {};
+    const same = (k) => k in kept && JSON.stringify(mine[k]) === JSON.stringify(prefs[k]);
+    localStorage.setItem(PREFS, JSON.stringify(Object.fromEntries(PREF_KEYS.map((k) => [k, same(k) ? kept[k] : mine[k]]))));
   } catch { /* private mode: the choice lasts for this page */ }
+  prefs = mine;
 }
+
+addEventListener('storage', (e) => { // chosen in another tab: this browser's choice, so this tab's too
+  if (e.key !== PREFS) return;
+  const there = loadPrefs(), was = player.get();
+  const patch = Object.fromEntries(PREF_KEYS.filter((k) => !OWN.includes(k) && JSON.stringify(there[k]) !== JSON.stringify(was[k])).map((k) => [k, there[k]]));
+  if (!Object.keys(patch).length) return;
+  player.set(patch);
+  Object.assign(prefs, patch);
+  applyPrefs(patch);
+});
 
 // setPrefs changes playback preferences (the settings page, the queue's switch). Turning "keep
 // playing" off ends the library songs not reached yet.
 export function setPrefs(patch) {
   player.set(patch);
   savePrefs();
+  applyPrefs(patch);
+}
+
+// applyPrefs does what a change of the preferences asks for at once.
+function applyPrefs(patch) {
   if (patch.lite) askLite();
   const s = player.get();
   if (patch.autoContinue === false && s.radio && !s.radio.chosen) {
@@ -250,6 +275,7 @@ let deferred = null;
 // play starts the element, the sound effects ready first (a play asked for lets the browser start them).
 const play = () => {
   wanted = true;
+  if (!session && current()) begin(current()); // the song that ended, the queue stopped there: played again
   wake();
   unlockSpare();
   if (deferred) {
@@ -310,6 +336,7 @@ export function fromTrack(t) {
 // ---- play history (decision D9) ----
 // Each playback gets its own session; "heard" adds only normal progress, so seeking does not count.
 let session = null;
+const begin = (item, last = null) => { session = { id: uuid(), item, heard: 0, last, played: false }; };
 
 function report(finished = false, keepalive = false) {
   // A song loaded but never played (brought back paused after a reload, say) is no playback: the
@@ -417,7 +444,7 @@ function load(index, autoplay = true, again = false, lazy = false, ready = null)
   tries = 0;
   warm = null;
   // A song loaded ahead starts at its start, heard from there: no update says so first.
-  session = { id: uuid(), item, heard: 0, last: ready ? 0 : null, played: false };
+  begin(item, ready ? 0 : null);
   // A resume point ("continue" on the home page, a bookmark) is for the play it was asked for only;
   // 0 is a place too, the start, which the settings' resuming does not override (review #106).
   pendingSeek = again ? null : item.resumeMs ?? null;
@@ -1461,8 +1488,8 @@ on('play', () => {
   playbackState('playing');
   keep(true);
 });
-on('pause', () => {
-  player.set({ playing: false });
+on('pause', () => { // waiting for nothing any more: an error later is not for a song wanted
+  player.set({ playing: false, buffering: false });
   playbackState('paused');
   if (audio.ended) return; // the song's end: what comes next decides
   report();

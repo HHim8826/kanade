@@ -36,6 +36,7 @@ export const tinted = (t) => t.look !== 'classic' && (t.tint ?? t.look === 'neur
 
 const now = createStore(loadTheme());
 export const useLook = () => useStore(now, (s) => s.look);
+export const useFollowsCover = () => useStore(now, tinted);
 export const followsCover = () => tinted(now.get());
 
 export function setTheme(t) {

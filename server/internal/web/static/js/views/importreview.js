@@ -1,6 +1,7 @@
-import { useEffect, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { get, post } from '../api.js';
 import { go, href } from '../router.js';
+import { numberIn } from './organize.js';
 import { Dialog, Empty, ErrorBox, Icon, IconButton, PageTitle, Spinner, fmtTime, html, openMenu, showDialog, toast } from '../ui.js';
 
 // The import preview (P2-3): how a batch's files will become albums, corrected before anything is
@@ -53,22 +54,28 @@ export function ImportReview({ id }) {
   }, [id]);
   useEffect(() => { // analysis takes a moment: check again until it is done
     if (!p || p.state !== 'analyzing') return;
-    const t = setTimeout(load, 1500);
+    const t = setTimeout(load, error ? 5000 : 1500); // a read that failed, too
     return () => clearTimeout(t);
-  }, [p]);
+  }, [p, error]);
 
-  // op sends one change; the server answers with the whole new preview.
-  const op = async (body) => {
+  // op sends one change; the server answers with the whole new preview. One at a time, in order: the
+  // preview shown is then the one after the last change.
+  const line = useRef({ last: Promise.resolve(), waiting: 0 }).current;
+  const op = (body) => {
+    line.waiting++;
     setBusy(true);
-    try {
-      setP(await post(`/imports/${id}/plan`, body));
-      return true;
-    } catch (e) {
-      toast(e.message, 'error');
-      return false;
-    } finally {
-      setBusy(false);
-    }
+    line.last = line.last.then(async () => {
+      try {
+        setP(await post(`/imports/${id}/plan`, body));
+        return true;
+      } catch (e) {
+        toast(e.message, 'error');
+        return false;
+      } finally {
+        if (!--line.waiting) setBusy(false);
+      }
+    });
+    return line.last;
   };
   const start = async () => {
     setBusy(true);
@@ -231,6 +238,12 @@ function GroupEditor({ g, op, close }) {
   const setRow = (i, k) => (e) => setRows(rows.map((r, j) => (j === i ? { ...r, [k]: e.target.value } : r)));
   const save = async () => {
     if (!f.album.trim()) return toast('專輯名稱不能是空白', 'error');
+    const numbers = [];
+    try {
+      rows.forEach((r, i) => numbers.push({ disc: r.disc !== start[i].disc && numberIn(r.disc, true, i + 1), track: r.track !== start[i].track && numberIn(r.track, false, i + 1) }));
+    } catch (e) {
+      return toast(e.message, 'error');
+    }
     setBusy(true);
     const body = { op: 'group', group: g.key };
     for (const k of ['album', 'album_artist', 'date']) if (f[k] !== init[k]) body[k] = f[k];
@@ -240,8 +253,8 @@ function GroupEditor({ g, op, close }) {
       const r = rows[i], o = start[i], b = { op: 'items', items: [r.id] };
       if (r.title !== o.title) b.title = r.title;
       if (r.artist !== o.artist) b.artist = r.artist;
-      if (r.disc !== o.disc) b.disc = Number(r.disc);
-      if (r.track !== o.track) b.track = Number(r.track);
+      if (r.disc !== o.disc) b.disc = numbers[i].disc;
+      if (r.track !== o.track) b.track = numbers[i].track;
       if (Object.keys(b).length > 2) ok = await op(b);
     }
     setBusy(false);
@@ -261,8 +274,8 @@ function GroupEditor({ g, op, close }) {
     ${g.existing && html`<p class="hint">這組會加入曲庫中的「${g.existing.title}」，專輯名稱以曲庫為準；要用這裡的名稱，請勾選「改為另建一張專輯」。</p>`}
     <h3 class="section-title small">歌曲</h3>
     <div class="entry-rows">
-      <div class="entry-row head"><span>碟</span><span>曲序</span><span>曲名</span><span>歌手</span></div>
-      ${rows.map((r, i) => html`<div class="entry-row" key=${r.id}>
+      <div class="entry-row head" aria-hidden="true"><span>碟</span><span>曲序</span><span>曲名</span><span>歌手</span></div>
+      ${rows.map((r, i) => html`<div class="entry-row" role="group" aria-label=${`第 ${i + 1} 列`} key=${r.id}>
         <input aria-label="碟號" inputmode="numeric" value=${r.disc} onInput=${setRow(i, 'disc')} />
         <input aria-label="曲序" inputmode="numeric" value=${r.track} onInput=${setRow(i, 'track')} />
         <input aria-label="曲名" value=${r.title} onInput=${setRow(i, 'title')} />
@@ -277,12 +290,20 @@ function editItem(it, op) {
 }
 
 function ItemEditor({ it, op, close }) {
-  const [f, setF] = useState({ title: it.plan.title, artist: it.plan.artist, disc: String(it.plan.disc), track: String(it.plan.track), kind: it.plan.kind });
+  const init = { title: it.plan.title, artist: it.plan.artist, disc: String(it.plan.disc), track: String(it.plan.track), kind: it.plan.kind };
+  const [f, setF] = useState(init);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const save = async () => {
+    const body = { op: 'items', items: [it.id], title: f.title, artist: f.artist, kind: f.kind };
+    try {
+      if (f.disc !== init.disc) body.disc = numberIn(f.disc, true);
+      if (f.track !== init.track) body.track = numberIn(f.track, false);
+    } catch (e) {
+      return toast(e.message, 'error');
+    }
     setBusy(true);
-    const ok = await op({ op: 'items', items: [it.id], title: f.title, artist: f.artist, disc: Number(f.disc), track: Number(f.track), kind: f.kind });
+    const ok = await op(body);
     setBusy(false);
     if (ok) close();
   };

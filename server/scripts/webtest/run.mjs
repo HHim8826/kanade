@@ -138,9 +138,9 @@ async function start() {
 // ---- in the browser ----
 
 const errors = [];
-// Answers a test asks for on purpose (a 404, a 409): Chrome says them in the console.
+// Answers a test asks for on purpose (a 404, a 409, a 503, none at all): Chrome says them in the console.
 const expected = [];
-const meant = (m) => /status of 4\d\d/.test(m.text()) && expected.some((re) => re.test(m.location()?.url || ''));
+const meant = (m) => /status of (4\d\d|503)|net::ERR_CONNECTION_RESET/.test(m.text()) && expected.some((re) => re.test(m.location()?.url || ''));
 
 async function open() {
   const browser = await puppeteer.launch({ executablePath: chrome(), headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
@@ -503,6 +503,38 @@ async function lastWord(page, token) {
   expected.length = 0;
   ok(agree(d, false) && d.index === 1, `and none to be had: it stops at the last one there is: ${JSON.stringify(d)} (#328)`);
   await module(page, 'player.js', 'm.setPrefs({ autoContinue: false }); m.resetPlayer()');
+
+  // A song waited for as its stream stands still, paused: an error of the element later is not for a
+  // song wanted, and nothing plays. The song that ended the queue, played again, is a listen too.
+  await start(0);
+  const stalled = await module(page, 'player.js', `const a = [...window.sounds].find((x) => !x.paused && !x.src.startsWith('blob:'));
+    a.dispatchEvent(new Event('waiting'));
+    const before = m.player.get().buffering;
+    m.pause();
+    await new Promise((r) => setTimeout(r, 300));
+    const paused = m.player.get().buffering;
+    a.dispatchEvent(new Event('error'));
+    await new Promise((r) => setTimeout(r, 1200));
+    const s = m.player.get();
+    return { before, paused, playing: s.playing, buffering: s.buffering }`);
+  const e = await state();
+  ok(stalled.before && !stalled.paused && !stalled.playing && !stalled.buffering && agree(e, false), `paused while its stream stands still, an error later plays nothing: ${JSON.stringify({ stalled, e })}`);
+
+  await start(2);
+  await module(page, 'player.js', 'm.seek(m.player.get().duration - 1)');
+  await sleep(2500);
+  const f = await state();
+  const plays = [];
+  const heard = (r) => r.method() === 'POST' && new URL(r.url()).pathname === '/api/v1/plays' && plays.push(JSON.parse(r.postData()));
+  page.on('request', heard);
+  await page.evaluate(() => document.querySelector('.player-bar [aria-label="播放"]')?.click());
+  await sleep(2500);
+  await module(page, 'player.js', 'm.pause()');
+  await sleep(500);
+  page.off('request', heard);
+  ok(agree(f, false) && plays.length >= 2 && new Set(plays.map((p) => p.session)).size === 1 && plays.at(-1).listened_ms > 1000,
+    `the last song played again once it ended is a listen too: ${JSON.stringify(plays.map((p) => [p.position_ms, p.listened_ms]))}`);
+  await module(page, 'player.js', 'm.resetPlayer()');
 }
 
 // A list of 3,000 songs (review #332): the rows near are drawn, a song starting draws only its own
@@ -585,6 +617,44 @@ async function longLists(page, token) {
   await page.setViewport({ width: 1280, height: 900 });
   await module(page, 'player.js', 'm.resetPlayer()');
   await stop();
+
+  // The library's own lists, all their pages loaded: back to one, it is drawn in parts, where it was.
+  const covers = await api('GET', '/albums?limit=5', undefined, token);
+  const lists = { albums: Array.from({ length: 2000 }, (_, i) => ({ ...covers[i % covers.length], id: 5000 + i, title: 'Album ' + (i + 1) })),
+    artists: Array.from({ length: 2000 }, (_, i) => ({ id: 7000 + i, name: 'Artist ' + (i + 1), tracks: 3, kind: 'person' })), tracks: many.slice(0, 2000) };
+  const stop2 = await answers(page, (r) => {
+    const u = new URL(r.url()), list = r.method() === 'GET' && lists[u.pathname.replace('/api/v1/', '')], from = Number(u.searchParams.get('offset')) || 0;
+    return list ? [200, list.slice(from, from + Number(u.searchParams.get('limit')))] : null;
+  });
+  const came = {};
+  for (const [name, one] of [['albums', '.album-card'], ['artists', '.list .row'], ['tracks', '.track']]) {
+    await at(page, 'library/' + name);
+    const n = () => page.evaluate((s) => document.querySelectorAll('main ' + s).length, one);
+    const end = () => page.evaluate(() => { const c = document.getElementById('content'); c.scrollTop = c.scrollHeight; });
+    for (let i = 0; i < 60 && await n() < 2000; i++) {
+      await end();
+      await sleep(150);
+    }
+    await end();
+    await sleep(500);
+    const place = await top();
+    await page.evaluate(() => { location.hash = '#/settings'; });
+    await sleep(800);
+    await page.evaluate((s) => {
+      window.steps = [];
+      new MutationObserver(() => {
+        const k = document.querySelectorAll('main ' + s).length;
+        if (k && k !== window.steps.at(-1)) window.steps.push(k);
+      }).observe(document.body, { subtree: true, childList: true });
+      history.back();
+    }, one);
+    let now = 0;
+    for (let i = 0; i < 80 && ((now = await top()) !== place || await n() < 2000); i++) await sleep(100);
+    const steps = await page.evaluate(() => window.steps);
+    came[name] = { place, back: now, n: await n(), most: Math.max(...steps.map((k, i) => k - (steps[i - 1] || 0))) };
+  }
+  await stop2();
+  ok(Object.values(came).every((c) => c.place > 5000 && c.back === c.place && c.n === 2000 && c.most <= 200), `back to 2,000 of the library, drawn in parts, where they were: ${JSON.stringify(came)}`);
   await at(page, 'library/%');
   ok(await page.evaluate(() => !!document.querySelector('main .page')), 'an address with a lone % opens a page (#334)');
   expected.length = 0;
@@ -600,7 +670,7 @@ async function slowBangumi(page, token) {
   let saved = { type: 2, rate: 0, comment: '', private: false, tags: ['OST'] };
   const now = { ...saved, type: 3, comment: 'said elsewhere' };
   const answer = (collection, stale) => ({ linked: true, username: 'demo', known: true, read_at: Date.now(), stale, collection, subject_tags: ['OST'], my_tags: [], subject });
-  let fresh = 0, plain = 0, refuse = false;
+  let fresh = 0, plain = 0, refuse = false, old = null;
   const puts = [];
   const stop = await answers(page, (r) => {
     const u = new URL(r.url());
@@ -612,8 +682,10 @@ async function slowBangumi(page, token) {
       puts.push(body);
       if (refuse) return [418, { error: 'not now' }, 300];
       saved = { ...now, ...body };
+      setTimeout(() => { old = null; }, 850); // read from then on, it is as saved
       return [200, { collection: saved, read_at: Date.now() }, 900];
     }
+    if (old) return u.searchParams.has('fresh') ? [200, answer(old, false), 1500] : [200, answer(old, true)]; // as before the save
     if (!u.searchParams.has('fresh')) return plain++, [200, answer(saved, true)];
     fresh++;
     return [200, answer(fresh === 1 ? now : saved, false), 2500];
@@ -655,8 +727,35 @@ async function slowBangumi(page, token) {
   await sleep(500);
   const reopened = await form();
   ok(back.includes('★8') && reopened?.rate === 5, `one that failed: as before on the page, and opens again as filled in: ${back}, ${JSON.stringify(reopened)}`);
-  await page.keyboard.press('Escape');
-  await sleep(2500); // asked again after the failure
+  // Failed again, and opened by the button of the page, the toast long gone; let go of, it opens as it is.
+  await sleep(2600); // asked again after the failure
+  await press('儲存到 Bangumi');
+  await sleep(9000);
+  const openForm = async () => {
+    await page.evaluate(() => document.querySelector('.work-chip + button').click());
+    await sleep(400);
+    return form();
+  };
+  const toastLeft = await page.evaluate(() => [...document.querySelectorAll('.toast button')].some((b) => b.textContent.includes('重新開啟')));
+  const unsaved = await openForm();
+  await press('取消');
+  await sleep(300);
+  const letGo = await openForm();
+  ok(!toastLeft && unsaved?.rate === 5 && unsaved.note.includes('沒能儲存') && letGo?.rate === 8 && !letGo.note.includes('沒能儲存'),
+    `and later, from the page's button, until let go of: ${JSON.stringify({ toastLeft, unsaved, letGo })}`);
+  // The page left and come back to while a change is being saved: what is read then may be from before
+  // it, and does not take its place.
+  refuse = false;
+  await press('9 分');
+  await sleep(2600);
+  old = { ...saved };
+  await press('儲存到 Bangumi');
+  await sleep(200);
+  await page.evaluate(() => { location.hash = '#/settings'; });
+  await sleep(200);
+  await page.goBack();
+  await sleep(5000);
+  ok((await chip()).includes('★9'), `read while it was being saved, it stays as saved: ${await chip()}`);
   await stop();
   expected.length = 0;
   await at(page, '');
@@ -815,6 +914,134 @@ async function lateAnswers(page, token) {
   ok(picked === 1 && !(await page.$('.player-bar:not(.elsewhere)')), 'picked while stopped and cleared: dropped (#297)');
 }
 
+// Links on a slow network, and going back: the artist of a song, answered once the user went on to
+// another page or is filling a dialog in, leads nowhere; from now playing, one step back is the page
+// under it; the favourites not answered are asked for again; and a playlist is deleted once.
+async function lateLinks(page, token) {
+  const albums = await api('GET', '/albums?limit=10', undefined, token);
+  const [one, two] = ['Quiet Rooms', 'Harbor Lights'].map((t) => albums.find((a) => a.title === t));
+  const press = (sel, text) => page.evaluate((s, t) => {
+    const e = [...document.querySelectorAll(s)].find((x) => x.textContent.includes(t) || x.getAttribute('aria-label') === t);
+    if (!e) throw new Error(`no ${s} "${t}"`);
+    e.click();
+  }, sel, text);
+  const hash = () => page.evaluate(() => location.hash);
+  const said = () => page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' '));
+  const artist = async () => {
+    await press('main .row-more', '更多');
+    await sleep(300);
+    await press('.menu [role=menuitem]', '前往歌手');
+    await sleep(900);
+  };
+  const track = (r) => r.method() === 'GET' && /\/api\/v1\/tracks\/\d+$/.test(r.url());
+  await at(page, 'album/' + one.id);
+  let letGo = await holding(page, track);
+  await artist();
+  const waiting = await said();
+  await page.evaluate((id) => { location.hash = '#/album/' + id; }, two.id);
+  await sleep(500);
+  const held = await letGo();
+  await sleep(700);
+  const page1 = await hash();
+  letGo = await holding(page, track);
+  await artist();
+  await press('main .row-more', '更多');
+  await sleep(300);
+  await press('.menu [role=menuitem]', '加入歌單');
+  await sleep(600);
+  await page.type('[role=dialog] input', 'Evening walk');
+  await letGo();
+  await sleep(700);
+  const typed = await page.evaluate(() => document.querySelector('[role=dialog] input')?.value);
+  await page.keyboard.press('Escape');
+  await sleep(400);
+  await artist();
+  const led = (await hash()).startsWith('#/artist/') || !!(await page.$('.menu')); // or which of them, when it has several
+  ok(led && held === 1 && waiting.includes('正在讀取歌手') && page1 === '#/album/' + two.id && typed === 'Evening walk',
+    `the artist answered once the user went on leads nowhere: ${JSON.stringify({ held, waiting, page1, typed, led })}`);
+
+  await at(page, 'album/' + one.id);
+  await press('.album-info .actions button', '播放');
+  await sleep(800);
+  await page.evaluate(() => { location.hash = '#/settings'; });
+  await sleep(500);
+  await page.click('.player-bar .now');
+  await sleep(700);
+  await page.evaluate(() => document.querySelector('.np-info a.link').click());
+  await sleep(700);
+  const there = { at: await hash(), open: await page.evaluate(() => !!document.querySelector('.now-playing:not(.leaving *)')) };
+  await page.goBack();
+  await sleep(500);
+  const back = await hash();
+  await page.goForward();
+  await sleep(500);
+  const forward = await hash();
+  await module(page, 'player.js', 'm.resetPlayer()');
+  ok(there.at === '#/album/' + one.id && !there.open && back === '#/settings' && forward === there.at, `a link of now playing, and one step back: ${JSON.stringify({ there, back, forward })}`);
+
+  await api('PUT', '/favorites/tracks/' + (await api('GET', '/albums/' + one.id, undefined, token)).entries[0].track_id, undefined, token);
+  expected.push(/\/favorites\/ids$/);
+  let asked = 0;
+  const stop = await answers(page, (r) => (r.url().endsWith('/favorites/ids') && !asked++ ? [418, { error: 'not now' }] : null));
+  await at(page, 'album/' + one.id);
+  const hearts = () => page.evaluate(() => document.querySelectorAll('.fav-mark').length);
+  const none = await hearts();
+  await sleep(2000);
+  const some = await hearts();
+  await stop();
+  expected.length = 0;
+  await api('DELETE', '/favorites/tracks/' + (await api('GET', '/albums/' + one.id, undefined, token)).entries[0].track_id, undefined, token);
+  ok(none === 0 && some === 1 && asked === 2, `the favourites not answered are asked for again: ${none}, then ${some}`);
+
+  const list = await api('POST', '/playlists', { name: 'Evening walk' }, token);
+  await at(page, 'playlist/' + list.id);
+  await press('.album-head [aria-label]', '更多');
+  await sleep(300);
+  await press('.menu [role=menuitem]', '刪除歌單');
+  await sleep(400);
+  letGo = await holding(page, (r) => r.method() === 'DELETE');
+  const del = () => page.evaluate(() => {
+    const b = document.querySelector('[role=dialog] .btn.danger');
+    b.click();
+    return b.disabled;
+  });
+  await del();
+  await sleep(300);
+  const off = await del();
+  await sleep(200);
+  const n = await letGo();
+  await sleep(700);
+  const last = await said();
+  ok(off && n === 1 && last.includes('已刪除「Evening walk」') && !last.includes('不在了') && (await hash()) === '#/me/playlists', `a playlist deleted by two presses, once: ${JSON.stringify({ off, n, last })}`);
+}
+
+// A browser with more tabs than connections (HTTP/1.1: six a site): each still opens its page.
+async function manyTabs(browser) {
+  const tabs = [];
+  const shown = [];
+  for (let i = 0; i < 8; i++) {
+    const p = await browser.newPage();
+    tabs.push(p);
+    await p.bringToFront();
+    p.goto(base + '/app/#/library/albums').catch(() => {});
+    const by = Date.now() + 15000;
+    let there = false;
+    while (!there && Date.now() < by) {
+      await sleep(300);
+      there = await Promise.race([p.evaluate(() => !!document.querySelector('main .album-card')).catch(() => false), sleep(1000).then(() => false)]);
+    }
+    shown.push(there);
+    if (!there) break;
+    await sleep(1000);
+  }
+  await tabs[0].bringToFront();
+  await sleep(5000);
+  const again = await module(tabs[0], 'remote.js', 'return m.devices.get().connected').catch(() => null);
+  const kept = await Promise.all(tabs.map((p) => Promise.race([module(p, 'remote.js', 'return m.devices.get().connected').catch(() => null), sleep(2000).then(() => null)])));
+  for (const p of tabs) await p.close();
+  ok(shown.length === 8 && shown.every(Boolean) && again === true && kept.filter(Boolean).length <= 4, `eight tabs each open their page: ${JSON.stringify({ shown, again, kept })}`);
+}
+
 // Pages left open on what changed since, and answers slower than asked for (reviews #303, #305,
 // #309, #312): a dialog left open on an RSS source deleted since, and one added, deletes nothing; on
 // an album whose songs changed since, removes nothing; the vocals settings asked every 3 seconds and
@@ -935,6 +1162,28 @@ async function staleAndRemote(page, token, browser) {
     `an album picked by a device controlled, paused meanwhile: queued there, not played: ${JSON.stringify({ playingB, kept })} (#312)`);
   ok(ended.paused && ended.picked === 1 && ended.b.play && !ended.b.pause && !ended.aPlaying,
     `and the control ended meanwhile: nothing plays, there or here: ${JSON.stringify(ended)} (#312)`);
+
+  // Paused there, which this page has not heard of yet (its stream held up): its button still says
+  // pause, and pressing it does not have B play.
+  await b.evaluate(`${mod(b, 'player.js')}.then((P) => P.resume())`);
+  await page.evaluate(`(async () => {
+    const R = await ${mod(page, 'remote.js')};
+    R.controlDevice(R.devices.get().list.find((d) => d.player === '${bTab}'));
+  })()`);
+  await sleep(1500);
+  const shows = (await bar(page)).pause;
+  await page.evaluate(`${mod(page, 'remote.js')}.then((R) => { // as last heard, whatever comes
+    const was = R.devices.get().list;
+    window.unhear = R.devices.subscribe((s) => { if (s.list !== was) R.devices.set({ list: was }); });
+  })`);
+  await b.evaluate(`${mod(b, 'player.js')}.then((P) => P.pause())`);
+  await sleep(1000);
+  const stillShows = (await bar(page)).pause;
+  await page.evaluate(() => document.querySelector('.player-bar [aria-label="暫停"]').click());
+  await sleep(1500);
+  const bAfter = await bar(b);
+  await page.evaluate(`window.unhear(); ${mod(page, 'remote.js')}.then((R) => R.endControl())`);
+  ok(shows && stillShows && bAfter.play && !bAfter.pause, `pause pressed for a device paused there meanwhile leaves it paused: ${JSON.stringify({ shows, stillShows, bAfter })}`);
 
   // #320: albums selected here to be played on B, still being read while C is controlled instead, are
   // not played on C, which is paused; nor added to its queue. Paused there while they are read, they are
@@ -2148,6 +2397,280 @@ const routes = ['@np', '', 'library/albums', 'library/artists', 'library/tracks'
   'me/playlists', 'me/stats', 'me/history', 'settings', 'settings?s=playback', 'settings?s=storage', 'settings?s=look', 'feeds', 'works', 'edits',
   'organize', 'tasks']; // the player first: the history and the statistics have its song
 
+// Edits, uploads and lists, each where something came in between: another device or tab changed it,
+// an answer was late or lost, or the keyboard is what is used.
+async function edits(page, token, browser) {
+  const press = (sel, text, nth = 0) => page.evaluate((s, t, n) => {
+    const e = [...document.querySelectorAll(s)].filter((x) => x.textContent.trim().includes(t) || (x.getAttribute('aria-label') || '').includes(t))[n];
+    if (!e) throw new Error(`no ${s} "${t}"`);
+    e.focus();
+    e.click();
+  }, sel, text, nth);
+  const said = () => page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' '));
+  const focus = () => page.evaluate(() => {
+    const a = document.activeElement, li = a.closest('li');
+    return li ? `${[...li.parentElement.children].indexOf(li)} ${a.getAttribute('aria-label') || ''}` : a.tagName;
+  });
+  const quiet = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
+  const { entries } = await api('GET', '/albums/' + quiet.id, undefined, token);
+  const words = `/tracks/${entries[0].track_id}/lyrics`;
+
+  // Lyrics changed on another device since this page read them: the editor opens with those.
+  await at(page, 'album/' + quiet.id);
+  await page.click('main .track-main');
+  await sleep(900);
+  await module(page, 'player.js', 'm.pause(); m.player.set({ nowPlayingOpen: true })');
+  await sleep(600);
+  await press('.np-panel .tabs button', '歌詞');
+  await sleep(800);
+  await api('PUT', words, { text: 'Written elsewhere' }, token);
+  const before = await page.evaluate(() => document.querySelector('.now-playing').textContent.includes('Light through paper'));
+  await press('.now-playing button', '編輯');
+  await sleep(900);
+  const typed = await page.evaluate(() => document.querySelector('[role=dialog] textarea')?.value);
+  await page.keyboard.press('Escape');
+  await sleep(500);
+  const after = await page.evaluate(() => document.querySelector('.now-playing').textContent.includes('Written elsewhere'));
+  ok(before && typed === 'Written elsewhere' && after, `lyrics changed elsewhere are the ones to edit: ${JSON.stringify({ before, typed, after })}`);
+
+  // The queue from the keyboard, and Escape while a song of it is dragged.
+  await module(page, 'player.js', `const q = m.player.get().queue[0]; m.playQueue([0, 1, 2, 3].map((n) => ({ ...q, qid: undefined, title: 'Song ' + n })), 0); m.pause();`);
+  await press('.np-panel .tabs button', '佇列');
+  await sleep(600);
+  const queue = () => page.evaluate(() => [...document.querySelectorAll('.queue-list .title')].map((t) => t.textContent.trim().replace('Song ', '')).join(''));
+  const steps = [];
+  for (const [open, item] of [[0, '下移'], [2, '上移'], [1, '從佇列移除'], [2, '從佇列移除']]) {
+    await press('.queue-list .row-more', '佇列選項', open);
+    await sleep(250);
+    await press('.menu [role=menuitem]', item);
+    await sleep(400);
+    steps.push(`${await queue()}@${await focus()}`);
+  }
+  await press('.queue-list .row-more', '從佇列移除', 0);
+  await sleep(400);
+  steps.push(`${await queue()}@${await focus()}`);
+  ok(/^1023@1 .*佇列選項,1203@1 .*佇列選項,103@1 .*佇列選項,10@1 .*佇列選項,0@0 從佇列移除/.test(steps.join(',')), `the keyboard stays in the queue where a song was moved or removed: ${steps.join(', ')}`);
+  await module(page, 'player.js', `const q = m.player.get().queue[0]; m.playQueue([0, 1, 2, 3].map((n) => ({ ...q, qid: undefined, title: 'Song ' + n })), 0); m.pause();`);
+  await sleep(500);
+  const handle = async (i) => {
+    const h = (await page.$$('.queue-list .drag-handle'))[i];
+    await h.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    const b = await h.boundingBox();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  await handle(1);
+  const [x, y] = await handle(1);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 90, { steps: 6 });
+  const dragged = await page.evaluate(() => !!document.querySelector('.queue-list.dragging'));
+  await page.keyboard.press('Escape');
+  await sleep(200);
+  await page.mouse.up();
+  const open1 = await module(page, 'player.js', 'return m.player.get().nowPlayingOpen'), order = await queue();
+  await page.keyboard.press('Escape');
+  await sleep(300);
+  const open2 = await module(page, 'player.js', 'return m.player.get().nowPlayingOpen');
+  ok(dragged && open1 && order === '0123' && !open2, `Escape ends a drag, the next one closes the page: ${JSON.stringify({ dragged, open1, order, open2 })}`);
+  await module(page, 'player.js', 'm.resetPlayer()');
+
+  const list = await api('POST', '/playlists', { name: 'Evening walk' }, token);
+  await api('POST', `/playlists/${list.id}/items`, { items: [0, 1, 0].map((n) => ({ track_id: entries[n].track_id })) }, token);
+  await at(page, 'playlist/' + list.id);
+  const moved = [];
+  for (const [open, item] of [[0, '下移'], [1, '從歌單移除']]) {
+    await press('main .row-more', '更多', open);
+    await sleep(250);
+    await press('.menu [role=menuitem]', item);
+    await sleep(1000);
+    moved.push(await focus());
+  }
+  const rows = (await page.$$('main .tracks li')).length;
+  ok(moved.join(',') === '1 更多,1 更多' && rows === 2, `and in a playlist: ${moved.join(', ')}, ${rows} left`);
+  await api('DELETE', '/playlists/' + list.id, undefined, token);
+
+  // Two tabs: a change made in one is not undone by one made in the other.
+  const two = await browser.newPage();
+  await at(page, 'settings?s=playback');
+  await two.goto(base + '/app/#/settings?s=playback');
+  await two.waitForSelector('main .page > *');
+  await sleep(800);
+  await module(two, 'player.js', 'm.setPrefs({ autoContinue: true, sung: true })');
+  await module(two, 'effects.js', "m.setEffects({ customs: { 'My speakers': [3, 2, 1, 0, 0, 0, 0, 1, 2, 3] } })");
+  await sleep(300);
+  const heard = await page.evaluate(() => [...document.querySelectorAll('label.toggle-row')].find((l) => l.textContent.includes('全曲庫隨機播放只放有人聲的歌')).querySelector('input').checked);
+  await module(page, 'player.js', 'm.setVolume(0.55)');
+  await module(page, 'effects.js', "m.setEffects({ target: 'x' })");
+  const kept = await page.evaluate(() => [JSON.parse(localStorage.getItem('kanade.player')), Object.keys(JSON.parse(localStorage.getItem('kanade.effects')).customs)]);
+  const others = await module(two, 'player.js', 'return m.player.get().volume');
+  ok(heard && kept[0].autoContinue && kept[0].sung && kept[0].volume === 0.55 && kept[1].join() === 'My speakers' && others !== 0.55,
+    `two tabs' settings are kept together: ${JSON.stringify({ heard, kept, others })}`);
+  await page.evaluate(() => ['kanade.player', 'kanade.effects'].forEach((k) => localStorage.removeItem(k)));
+
+  await page.bringToFront();
+
+  // Typed into a form while its other field is being saved.
+  await at(page, 'settings?s=service');
+  const field = async (label, v) => {
+    const el = (await page.evaluateHandle((t) => [...document.querySelectorAll('main label.num-field')].find((l) => l.textContent.includes(t)).querySelector('input'), label)).asElement();
+    if (v) {
+      await el.click({ clickCount: 3 });
+      await el.type(v);
+    }
+    return el.evaluate((e) => e.value);
+  };
+  const letSave = await holding(page, (r) => r.method() === 'PUT' && r.url().includes('/settings/resources'));
+  await field('播放快取上限', '2111');
+  await page.evaluate(() => {
+    const card = [...document.querySelectorAll('main .card')].find((c) => c.textContent.includes('播放快取上限'));
+    [...card.querySelectorAll('button')].find((b) => b.textContent.trim() === '儲存').click();
+  });
+  await sleep(200);
+  await field('暫存空間上限', '9000');
+  await letSave();
+  await sleep(600);
+  const form = [await field('播放快取上限'), await field('暫存空間上限')];
+  ok(form.join() === '2111,9000', `what is typed while a form is saved stays: ${form}`);
+
+  // An upload whose answers are lost: the file's, then the import's. And the same upload seen from
+  // another tab while it is under way.
+  expected.push(/\/api\/v1\/uploads$/, /\/api\/v1\/imports$/, /\/api\/v1\/imports\/\d+\/preview$/);
+  const lose = async (take) => { // the server does it; the page is not told
+    let n = 0;
+    const on = async (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (!take(r)) return void r.continue();
+      n++;
+      await fetch(r.url(), { method: r.method(), headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: r.postData() }).then((a) => a.text());
+      r.abort('connectionreset');
+    };
+    await page.setRequestInterception(true);
+    page.on('request', on);
+    return async () => {
+      page.off('request', on);
+      await page.setRequestInterception(false);
+      return n;
+    };
+  };
+  const files = ['Slow Rain', 'Long Hall'].map((title, i) => {
+    const f = path.join(tmp, title + '.flac');
+    run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', `sine=frequency=${810 + 30 * i}:duration=2`, '-metadata', 'title=' + title, '-metadata', 'artist=Nao Ito', '-metadata', 'album=Rainy Days', '-metadata', `track=${i + 1}`, f]);
+    return f;
+  });
+  await at(page, 'upload');
+  await (await page.$('main input[type=file]')).uploadFile(...files);
+  await sleep(400);
+  const letSend = await holding(page, (r) => r.method() === 'PUT' && r.url().includes('/uploads/'));
+  await press('main button', '開始上傳');
+  await sleep(500);
+  await two.bringToFront();
+  await two.goto(base + '/app/#/upload');
+  await two.reload();
+  await sleep(1500);
+  const seen = await two.evaluate(() => [...document.querySelectorAll('main .items li')].map((li) => li.textContent).join('|'));
+  await two.close();
+  await page.bringToFront();
+  const lost = { file: 0, batch: 0 };
+  await letSend();
+  const found = await lose((r) => r.method() === 'POST' && ((/\/uploads$/.test(r.url()) && !lost.file++) || (/\/imports$/.test(r.url()) && !lost.batch++)));
+  await page.waitForFunction(() => /^#\/import\/\d+$/.test(location.hash), { timeout: 20000 }).catch(() => {});
+  const nLost = await found();
+  const batch = Number((await page.evaluate(() => location.hash)).match(/^#\/import\/(\d+)$/)?.[1] || 0);
+  const batches = (await api('GET', '/tasks', undefined, token)).imports.filter((b) => b.state === 'review' || b.state === 'analyzing');
+  ok(seen.includes('正在另一個分頁上傳') && !seen.includes('取消上傳') && nLost === 2 && lost.batch === 2 && batch > 0 && batches.length === 1,
+    `an upload whose answers are lost goes on, once: ${JSON.stringify({ seen, nLost, lost, batch, batches: batches.length, said: await said() })}`);
+
+  // The import's preview: a read that fails while it is analyzed, numbers that are none, and two
+  // changes made one right after the other.
+  let reads = 0;
+  const failing = await answers(page, (r) => {
+    if (!r.url().endsWith('/preview')) return undefined;
+    reads++;
+    if (reads === 1) return [200, { id: batch, state: 'analyzing', kind: 'upload', groups: [], standalone: [], other: [] }];
+    return reads === 2 ? [503, { error: 'not now' }] : undefined;
+  });
+  expected.push(/\/preview$/);
+  await at(page, 'import/' + batch);
+  await page.waitForSelector('.import-group', { timeout: 12000 }).catch(() => {});
+  await failing();
+  const groups = (await page.$$('.import-group')).length;
+  ok(groups === 1 && reads >= 3, `a preview goes on after a read that failed: ${groups} group, ${reads} reads`);
+  await press('.import-group .group-head button', '');
+  await sleep(300);
+  await press('.menu [role=menuitem]', '編輯');
+  await sleep(400);
+  const cell = (await page.$$('[role=dialog] input[aria-label=曲序]'))[1];
+  await cell.click({ clickCount: 3 });
+  await cell.type('9/12');
+  await press('[role=dialog] button', '套用');
+  await sleep(500);
+  const bad = { open: !!(await page.$('[role=dialog]')), said: await said() };
+  await cell.click({ clickCount: 3 });
+  await cell.type('9');
+  await press('[role=dialog] button', '套用');
+  await sleep(800);
+  const plan = await api('GET', `/imports/${batch}/preview`, undefined, token);
+  const numbers = plan.groups[0].items.map((i) => i.plan.track).join();
+  ok(bad.open && bad.said.includes('第 2 列的曲序不是有效的數字') && numbers === '2,9' && !(await page.$('[role=dialog]')), `"9/12" is no track number: ${JSON.stringify({ bad, numbers })}`);
+  let nth = 0;
+  const late = await answers(page, (r) => (r.url().endsWith('/plan') && !nth++ ? [0, null, 900] : undefined));
+  await page.evaluate(() => { // both menus' choices, before the first is answered
+    window.menus = [...document.querySelectorAll('.import-group .items button, .import-group .tracks button, .import-group li button')].filter((b) => b.getAttribute('aria-label') === '更多' || b.classList.contains('row-more'));
+  });
+  const out = () => page.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent.includes('不匯入')).click());
+  for (const i of [0, 1]) {
+    await page.evaluate((n) => window.menus[n].click(), i);
+    await sleep(200);
+    await out();
+  }
+  await sleep(2500);
+  await late();
+  const start2 = await page.evaluate(() => [...document.querySelectorAll('main button')].find((b) => b.textContent.includes('開始匯入')).textContent.trim());
+  const there = await api('GET', `/imports/${batch}/preview`, undefined, token);
+  ok(start2 === '開始匯入 0 首' && !there.groups.length, `two changes at once: "${start2}", ${there.groups.length} groups on the server`);
+  await api('POST', `/imports/${batch}/cancel`, undefined, token);
+
+  // The focus ring inside what clips it, the album's editor for a screen reader, and what a search
+  // found said to one.
+  const clipped = [], bad2 = [];
+  for (const style of ['classic', 'material', 'neural']) {
+    await look(page, 'violet', 'light', style);
+    for (const [route, sel] of [['library/albums', '.tabs'], ['splits', '.seg']]) {
+      await at(page, route);
+      await page.focus(`main ${sel} :is(a, button)`);
+      await page.keyboard.press('Tab'); // a key: the ring shows
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Tab');
+      await page.keyboard.up('Shift');
+      const ring = await page.evaluate((s) => {
+        const a = document.activeElement, box = a.closest(s), c = getComputedStyle(a), out = parseFloat(c.outlineOffset) + parseFloat(c.outlineWidth);
+        if (!box) return 'not in it: ' + a.outerHTML.slice(0, 80);
+        const r = a.getBoundingClientRect(), b = box.getBoundingClientRect();
+        if (c.outlineStyle !== 'none' && getComputedStyle(box).overflow === 'visible') return '';
+        return c.outlineStyle !== 'none' && r.top - out >= b.top - 0.5 && r.bottom + out <= b.bottom + 0.5 && r.left - out >= b.left - 0.5 ? '' : JSON.stringify({ out, style: c.outlineStyle, r, b });
+      }, sel);
+      if (ring) clipped.push(`${style} ${sel} ${ring}`);
+    }
+    await at(page, 'album/' + quiet.id);
+    await press('.album-info .actions button', '更多');
+    await sleep(300);
+    await press('.menu [role=menuitem]', '編輯專輯資訊');
+    await sleep(500);
+    await page.evaluate(axeSrc);
+    bad2.push(...await page.evaluate(async () => (await axe.run('[role=dialog]', { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } })).violations.map((v) => v.id + ' ' + v.nodes[0].target.join(' '))));
+    await page.keyboard.press('Escape');
+    await sleep(300);
+  }
+  ok(!clipped.length, `the focus ring is whole on tabs and choices: ${clipped.join('; ')}`);
+  ok(!bad2.length, `the album's editor passes axe-core: ${bad2.join('; ')}`);
+  await look(page, 'violet', 'light');
+  await at(page, 'search');
+  await page.type('main input[type=search]', 'Paper');
+  await sleep(1200);
+  const found2 = await page.evaluate(() => document.querySelector('.search-page [role=status]').textContent);
+  ok(/^找到歌曲 1 筆/.test(found2), `what a search found is said: ${found2}`);
+}
+
 async function accessibility(page, token, style = 'classic') {
   await divide(token);
   const firstAlbum = (await api('GET', '/albums?limit=10', undefined, token)).find((a) => a.title === 'Quiet Rooms');
@@ -2208,12 +2731,15 @@ const parts = {
     await divide(token);
     await second(page, token);
     await leftAndLate(page, token);
+    await lateLinks(page, token);
   },
-  lists: async ({ page }, token) => {
+  lists: async ({ page, browser }, token) => {
     await lastWord(page, token);
     await longLists(page, token);
     await slowBangumi(page, token);
+    await manyTabs(browser);
   },
+  edits: ({ page, browser }, token) => edits(page, token, browser),
   'still-wide': ({ page }, token) => still(page, token, 1280),
   'still-narrow': ({ page }, token) => still(page, token, 400),
   'still-material': ({ page }, token) => still(page, token, 400, 'material'),

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from '../vendor/hooks.mo
 import { coverURL } from './api.js';
 import { player } from './player.js';
 import { useStore } from './store.js';
-import { followsCover } from './theme.js';
+import { followsCover, useFollowsCover } from './theme.js';
 
 // A cover's own colours (D16), as Material's dynamic colour takes them. Read here, in the browser,
 // from the smallest picture of it, two of them, each for a use of its own: the hue most of it has,
@@ -113,9 +113,10 @@ const tinted = (t) => (t ? { class: ' tint', style: Object.fromEntries(KEYS.map(
 
 // The page itself has the colours of the song this tab has, where the look takes them (data-tint);
 // under now playing, that screen's, for the menus and dialogs opened from it are drawn outside it.
+// Where nothing takes them they are not written: that has the browser style the whole page again.
 let app = {}, over = null;
 function paint() {
-  const d = document.documentElement, t = over || app;
+  const d = document.documentElement, t = over || (followsCover() ? app : {});
   d.classList.toggle('tint', '--h' in t);
   for (const n of KEYS) '--h' in t ? d.style.setProperty('--' + n, t['--' + n]) : d.style.removeProperty('--' + n);
   d.toggleAttribute('data-tint', !!over || followsCover());
@@ -138,7 +139,7 @@ export function useScreenTint(t) {
 // useAppTint follows the song. The last colours are kept in this browser, so a reload has them at once.
 export function useAppTint() {
   const id = useStore(player, (s) => (s.queue[s.index] || {}).coverId);
-  const t = useTint(id).style;
+  const t = useTint(id).style, follows = useFollowsCover();
   useLayoutEffect(() => {
     app = id ? t : {};
     paint();
@@ -146,6 +147,6 @@ export function useAppTint() {
       const own = id && known.get(id);
       if (own && !(own instanceof Promise)) localStorage.setItem(LAST, JSON.stringify({ id, ...own }));
     } catch { /* not kept */ }
-  }, [id, keyOf(t)]);
+  }, [id, keyOf(t), follows]);
   useLayoutEffect(() => () => { app = {}; paint(); }, []);
 }

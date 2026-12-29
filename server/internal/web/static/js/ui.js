@@ -456,7 +456,7 @@ export function Boundary({ children }) {
 
 export const toasts = createStore({ list: [] });
 let toastSeq = 0;
-const dropToast = (id) => toasts.set((s) => ({ list: s.list.filter((t) => t.id !== id) }));
+export const dropToast = (id) => toasts.set((s) => ({ list: s.list.filter((t) => t.id !== id) }));
 
 // toast shows a message; action { label, onClick } adds a button (for example "undo") and keeps
 // the toast up longer.
@@ -606,9 +606,16 @@ function inertUnderTop() {
   }
 }
 
+// staying is called where something slow is asked for that leads to a page or opens something: what it
+// returns says, once the answer is there, whether the user is still there, nothing opened since.
+export function staying() {
+  const page = location.hash, open = new Set(layers);
+  return () => location.hash === page && layers.every((l) => open.has(l));
+}
+
 addEventListener('popstate', () => {
   const top = layers[layers.length - 1];
-  if (!top) return;
+  if (!top || !history.state) return; // none: another page, which closes them all (hashchange)
   if (menus.get().menu) { // a menu over it closes first
     closeMenu(true);
     pushLayer();

@@ -2,7 +2,7 @@ import { useState } from '../../vendor/hooks.module.js';
 import { api, get } from '../api.js';
 import { trashName } from '../places.js';
 import { Dialog, ErrorBox, Icon, IconButton, Spinner, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
-import { DragHandle, useReorder } from './common.js';
+import { DragHandle, keeps, useReorder } from './common.js';
 import { PictureViewer } from './coverview.js';
 import { changed, done, useLibRev, useRunner } from './organize.js';
 
@@ -186,8 +186,8 @@ function Arrange({ album, images, close }) {
           ${discs.map((d) => html`<option key=${d} value=${d}>${d ? discName(album, d) : '整張專輯'}</option>`)}
         </select>`}
         <span class="pic-arrange-moves">
-          <${IconButton} icon="up" label="上移" disabled=${i === 0 || rows[i - 1].disc !== r.disc} onClick=${() => move(i, i - 1)} />
-          <${IconButton} icon="down" label="下移" disabled=${i === rows.length - 1 || rows[i + 1].disc !== r.disc} onClick=${() => move(i, i + 1)} />
+          <${IconButton} icon="up" label="上移" disabled=${i === 0 || rows[i - 1].disc !== r.disc} onClick=${(e) => keeps(e, -1, () => move(i, i - 1))()} />
+          <${IconButton} icon="down" label="下移" disabled=${i === rows.length - 1 || rows[i + 1].disc !== r.disc} onClick=${(e) => keeps(e, 1, () => move(i, i + 1))()} />
         </span>
       </div>
     </li>`)}</ol>

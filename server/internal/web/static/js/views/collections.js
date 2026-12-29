@@ -4,10 +4,10 @@ import { addToPlaylist } from '../actions.js';
 import { enqueue, fromTrack, playNext, playQueue, shuffled } from '../player.js';
 import { go, href } from '../router.js';
 import { Cover, Dialog, Empty, ErrorBox, Icon, IconButton, Spinner, fmtTime, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
-import { AlbumGrid, TrackList, playInAlbum } from './common.js';
+import { AlbumGrid, TrackList, keeps, playInAlbum } from './common.js';
 import { AlbumActions, SongActions } from './batch.js';
 import { SelectBar, SelectToggle, useSelection } from '../selection.js';
-import { GONE, gone, useLibRev } from './organize.js';
+import { GONE, confirmDialog, gone, useLibRev } from './organize.js';
 import { SmartActions, describe, editSmart, newSmart, saveAsPlain, useRuleNames } from './smart.js';
 
 // Playlists, favorites and play history (P2-1).
@@ -76,6 +76,15 @@ export function FavoritesTab({ data }) {
     <${SelectBar} sel=${songs} noun="首" loaded=${items.map((it) => it.trackId)} items=${items}><${SongActions} sel=${songs} /><//>`;
 }
 
+const deletePlaylist = (p, title, children) => confirmDialog({
+  title, children, action: '刪除', danger: true,
+  onConfirm: async () => {
+    const r = await api('DELETE', '/playlists/' + p.id).catch(gone);
+    toast(r === GONE ? `「${p.name}」已經不在了（在別處刪除了）` : `已刪除「${p.name}」`);
+    go('me/playlists');
+  },
+});
+
 export function Playlist({ id }) {
   const rev = useLibRev();
   const pl = useLoad(() => get('/playlists/' + id), [id], rev, 'playlist/' + id);
@@ -118,20 +127,7 @@ export function Playlist({ id }) {
   };
   const rename = () => showDialog((close) => html`<${NameDialog} title="重新命名歌單" action="儲存" initial=${p.name} close=${close}
     onSubmit=${async (name) => { await api('PATCH', '/playlists/' + id, { name, description: p.description }); pl.reload(); }} />`);
-  const destroy = () => showDialog((close) => html`<${Dialog} title="刪除歌單" onClose=${close} actions=${html`
-      <button class="btn text" onClick=${close}>取消</button>
-      <button class="btn filled danger" onClick=${async () => {
-        try {
-          const r = await api('DELETE', '/playlists/' + id).catch(gone);
-          close();
-          toast(r === GONE ? `「${p.name}」已經不在了（在別處刪除了）` : `已刪除「${p.name}」`);
-          go('me/playlists');
-        } catch (e) {
-          toast(e.message, 'error');
-        }
-      }}>刪除</button>`}>
-    <p>要刪除「${p.name}」嗎？歌單裡的歌曲不會從曲庫刪除。</p>
-  <//>`);
+  const destroy = () => deletePlaylist(p, '刪除歌單', html`<p>要刪除「${p.name}」嗎？歌單裡的歌曲不會從曲庫刪除。</p>`);
 
   return html`<section>
     <header class="album-head">
@@ -158,10 +154,10 @@ export function Playlist({ id }) {
     </header>
     ${items.length === 0
       ? html`<${Empty} icon="queue">歌單是空的。在歌曲的「更多」選單選「加入歌單」。<//>`
-      : html`<${TrackList} items=${items} showAlbum warm onReorder=${reorder} menuExtra=${(it, i) => [
-          i > 0 && { icon: 'up', label: '上移', onClick: () => reorder(i, i - 1) },
-          i < items.length - 1 && { icon: 'down', label: '下移', onClick: () => reorder(i, i + 1) },
-          { icon: 'delete', label: '從歌單移除', onClick: () => remove(it) },
+      : html`<${TrackList} items=${items} showAlbum warm onReorder=${reorder} menuExtra=${(it, i, e) => [
+          i > 0 && { icon: 'up', label: '上移', onClick: keeps(e, -1, () => reorder(i, i - 1)) },
+          i < items.length - 1 && { icon: 'down', label: '下移', onClick: keeps(e, 1, () => reorder(i, i + 1)) },
+          { icon: 'delete', label: '從歌單移除', onClick: keeps(e, 0, () => remove(it)) },
         ]} />`}
   </section>`;
 }
@@ -171,20 +167,7 @@ function SmartPlaylist({ p, names, reload }) {
   const items = p.items.map((it, i) => ({ ...fromTrack(it), key: 's' + it.id + ':' + i }));
   const rename = () => showDialog((close) => html`<${NameDialog} title="重新命名歌單" action="儲存" initial=${p.name} close=${close}
     onSubmit=${async (name) => { await api('PATCH', '/playlists/' + p.id, { name, description: p.description }); reload(); }} />`);
-  const destroy = () => showDialog((close) => html`<${Dialog} title="刪除智慧歌單" onClose=${close} actions=${html`
-      <button class="btn text" onClick=${close}>取消</button>
-      <button class="btn filled danger" onClick=${async () => {
-        try {
-          const r = await api('DELETE', '/playlists/' + p.id).catch(gone);
-          close();
-          toast(r === GONE ? `「${p.name}」已經不在了（在別處刪除了）` : `已刪除「${p.name}」`);
-          go('me/playlists');
-        } catch (e) {
-          toast(e.message, 'error');
-        }
-      }}>刪除</button>`}>
-    <p>只刪除這個智慧歌單的條件；曲庫裡的歌曲都不受影響。</p>
-  <//>`);
+  const destroy = () => deletePlaylist(p, '刪除智慧歌單', html`<p>只刪除這個智慧歌單的條件；曲庫裡的歌曲都不受影響。</p>`);
   return html`<section>
     <header class="album-head">
       <${Cover} id=${p.cover_id} size=${600} alt=${p.name} className="big" />

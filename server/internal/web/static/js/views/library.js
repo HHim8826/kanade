@@ -15,7 +15,7 @@ import { CategoriesTab } from './categories.js';
 import { WorkImage, WorksTab, bindSubject, linkWorks, trackWorks, useTags } from './works.js';
 import { SubjectChips } from './bangumi.js';
 import { SelectBar, SelectToggle, useSelection } from '../selection.js';
-import { AlbumGrid, LoadMore, TrackList, playInAlbum } from './common.js';
+import { AlbumGrid, LoadMore, TrackList, playInAlbum, useParts } from './common.js';
 import { addDownload } from './tasks.js';
 import { viewCover } from './coverview.js';
 import { moveFiles } from './moves.js';
@@ -273,6 +273,7 @@ export function Library({ tab = 'albums', filter = '', find = '' }) {
     }
   }, [more]);
   const list = data.data && paged ? [...data.data, ...own.pages.flat()] : data.data;
+  const drawn = useParts(tab === 'artists' && list && cardsIn ? list.length : 0);
   const done = !paged || !data.data || data.data.length < PAGE || own.done;
   const loadMore = useCallback(async () => {
     if (own.busy || done) return;
@@ -323,7 +324,7 @@ export function Library({ tab = 'albums', filter = '', find = '' }) {
     ${list && tab === 'albums' && html`<${AlbumGrid} albums=${list} sel=${sel} empty=${q ? `沒有符合「${q}」的專輯。` : filter ? '這裡沒有專輯。' : undefined} />`}
     ${list && tab === 'artists' && !list.length && q && html`<${Empty} icon="person">沒有符合「${q}」的歌手。<//>`}
     ${list && cardsIn && tab === 'artists' && html`<ul class="list">
-      ${list.map((a) => html`<li key=${a.id}><a class="row" href=${href(`artist/${a.id}?name=${encodeURIComponent(a.name)}`)}>
+      ${list.slice(0, drawn).map((a) => html`<li key=${a.id}><a class="row" href=${href(`artist/${a.id}?name=${encodeURIComponent(a.name)}`)}>
         <span class="avatar"><${Icon} name="person" /></span><span class="grow">${a.name}${a.kind === 'character' && html`<span class="sub"> · 角色</span>`}</span><span class="sub">${a.tracks} 首</span></a></li>`)}
     </ul>`}
     ${list && cardsIn && tab === 'tracks' && (list.length
@@ -712,6 +713,9 @@ export function Search() {
   const shown = term && result ? result : null;
   const nothing = shown && !shown.tracks.length && !shown.albums.length && !shown.artists.length && !(shown.works || []).length && !(shown.lyrics || []).length;
   const best = shown && bestOf(shown, shown.q);
+  // What came of it, said by a screen reader: the box keeps the focus.
+  const said = !shown ? '' : nothing ? `找不到「${shown.q}」` : '找到' + [['歌曲', shown.tracks], ['歌手', shown.artists], ['專輯', shown.albums], ['作品', shown.works], ['歌詞', shown.lyrics]]
+    .filter(([, l]) => l && l.length).map(([name, l]) => `${name} ${l.length} 筆`).join('、');
   const remember = () => {
     rememberSearch(term);
     setPast(pastSearches());
@@ -745,6 +749,7 @@ export function Search() {
       <input type="search" ref=${box} placeholder="歌名、歌手、專輯、作品、歌詞" aria-label="搜尋歌名、歌手、專輯、作品、歌詞" value=${q}
         onInput=${(e) => setQ(e.target.value)} aria-keyshortcuts="/ Control+K" />
     </label>
+    <p class="visually-hidden" role="status">${said}</p>
     <${ErrorBox} error=${error} />
     ${!term && past.length > 0 && html`<section class="search-group">
       <div class="group-head"><h2 class="section-title">最近搜尋</h2>
