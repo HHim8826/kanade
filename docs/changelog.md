@@ -1132,7 +1132,7 @@ Leo 覺得前端平淡，要加強 Material 並加一套新主題；看過截圖
 - #334：網址裡有不完整的 `%` 時不再整頁空白。移除只讀來源時，若確認畫面打開後又匯入了歌，就不移除，並顯示現在的數量。
 - 測試：`TestLongReferences`、`TestCacheNotWritable`、`TestDirectRedirectKeptOff`（有無 `no_proxy`）、`TestMoveOriginOff`、`TestTrashReadsOnlyChanged`、`TestLongNames`、`TestCutNames`、`TestPlaces`；`scripts/uninstall_test.sh` 和 shellcheck 進 CI；瀏覽器測試新增「lists」（#328 的四種情況、3,000 首的清單與佇列、不完整的 `%`、回答很慢的 Bangumi）。
 
-### v0.3.21：兩個子代理輪流審查，第一輪（2026-12-29）
+### v0.3.21：兩個子代理輪流審查（2026-12-29）
 
 Leo：「開兩個 sub agents 持續來找問題，然後你來優化這個專案」。一個查伺服器，一個實際操作網頁端；每一項都要附重現的測試，核實後才修。
 
@@ -1146,7 +1146,10 @@ Leo：「開兩個 sub agents 持續來找問題，然後你來優化這個專�
 - 伺服器的磁碟滿了：播到一半會中斷。現在剩下的部分直接從來源讀取，省流模式也一樣。
 - 刻意做壞的檔案（幾萬個作曲者、幾百萬個空區塊）不再佔住匯入好幾分鐘或用掉大量記憶體。
 - 檔名過長而被縮短的整軌檔案，CUE 現在找得到。
-- 測試：`TestCancelSourceCutShort`、`TestImportQueriesIndexed`、`TestBackslashNames`、`TestCueLongImageNames`、`TestCloudPicturesLeaveStaging`、`TestCloudSongsWaitForStaging`、`TestCacheDiskFull`、`TestHostileTags`、`scripts/restore_test.sh`（進 CI）。
+- 把歌從專輯移除、專輯再合併到另一張後，復原「移除」會把歌放回已經合併掉的那張。現在放到合併後的專輯；復原「刪除分類」也一樣。
+- 上傳到 Google Drive 途中，續傳的工作階段被 Google 丟掉時，改為重新開始上傳，不再重試同一個位址直到失敗。
+- 磁碟空間不夠時，`kanade backup` 做到一半的資料庫副本會留著，把剩下的空間也佔滿。現在失敗就刪掉。
+- 測試：`TestCancelSourceCutShort`、`TestImportQueriesIndexed`、`TestBackslashNames`、`TestCueLongImageNames`、`TestCloudPicturesLeaveStaging`、`TestCloudSongsWaitForStaging`、`TestCacheDiskFull`、`TestHostileTags`、`TestUndoneRemovalFollowsMerge`、`TestUndoneCategoryFollowsMerge`、`TestSessionGoneMidUpload`、`TestBackupLeavesNoHalfCopy`、`scripts/restore_test.sh`（進 CI）。
 
 ### 網頁端（2026-10-02，D8）
 

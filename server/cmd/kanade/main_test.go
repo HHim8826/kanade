@@ -104,3 +104,39 @@ func TestPlaces(t *testing.T) {
 		t.Fatalf("%q", out.String())
 	}
 }
+
+// A copy that could not be made whole (here a damaged database; a disk with no room as well) is not
+// left behind.
+func TestBackupLeavesNoHalfCopy(t *testing.T) {
+	ctx := context.Background()
+	cfg := config.Config{DataDir: filepath.Join(t.TempDir(), "data")}
+	if err := cfg.Prepare(); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(ctx, cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`CREATE TABLE filler AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
+		SELECT i, hex(randomblob(4000)) AS x FROM n`); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	b, err := os.ReadFile(cfg.DBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := len(b) - 200<<10; i < len(b)-100<<10; i++ {
+		b[i] = 0xAA
+	}
+	if err := os.WriteFile(cfg.DBPath(), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := backupCmd(ctx, cfg, []string{filepath.Join(dir, "backup.sqlite")}); err == nil {
+		t.Fatal("a damaged database was copied")
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+}

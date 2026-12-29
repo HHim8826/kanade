@@ -1351,6 +1351,28 @@ func (e *editor) goesBack(ed Edit) (v *string, loop bool, err error) {
 			return ed.Old, false, nil
 		}
 		return num(end), false, err
+	case "entry.row": // a removed entry: as its album_id, to the album its own was merged into
+		var r entryRow
+		if err := json.Unmarshal([]byte(*ed.Old), &r); err != nil {
+			return nil, false, err
+		}
+		end, err := albumEnd(e.ctx, e.tx, r.AlbumID)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && end == r.AlbumID {
+			return ed.Old, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		var there int
+		if err := e.tx.QueryRowContext(e.ctx, `SELECT count(*) FROM album_entries WHERE album_id = ? AND asset_id = ?`, end, r.AssetID).Scan(&there); err != nil {
+			return nil, false, err
+		}
+		if there > 0 { // the album it went into has the file already
+			return ed.New, false, nil // reported as merged
+		}
+		r.AlbumID = end
+		b, _ := json.Marshal(r)
+		return Str(string(b)), false, nil
 	case "split.parts":
 		var name string
 		if err := e.tx.QueryRowContext(e.ctx, `SELECT name FROM artist_splits WHERE id = ?`, ed.ID).Scan(&name); err != nil {

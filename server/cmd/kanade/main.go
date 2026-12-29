@@ -573,10 +573,12 @@ func backupCmd(ctx context.Context, cfg config.Config, args []string) error {
 		return err
 	}
 	defer d.Close()
-	if _, err := d.ExecContext(ctx, `VACUUM INTO ?`, dst); err != nil {
-		return err
+	if _, err = d.ExecContext(ctx, `VACUUM INTO ?`, dst); err == nil {
+		err = os.Chmod(dst, 0o600)
 	}
-	if err := os.Chmod(dst, 0o600); err != nil {
+	if err != nil { // half a copy is none, and may have taken the last of the disk
+		os.Remove(dst)
+		os.Remove(dst + "-journal")
 		return err
 	}
 	fmt.Println("database copied to", dst)

@@ -409,6 +409,11 @@ func (e *editor) writeCategoryRow(id int64, v *string) error {
 		return categoryNameTaken(err)
 	}
 	for _, album := range r.Albums {
+		if end, err := albumEnd(e.ctx, e.tx, album); err == nil { // merged since: the album it went into
+			album = end
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		if _, err := e.tx.ExecContext(e.ctx, `INSERT OR IGNORE INTO album_categories (category_id, album_id, added_at)
 			SELECT ?, id, ? FROM albums WHERE id = ?`, id, now, album); err != nil {
 			return err

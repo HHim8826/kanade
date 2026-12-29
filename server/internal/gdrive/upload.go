@@ -72,21 +72,29 @@ func (c *Client) Upload(ctx context.Context, u Upload) (File, error) {
 			return File{}, err
 		}
 	}
-	if uri == "" {
+	begun := 0 // sessions begun here
+	begin := func() (*File, error) {
 		// A previous attempt may have finished uploading but crashed before recording it.
 		if existing, err := c.findUploaded(ctx, u); err != nil {
-			return File{}, err
+			return nil, err
 		} else if existing != nil {
 			u.Sessions.DeleteSession(ctx)
+			return existing, nil
+		}
+		var err error
+		if uri, err = c.startSession(ctx, u); err != nil {
+			return nil, err
+		}
+		begun++
+		offset = 0
+		return nil, u.Sessions.SaveSession(ctx, uri)
+	}
+	if uri == "" {
+		if existing, err := begin(); err != nil {
+			return File{}, err
+		} else if existing != nil {
 			return *existing, nil
 		}
-		if uri, err = c.startSession(ctx, u); err != nil {
-			return File{}, err
-		}
-		if err := u.Sessions.SaveSession(ctx, uri); err != nil {
-			return File{}, err
-		}
-		offset = 0
 	}
 
 	for attempt := 0; ; {
@@ -96,17 +104,29 @@ func (c *Client) Upload(ctx context.Context, u Upload) (File, error) {
 			if ctx.Err() != nil {
 				return File{}, ctx.Err()
 			}
-			if attempt >= 5 {
-				return File{}, fmt.Errorf("upload stalled at byte %d: %w", offset, err)
-			}
-			if !sleepCtx(ctx, backoff(attempt)) {
-				return File{}, ctx.Err()
-			}
-			attempt++
-			if next, done, err = c.uploadStatus(ctx, uri, u.Size); err != nil {
-				if errors.Is(err, errSessionGone) {
-					u.Sessions.DeleteSession(ctx)
+			if !errors.Is(err, errSessionGone) {
+				if attempt >= 5 {
+					return File{}, fmt.Errorf("upload stalled at byte %d: %w", offset, err)
 				}
+				if !sleepCtx(ctx, backoff(attempt)) {
+					return File{}, ctx.Err()
+				}
+				attempt++
+				next, done, err = c.uploadStatus(ctx, uri, u.Size)
+			}
+			if errors.Is(err, errSessionGone) { // asking it again does not help: from the start, in another
+				u.Sessions.DeleteSession(ctx)
+				if begun >= 3 {
+					return File{}, fmt.Errorf("upload given up at byte %d: %w", offset, err)
+				}
+				if existing, err := begin(); err != nil {
+					return File{}, err
+				} else if existing != nil {
+					return *existing, nil
+				}
+				continue
+			}
+			if err != nil {
 				continue
 			}
 		} else {
