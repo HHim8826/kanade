@@ -373,7 +373,7 @@ func (s *Store) SetPlaylistRules(ctx context.Context, id int64, r Rules) error {
 	if err != nil {
 		return err
 	}
-	return s.affectOne(s.db.ExecContext(ctx, `UPDATE playlists SET rules = ?, updated_at = ? WHERE id = ? AND rules IS NOT NULL`, raw, db.Now(), id))
+	return s.affectOne(s.db.ExecContext(ctx, `UPDATE playlists SET rules = ?, `+playlistChanged+` WHERE id = ? AND rules IS NOT NULL`, raw, db.Now(), id))
 }
 
 // PlaylistRules are a playlist's rules, nil for an ordinary one.

@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -255,19 +256,21 @@ var errNoRoom = errors.New("no staging room for the copy")
 
 func (s *Service) copy(ctx context.Context) (name string, kept int, err error) {
 	// Where it goes, found first: a place that cannot take it fails before the copy is made.
-	var put func(path, name, sum string, size int64) error
+	var put func(path, name, sum string, size int64) (string, error) // the name it is kept under
 	var rotate func() (int, error)
 	if place := s.place(ctx); place == storage.DriveID {
 		folder, err := s.Drive.Folder(ctx, Folder)
 		if err != nil {
 			return "", -1, err
 		}
-		put = func(path, name, sum string, size int64) error {
-			_, err := s.Drive.Upload(ctx, gdrive.Upload{Path: path, Name: name, ParentID: folder, MIME: "application/vnd.sqlite3",
+		var made string
+		put = func(path, name, sum string, size int64) (string, error) {
+			f, err := s.Drive.Upload(ctx, gdrive.Upload{Path: path, Name: name, ParentID: folder, MIME: "application/vnd.sqlite3",
 				Size: size, SHA256: sum, Sessions: &memSessions{}})
-			return err
+			made = f.ID
+			return name, err
 		}
-		rotate = func() (int, error) { return s.rotate(ctx, folder) }
+		rotate = func() (int, error) { return s.rotate(ctx, folder, made) }
 	} else {
 		if s.Places == nil {
 			return "", -1, ErrNoPlace
@@ -277,16 +280,23 @@ func (s *Service) copy(ctx context.Context) (name string, kept int, err error) {
 			return "", -1, err
 		}
 		var made stored
-		put = func(path, name, sum string, size int64) error {
+		var there []stored
+		put = func(path, name, sum string, size int64) (string, error) {
 			ref, err := dest.Put(ctx, storage.PutFile{Path: path, Dir: Folder, Name: name, MIME: "application/vnd.sqlite3",
 				Size: size, SHA256: sum, Sessions: &memSessions{}})
 			if err != nil {
-				return err
+				return "", err
 			}
 			made = stored{Place: place, Ref: ref, Name: name}
-			return s.keepCopy(ctx, made)
+			there = s.found(ctx, place, dest)
+			for _, c := range there { // beside another of its name, it was given one of its own (#349)
+				if c.Ref == ref {
+					made = c
+				}
+			}
+			return made.Name, s.keepCopy(ctx, made)
 		}
-		rotate = func() (int, error) { return s.rotateKept(ctx, place, dest, made) }
+		rotate = func() (int, error) { return s.rotateKept(ctx, place, there, made) }
 	}
 	var size int64
 	if err := s.DB.QueryRowContext(ctx, `SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()`).Scan(&size); err != nil {
@@ -303,7 +313,8 @@ func (s *Service) copy(ctx context.Context) (name string, kept int, err error) {
 		return "", -1, err
 	}
 	now := time.Now().UTC()
-	name = prefix + now.Format(nameTime) + suffix
+	_, last := s.last(ctx)
+	name = prefix + stamp(now, last).Format(nameTime) + suffix
 	path := filepath.Join(s.Dir, name)
 	os.Remove(path) // VACUUM INTO wants a new file
 	defer os.Remove(path)
@@ -317,7 +328,7 @@ func (s *Service) copy(ctx context.Context) (name string, kept int, err error) {
 	if err != nil {
 		return "", -1, err
 	}
-	if err := put(path, name, sum, n); err != nil {
+	if name, err = put(path, name, sum, n); err != nil {
 		return "", -1, fmt.Errorf("uploading the copy: %w", err)
 	}
 	if err := db.SetSetting(ctx, s.DB, lastKey, strconv.FormatInt(now.UnixMilli(), 10)+" "+name); err != nil {
@@ -359,31 +370,71 @@ func hashFile(path string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, err
 }
 
-// newer says whether copy a was made after b: their names sort by time, but one of a time to come was
-// made while the clock was ahead, before all made since.
+// copyName is a copy's name, as made: when, and which of that second where a place had one of that
+// name already. Other files in the folder are not copies, and stay (#279, #346).
+var copyName = regexp.MustCompile(`^kanade-db-(\d{8}-\d{6})(?: \((\d{1,4})\))?\.sqlite$`)
+
+// madeAt reads a copy's name: when it was made, and which of that second it is (1 the first).
+func madeAt(name string) (at string, n int, ok bool) {
+	m := copyName.FindStringSubmatch(name)
+	if m == nil {
+		return "", 0, false
+	}
+	n = 1
+	if m[2] != "" {
+		n, _ = strconv.Atoi(m[2])
+	}
+	return m[1], n, true
+}
+
+// stamp is the time a copy made now is named by: a second of its own after the last copy's, so that
+// two made in one second have names of their own, which sort as they were made (#349).
+func stamp(now time.Time, last string) time.Time {
+	if v, _, ok := madeAt(last); ok {
+		at, err := time.Parse(nameTime, v)
+		if ahead := at.Sub(now.Truncate(time.Second)); err == nil && ahead >= 0 && ahead < time.Minute { // more: the clock was ahead then
+			return at.Add(time.Second)
+		}
+	}
+	return now
+}
+
+// newer says whether copy a was made after b, by their names; but one of a time to come was made
+// while the clock was ahead, before all made since.
 func newer(a, b string, now time.Time) bool {
-	next := prefix + now.UTC().Add(time.Hour).Format(nameTime)
-	if early := a > next; early != (b > next) {
+	next := now.UTC().Add(time.Hour).Format(nameTime)
+	atA, nA, _ := madeAt(a)
+	atB, nB, _ := madeAt(b)
+	if early := atA > next; early != (atB > next) {
 		return !early
 	}
-	return a > b
+	if atA != atB {
+		return atA > atB
+	}
+	return nA > nB
 }
 
 // rotate moves the copies beyond the Keep latest to Drive's trash, and says how many are kept.
-// Only copies by their name: other files in the folder stay.
-func (s *Service) rotate(ctx context.Context, folder string) (int, error) {
+// Only copies by their name: other files in the folder stay. The one just made (made, its ID) is the
+// latest whatever its name.
+func (s *Service) rotate(ctx context.Context, folder, made string) (int, error) {
 	files, err := s.Drive.Children(ctx, folder)
 	if err != nil {
 		return -1, err
 	}
 	var copies []gdrive.File
 	for _, f := range files {
-		if strings.HasPrefix(f.Name, prefix) && strings.HasSuffix(f.Name, suffix) && !f.Trashed {
+		if copyName.MatchString(f.Name) && !f.Trashed {
 			copies = append(copies, f)
 		}
 	}
 	now := time.Now()
-	sort.Slice(copies, func(i, j int) bool { return newer(copies[i].Name, copies[j].Name, now) })
+	sort.SliceStable(copies, func(i, j int) bool {
+		if a, b := copies[i].ID == made, copies[j].ID == made; a != b {
+			return a
+		}
+		return newer(copies[i].Name, copies[j].Name, now)
+	})
 	for _, f := range copies[min(s.Keep, len(copies)):] {
 		if err := s.Drive.Trash(ctx, f.ID); err != nil {
 			return -1, err
@@ -423,15 +474,32 @@ type lister interface {
 	Files(ctx context.Context, dir string) ([]storage.Listed, error)
 }
 
-// copyName is a copy's name, as made: other files in the folder are not copies.
-var copyName = regexp.MustCompile(`^kanade-db-\d{8}-\d{6}( \(\d+\))?\.sqlite$`)
+// found is the copies in dest's backups folder; nil when it cannot say.
+func (s *Service) found(ctx context.Context, place string, dest storage.Dest) []stored {
+	l, ok := dest.(lister)
+	if !ok {
+		return nil
+	}
+	files, err := l.Files(ctx, Folder)
+	if err != nil {
+		s.Log.Warn("database backup: reading the backups folder", "err", err) // the copies written down, then
+		return nil
+	}
+	out := []stored{}
+	for _, f := range files {
+		if copyName.MatchString(f.Name) {
+			out = append(out, stored{Place: place, Ref: f.Ref, Name: f.Name})
+		}
+	}
+	return out
+}
 
 // rotateKept moves the copies in place beyond the Keep latest to its trash, and says how many are
-// kept. The copies there are those found in its backups folder, when it can say: a database restored
-// from a copy wrote down only the copies made before it (#279); the one just made (made) is among
-// them even if the folder does not show it yet. Other files there stay, and copies elsewhere (a
-// place used before) stay, as written down.
-func (s *Service) rotateKept(ctx context.Context, place string, dest storage.Dest, made stored) (int, error) {
+// kept. The copies there are those found in its backups folder (there), when it could say: a
+// database restored from a copy wrote down only the copies made before it (#279); the one just made
+// (made) is among them even if the folder does not show it yet, and is the latest whatever its name.
+// Other files there stay, and copies elsewhere (a place used before) stay, as written down.
+func (s *Service) rotateKept(ctx context.Context, place string, there []stored, made stored) (int, error) {
 	list, err := s.copies(ctx)
 	if err != nil {
 		return -1, err
@@ -444,26 +512,19 @@ func (s *Service) rotateKept(ctx context.Context, place string, dest storage.Des
 			others = append(others, c)
 		}
 	}
-	if l, ok := dest.(lister); ok {
-		found, err := l.Files(ctx, Folder)
-		if err != nil {
-			s.Log.Warn("database backup: reading the backups folder", "err", err) // the copies written down, then
-		} else {
-			here = here[:0]
-			listed := false
-			for _, f := range found {
-				if copyName.MatchString(f.Name) {
-					here = append(here, stored{Place: place, Ref: f.Ref, Name: f.Name})
-					listed = listed || f.Ref == made.Ref
-				}
-			}
-			if !listed && made.Ref != "" {
-				here = append(here, made)
-			}
+	if there != nil {
+		here = there
+		if !slices.ContainsFunc(here, func(c stored) bool { return c.Ref == made.Ref }) {
+			here = append(here, made)
 		}
 	}
 	now := time.Now()
-	sort.Slice(here, func(i, j int) bool { return newer(here[i].Name, here[j].Name, now) })
+	sort.SliceStable(here, func(i, j int) bool {
+		if a, b := here[i].Ref == made.Ref, here[j].Ref == made.Ref; a != b {
+			return a
+		}
+		return newer(here[i].Name, here[j].Name, now)
+	})
 	keep := here[:min(s.Keep, len(here))]
 	for _, c := range here[len(keep):] {
 		if err := s.Places.Trash(ctx, c.Ref); err != nil {

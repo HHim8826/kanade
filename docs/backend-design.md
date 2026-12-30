@@ -108,7 +108,7 @@ DIR/
 | `rss_sources`、`rss_items` | RSS 來源（網址、間隔、規則、自動下載、認證、輪詢狀態）與條目（GUID、下載連結、info hash、大小、做種數、對應的下載） |
 | `passkeys`、`oauth_states` | passkey（公開金鑰、名稱、最後使用）；OAuth 授權進行中的 state，與開始時的語言（`locale`，D17） |
 | `uploads` | 客戶端上傳：群組、路徑、大小、已收到的位元組、SHA-256、狀態 |
-| `file_trash` | 移到垃圾桶（Drive、OneDrive 的回收筒，或資料夾與 bucket 的 `.kanade-trash`）的檔案，供撤回時找回；還沒移成功的在背景重試。記下它原本的大小、SHA-256 與最後確認的時間：移動時原位置已是別的檔案就不動它（#322） |
+| `file_trash` | 移到垃圾桶（Drive、OneDrive 的回收筒，或資料夾與 bucket 的 `.kanade-trash`）的檔案，供撤回時找回；還沒移成功的在背景重試。記下它原本的大小、SHA-256 與最後確認的時間：移動時原位置已是別的檔案就不動它（#322），bucket 上連複製與刪除都帶條件（#341） |
 | `stores` | 儲存位置（#99）：種類（`local`、`s3`、`onedrive`）、名稱、用途（`managed` 存放位置、`source` 只讀來源）、設定（JSON，不含祕密）、`secret`（金鑰、用戶端密碼與 refresh token）、上次檢查的狀態、錯誤與用量、來源是否自動匯入、上次掃描、來源匯入的專輯放進的分類（`category`，分類刪除時清空）。ID 是 AUTOINCREMENT，絕不重複使用 |
 | `source_files` | 只讀來源上次掃描看到的檔案：鍵、路徑、大小、版本（修改時間、ETag 或 cTag）、讀過的 SHA-256、狀態（排入、已匯入、略過、失敗、曲庫不要了）、不見的時間 |
 | `source_covers` | 只讀來源裡被當成封面的圖片（#221）：鍵、路徑、大小、版本、SHA-256；掃描時和歌曲一樣追蹤搬動、換內容與刪除 |
@@ -174,7 +174,7 @@ DIR/
 | `POST /downloads/{id}/select` | `{"files": [索引...]}`；省略則採預設勾選。總量超過暫存預算也接受，分批下載（審查 #28）；下載回應含 `round`、`rounds`、`left`（還沒輪到的檔案數）、`waiting_space`、`budget` |
 | `POST /downloads/{id}/pause`、`/resume`、`/cancel` | 控制；`cancel` 也用於放棄失敗的下載（清除還沒匯入的檔案，已入庫的歌曲保留） |
 | `POST /downloads/{id}/retry` | 重新開始失敗的下載（審查 #49）：已匯入的批次保留，其餘照常分批；種子從資料夾找回或由原連結重新取得。同一個種子另有進行中的下載時拒絕。回應中的 `can_retry` 表示有檔案可重試 |
-| `POST /uploads` | `{"group", "path", "size", "sha256"}` 建立或續接上傳 |
+| `POST /uploads` | `{"group", "path", "size", "sha256"}` 建立或續接上傳。大小或 SHA-256 和先前開始的不同時回 409 與 `"changed": true`；再送一次並加上 `"replace": true` 就從頭上傳新的（#348） |
 | `PUT /uploads/{id}?offset=N` | 送一個分塊（最多 32 MB）；位移不符回 409 與伺服器已收到的位元組數 |
 | `GET /uploads/{id}`、`POST /uploads/{id}/complete` | 進度；完成（驗證大小與 SHA-256；可重送） |
 | `GET /uploads`、`DELETE /uploads/groups/{group}` | 未完成的上傳群組；取消一個群組（正在匯入時 409） |
@@ -189,7 +189,7 @@ DIR/
 | `GET /favorites`、`GET /favorites/ids` | 收藏的歌曲與專輯；只取 ID（客戶端據此標示愛心） |
 | `PUT`／`DELETE /favorites/tracks/{id}`、`/favorites/albums/{id}` | 收藏、取消收藏 |
 | `GET`／`POST /playlists` | 歌單清單；建立（`name`、`description`、可帶初始 `items`） |
-| `GET`／`PATCH`／`DELETE /playlists/{id}` | 歌單內容、改名與說明、刪除 |
+| `GET`／`PATCH`／`DELETE /playlists/{id}` | 歌單內容、改名與說明、刪除。刪除帶 `?updated_at=`（看到的那一版）時，之後改過就不刪，回 409 `changed_since`（#343） |
 | `POST /playlists/{id}/items`、`DELETE /playlists/{id}/items/{item}` | 加入 `{"items": [{"track_id", "album_id", "asset_id"}]}`；移除一個條目 |
 | `PUT /playlists/{id}/order` | `{"items": [條目 ID...]}`，必須剛好是歌單現有的全部條目 |
 | `GET`／`PUT`／`DELETE /tracks/{id}/lyrics` | 歌詞；手動輸入或刪除 |

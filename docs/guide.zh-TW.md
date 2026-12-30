@@ -111,7 +111,7 @@ Kanade 透過你自己在 Google Cloud 建立的 OAuth 用戶端存取 Drive，�
 1. 在 Cloudflare 打開「R2 → 管理 API 權杖」，建立只限定你那個 bucket 的權杖：存放位置選「物件讀取和寫入」，只讀來源選「物件唯讀」。
 2. 在 Kanade 填入 Access Key ID、Secret Access Key、S3 API 端點（`https://<帳戶 ID>.r2.cloudflarestorage.com`）、bucket 名稱，以及裡面的資料夾。
 
-Bucket 保持私有，每次讀取都由伺服器簽章。大檔案上傳中斷後可以續傳。刪除的檔案會移到 bucket 裡的 `.kanade-trash/`，保留 30 天。之後要更換金鑰，按「更新金鑰」；新的金鑰會先試過能用才換上。
+Bucket 保持私有，每次讀取都由伺服器簽章。大檔案上傳中斷後可以續傳。刪除的檔案會移到 bucket 裡的 `.kanade-trash/`，保留 30 天。請給 Kanade 一個專用的資料夾，不要讓其他程式寫進去。之後要更換金鑰，按「更新金鑰」；新的金鑰會先試過能用才換上。
 
 ### OneDrive
 

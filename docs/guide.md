@@ -111,7 +111,7 @@ Give the path on the server.
 1. In Cloudflare, open **R2 → Manage API tokens** and create a token limited to your bucket: *Object Read & Write* for storage, *Object Read only* for a source.
 2. Give Kanade the Access Key ID, the Secret Access Key, the S3 API endpoint (`https://<account ID>.r2.cloudflarestorage.com`), the bucket, and a folder in it.
 
-The bucket stays private: the server signs every read. Large uploads resume after an interruption. Deleted files go to `.kanade-trash/` in the bucket for 30 days. To replace the keys later, press **Update key**; the new ones are tried before they are kept.
+The bucket stays private: the server signs every read. Large uploads resume after an interruption. Deleted files go to `.kanade-trash/` in the bucket for 30 days. Give Kanade a folder of its own that no other program writes to. To replace the keys later, press **Update key**; the new ones are tried before they are kept.
 
 ### OneDrive
 

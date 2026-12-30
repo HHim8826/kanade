@@ -276,7 +276,7 @@ func (s *S3) do(ctx context.Context, r s3Request) (*http.Response, error) {
 			return resp, nil
 		}
 		last = s.fail(resp)
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 && !errors.Is(last, errors.ErrUnsupported) {
 			continue
 		}
 		return nil, last
@@ -297,8 +297,11 @@ type s3Error struct {
 	Message string `xml:"Message"`
 }
 
+// errCondition is a request whose condition (If-Match) the object no longer meets.
+var errCondition = errors.New("the object changed meanwhile")
+
 // fail makes a failed response an error: the keys refused, a file not there, the service down or
-// busy, the bucket full.
+// busy, the bucket full, a condition not met, something the service does not do.
 func (s *S3) fail(resp *http.Response) error {
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -313,6 +316,10 @@ func (s *S3) fail(resp *http.Response) error {
 		return fmt.Errorf("the bucket %q does not exist (%s)", s.cfg.Bucket, msg)
 	case resp.StatusCode == http.StatusNotFound:
 		return fmt.Errorf("%w: %s", ErrNotFound, msg)
+	case resp.StatusCode == http.StatusPreconditionFailed:
+		return fmt.Errorf("%w: %s", errCondition, msg)
+	case resp.StatusCode == http.StatusNotImplemented || e.Code == "NotImplemented":
+		return fmt.Errorf("%w: %s", errors.ErrUnsupported, msg)
 	case e.Code == "RequestTimeTooSkewed":
 		return fmt.Errorf("the server's clock is off; set it right (%s)", msg)
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden ||
@@ -519,8 +526,9 @@ type s3SentPart struct {
 	ETag string `json:"etag"`
 }
 
-// s3Writing are the object names being written. A bucket replaces what a name holds, so a name is
-// looked at and written by one Put at a time: another waits, and then finds what the first kept.
+// s3Writing are the object names being written or trashed. A bucket replaces what a name holds, so a
+// name is looked at and written by one Put at a time, or trashed: another waits, and then finds what
+// the first kept.
 var s3Writing nameLocks
 
 type nameLocks struct {
@@ -558,10 +566,15 @@ func (l *nameLocks) lock(ctx context.Context, name string) (unlock func(), err e
 // errNameTaken is another file kept under the name meanwhile.
 var errNameTaken = errors.New("the name holds another file")
 
+// hold takes an object name until unlock: nothing else here writes or trashes it meanwhile.
+func (s *S3) hold(ctx context.Context, name string) (unlock func(), err error) {
+	return s3Writing.lock(ctx, s.base.Host+"/"+s.cfg.Bucket+"/"+name)
+}
+
 // claim takes an object name to write f there until unlock. there says f's content is in it already;
 // errNameTaken that another's is.
 func (s *S3) claim(ctx context.Context, f PutFile, name string) (unlock func(), there bool, err error) {
-	unlock, err = s3Writing.lock(ctx, s.base.Host+"/"+s.cfg.Bucket+"/"+name)
+	unlock, err = s.hold(ctx, name)
 	if err != nil {
 		return nil, false, err
 	}
@@ -883,12 +896,19 @@ func (p *progressReader) Read(b []byte) (int, error) {
 // trashed keeps a copy of its own: one trashed there the same day stays, and the later one goes
 // beside it, named by its content, so trying again after the copy goes to the same copy (#277). An
 // object that is not the one kept says stays: Put has each keep its SHA-256, one put there by
-// something else has none, or its own, and its bytes are read (review #322).
+// something else has none, or its own, and its bytes are read (review #322). So does one written
+// there since it was looked at (review #341): the copy and the delete ask for that very object, and
+// it is looked at again in between, for a service that takes no notice of what they ask.
 func (s *S3) Trash(ctx context.Context, key string, kept Kept) error {
 	if s.mode != Managed {
 		return ErrReadOnly
 	}
 	src := s.full(key)
+	unlock, err := s.hold(ctx, src)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	o, h, err := s.head(ctx, src)
 	if err != nil {
 		return err
@@ -915,8 +935,12 @@ func (s *S3) Trash(ctx context.Context, key string, kept Kept) error {
 	case o.Version == "" || there.Version != o.Version || there.Size != o.Size:
 		dst += "." + contentTag(o.Version)
 	}
-	resp, err := s.do(ctx, s3Request{method: http.MethodPut, name: dst,
-		header: http.Header{"X-Amz-Copy-Source": {"/" + s3Encode(s.cfg.Bucket, false) + "/" + s3Encode(src, true)}}})
+	resp, err := s.doIf(ctx, s3Request{method: http.MethodPut, name: dst,
+		header: http.Header{"X-Amz-Copy-Source": {"/" + s3Encode(s.cfg.Bucket, false) + "/" + s3Encode(src, true)}}},
+		"X-Amz-Copy-Source-If-Match", h.Get("ETag"))
+	if errors.Is(err, errCondition) {
+		return ErrReplaced
+	}
 	if err != nil {
 		return err
 	}
@@ -926,13 +950,50 @@ func (s *S3) Trash(ctx context.Context, key string, kept Kept) error {
 	if xml.Unmarshal(raw, &e) == nil && e.Code != "" {
 		return fmt.Errorf("copying to the trash: %s %s", e.Code, e.Message)
 	}
-	resp, err = s.do(ctx, s3Request{method: http.MethodDelete, name: src})
+	if err := s.still(ctx, src, o); err != nil {
+		return err
+	}
+	resp, err = s.doIf(ctx, s3Request{method: http.MethodDelete, name: src}, "If-Match", h.Get("ETag"))
+	if errors.Is(err, errCondition) {
+		if err := s.still(ctx, src, o); err != nil {
+			return err
+		}
+	}
 	if err != nil {
 		return err
 	}
 	resp.Body.Close()
 	s.stale()
 	return nil
+}
+
+// still says whether name holds the object it was seen to hold: ErrReplaced when another was
+// written there since, ErrNotFound when it is gone.
+func (s *S3) still(ctx context.Context, name string, was Object) error {
+	o, _, err := s.head(ctx, name)
+	if err == nil && (o.Size != was.Size || o.Version != was.Version) {
+		return ErrReplaced
+	}
+	return err
+}
+
+// doIf sends r on the condition that the object is the one with etag, named in header (errCondition
+// when it is not). A service that refuses the condition itself, not knowing it, is asked without.
+func (s *S3) doIf(ctx context.Context, r s3Request, header, etag string) (*http.Response, error) {
+	if !strings.HasPrefix(etag, `"`) { // none, or a weak one, which matches nothing
+		return s.do(ctx, r)
+	}
+	with := r
+	with.header = r.header.Clone()
+	if with.header == nil {
+		with.header = http.Header{}
+	}
+	with.header.Set(header, etag)
+	resp, err := s.do(ctx, with)
+	if errors.Is(err, errors.ErrUnsupported) {
+		return s.do(ctx, r)
+	}
+	return resp, err
 }
 
 // contentTag names a trashed copy by its content (the ETag), or by chance when there is none.

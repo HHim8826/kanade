@@ -144,13 +144,22 @@ func (s *Server) updatePlaylist(w http.ResponseWriter, r *http.Request) {
 	s.playlistByID(w, r, id, http.StatusOK)
 }
 
+// deletePlaylist deletes a playlist; with ?updated_at=, only if it was last changed then, as it was
+// shown: 409 when it was changed since (review #343).
 func (s *Server) deletePlaylist(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.lib.DeletePlaylist(r.Context(), id); err != nil {
+	var shown int64
+	if v := r.URL.Query().Get("updated_at"); v != "" {
+		if shown, err = strconv.ParseInt(v, 10, 64); err != nil || shown <= 0 {
+			writeError(w, http.StatusBadRequest, errors.New("bad updated_at"))
+			return
+		}
+	}
+	if err := s.lib.DeletePlaylist(r.Context(), id, shown); err != nil {
 		s.libError(w, r, err)
 		return
 	}

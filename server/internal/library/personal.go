@@ -125,13 +125,17 @@ type PlaylistDetail struct {
 	Matches    int            `json:"matches,omitempty"` // songs fitting its conditions, before its limits
 }
 
-// itemAlbum is the album an item shows and plays in: the one it was added from, or the one that was
-// merged into since (as rootsOf), else the track's first album.
-const itemAlbum = `coalesce((WITH RECURSIVE up(cur, into_id) AS (SELECT id, merged_into FROM albums WHERE id = pi.album_id
+// albumNow is the album a song shows and plays in, in SQL: the one it was picked from (album, a
+// column), or the one that was merged into since (as rootsOf), else the first with the song (track).
+func albumNow(album, track string) string {
+	return `coalesce((WITH RECURSIVE up(cur, into_id) AS (SELECT id, merged_into FROM albums WHERE id = ` + album + `
 	UNION SELECT a.id, a.merged_into FROM up JOIN albums a ON a.id = up.into_id) SELECT cur FROM up WHERE into_id IS NULL),
-	(SELECT e.album_id FROM album_entries e WHERE e.track_id = pi.track_id ORDER BY e.id LIMIT 1))`
+	(SELECT e.album_id FROM album_entries e WHERE e.track_id = ` + track + ` ORDER BY e.id LIMIT 1))`
+}
 
-const playlistSQL = `SELECT p.id, p.name, p.description, p.updated_at,
+var itemAlbum = albumNow("pi.album_id", "pi.track_id")
+
+var playlistSQL = `SELECT p.id, p.name, p.description, p.updated_at,
 	(SELECT count(*) FROM playlist_items pi WHERE pi.playlist_id = p.id),
 	coalesce((SELECT al.cover_id FROM playlist_items pi JOIN albums al ON al.id = ` + itemAlbum + `
 		WHERE pi.playlist_id = p.id AND al.cover_id IS NOT NULL ORDER BY pi.pos, pi.id LIMIT 1), 0), p.rules IS NOT NULL
@@ -248,17 +252,35 @@ func (s *Store) CreatePlaylist(ctx context.Context, name, description string) (i
 	return r.LastInsertId()
 }
 
+// playlistChanged sets when a playlist was last changed, to now: always later than before, so that it
+// tells one state of the playlist from another (DeletePlaylist).
+const playlistChanged = `updated_at = max(?, updated_at + 1)`
+
 func (s *Store) UpdatePlaylist(ctx context.Context, id int64, name, description string) error {
 	name, err := cleanName(name)
 	if err != nil {
 		return err
 	}
-	return s.affectOne(s.db.ExecContext(ctx, `UPDATE playlists SET name = ?, description = ?, updated_at = ? WHERE id = ?`,
+	return s.affectOne(s.db.ExecContext(ctx, `UPDATE playlists SET name = ?, description = ?, `+playlistChanged+` WHERE id = ?`,
 		name, strings.TrimSpace(description), db.Now(), id))
 }
 
-func (s *Store) DeletePlaylist(ctx context.Context, id int64) error {
-	return s.affectOne(s.db.ExecContext(ctx, `DELETE FROM playlists WHERE id = ?`, id))
+// DeletePlaylist deletes a playlist, if it was last changed when shown says (its updated_at; 0: as it
+// is now): else it stays and it is ErrChanged. Renamed, given other songs or rules meanwhile, it is
+// not the one somebody agreed to delete (review #343).
+func (s *Store) DeletePlaylist(ctx context.Context, id, shown int64) error {
+	err := s.affectOne(s.db.ExecContext(ctx, `DELETE FROM playlists WHERE id = ?1 AND (?2 = 0 OR updated_at = ?2)`, id, shown))
+	if !errors.Is(err, ErrNotFound) || shown == 0 {
+		return err
+	}
+	var there bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM playlists WHERE id = ?)`, id).Scan(&there); err != nil {
+		return err
+	}
+	if there {
+		return ErrChanged
+	}
+	return ErrNotFound
 }
 
 func (s *Store) affectOne(r sql.Result, err error) error {
@@ -319,7 +341,7 @@ func (s *Store) AddToPlaylist(ctx context.Context, id int64, items []PlaylistAdd
 	if added == 0 {
 		return 0, ErrNotFound
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE playlists SET updated_at = ? WHERE id = ?`, now, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE playlists SET `+playlistChanged+` WHERE id = ?`, now, id); err != nil {
 		return 0, err
 	}
 	return added, tx.Commit()
@@ -334,7 +356,7 @@ func (s *Store) RemovePlaylistItem(ctx context.Context, id, itemID int64) error 
 	if err := s.affectOne(tx.ExecContext(ctx, `DELETE FROM playlist_items WHERE playlist_id = ? AND id = ?`, id, itemID)); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE playlists SET updated_at = ? WHERE id = ?`, db.Now(), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE playlists SET `+playlistChanged+` WHERE id = ?`, db.Now(), id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -373,7 +395,7 @@ func (s *Store) ReorderPlaylist(ctx context.Context, id int64, itemIDs []int64) 
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE playlists SET updated_at = ? WHERE id = ?`, db.Now(), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE playlists SET `+playlistChanged+` WHERE id = ?`, db.Now(), id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -489,11 +511,24 @@ type HistoryItem struct {
 	TrackItem
 }
 
-// History lists playbacks newest first, leaving out skips (under 10 s heard, not finished).
-// before pages by updated_at.
-// History pages through plays newest first. The cursor is the last row's time and play ID, so rows
-// sharing a millisecond at a page edge are neither lost nor repeated (review #25); beforeID 0 takes
-// every row of that millisecond.
+// historySQL takes the page from the plays alone, by the index of their times, and only then the
+// songs' and albums' rows: planned as one, SQLite read every file and sorted the whole history for
+// its latest page (review #345).
+var historySQL = `WITH page AS MATERIALIZED (
+		SELECT id, started_at, updated_at, listened_ms, counted, finished, track_id, asset_id, album_id
+		FROM plays INDEXED BY plays_recent
+		WHERE (updated_at, id) < (?1, ?2) AND (listened_ms >= 10000 OR finished = 1 OR counted = 1)
+		ORDER BY updated_at DESC, id DESC LIMIT ?3)
+	SELECT p.id, p.started_at, p.updated_at, p.listened_ms, p.counted, p.finished,
+		t.id, t.title, t.artist, coalesce(al.title, ''), coalesce(al.id, 0), coalesce(al.cover_id, 0), t.kind, t.variant, ` + briefCols + `
+	FROM page p JOIN tracks t ON t.id = p.track_id JOIN assets a ON a.id = p.asset_id
+	LEFT JOIN albums al ON al.id = ` + albumNow("p.album_id", "p.track_id") + `
+	ORDER BY p.updated_at DESC, p.id DESC`
+
+// History lists playbacks newest first, leaving out skips (under 10 s heard, not finished), each
+// with the album it was played from as it is now, after merges (review #344). The cursor is the last
+// row's time and play ID, so rows sharing a millisecond at a page edge are neither lost nor repeated
+// (review #25); beforeID 0 takes every row of that millisecond.
 func (s *Store) History(ctx context.Context, limit int, before, beforeID int64) ([]HistoryItem, error) {
 	if before <= 0 {
 		before, beforeID = 1<<62-1, 0
@@ -501,12 +536,7 @@ func (s *Store) History(ctx context.Context, limit int, before, beforeID int64) 
 	if beforeID <= 0 {
 		beforeID = 1<<62 - 1
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.started_at, p.updated_at, p.listened_ms, p.counted, p.finished,
-		t.id, t.title, t.artist, coalesce(al.title, ''), coalesce(al.id, 0), coalesce(al.cover_id, 0), t.kind, t.variant, `+briefCols+`
-		FROM plays p JOIN tracks t ON t.id = p.track_id JOIN assets a ON a.id = p.asset_id
-		LEFT JOIN albums al ON al.id = coalesce(p.album_id, (SELECT e.album_id FROM album_entries e WHERE e.track_id = t.id ORDER BY e.id LIMIT 1))
-		WHERE (p.updated_at < ?1 OR (p.updated_at = ?1 AND p.id < ?2)) AND (p.listened_ms >= 10000 OR p.finished = 1 OR p.counted = 1)
-		ORDER BY p.updated_at DESC, p.id DESC LIMIT ?3`, before, beforeID, limit)
+	rows, err := s.db.QueryContext(ctx, historySQL, before, beforeID, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -313,6 +315,20 @@ func TestUploadOverHTTPThenImportGroup(t *testing.T) {
 	}
 	if r := put(0, audio[:half]); r.Code != http.StatusConflict || !bytes.Contains(r.Body.Bytes(), []byte(fmt.Sprintf(`"received":%d`, half))) {
 		t.Fatalf("repeated chunk should say where to resume: %d %s", r.Code, r.Body)
+	}
+	// Another file sent as one before is told, with a way to send it instead (review #348).
+	sha := func(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+	other := map[string]any{"group": "phone-abcdef02", "path": "Album/01.ogg", "size": 5, "sha256": sha([]byte("first"))}
+	if r := do(t, h, "POST", "/api/v1/uploads", token, other); r.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", r.Code, r.Body)
+	}
+	other["sha256"] = sha([]byte("later"))
+	if r := do(t, h, "POST", "/api/v1/uploads", token, other); r.Code != http.StatusConflict || !bytes.Contains(r.Body.Bytes(), []byte(`"changed":true`)) {
+		t.Fatalf("another file as this one: %d %s", r.Code, r.Body)
+	}
+	other["replace"] = true
+	if r := do(t, h, "POST", "/api/v1/uploads", token, other); r.Code != http.StatusCreated || !bytes.Contains(r.Body.Bytes(), []byte(`"received":0`)) {
+		t.Fatalf("sent instead: %d %s", r.Code, r.Body)
 	}
 	if r := put(half, audio[half:]); r.Code != http.StatusOK {
 		t.Fatalf("chunk 2: %d %s", r.Code, r.Body)

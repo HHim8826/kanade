@@ -74,7 +74,7 @@ var table = sync.OnceValue(func() known {
 })
 
 // wrappers come before what is wrong and say nothing of it.
-var wrappers = []string{"invalid request: ", "invalid setting: ", "invalid source: ", "this file cannot be uploaded: ",
+var wrappers = []string{"invalid request: ", "invalid setting: ", "invalid source: ", "this file cannot be uploaded: ", "another file was sent as this one: ",
 	"reading the file: ", "reading the original: ", "reading the file keeps failing: "}
 
 // Of is what text, an error's, is known as; nil when it is not.

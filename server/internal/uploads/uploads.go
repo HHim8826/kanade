@@ -42,6 +42,9 @@ var (
 	ErrNotFound   = errors.New("no such upload")
 	// ErrRefused marks a file that cannot be taken as it is, however often it is sent.
 	ErrRefused = errors.New("this file cannot be uploaded")
+	// ErrDiffers is a file other than the one an upload of its group and path was started with: its
+	// size or SHA-256 says so (review #348). Replace takes it instead.
+	ErrDiffers = errors.New("another file was sent as this one")
 	groupRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 )
 
@@ -207,7 +210,7 @@ func (s *Store) finalPath(u *Upload) string {
 func (s *Store) SetLowDisk(on bool) { s.lowDisk.Store(on) }
 
 // Create starts an upload, or returns the existing one with the same group and path so that a
-// client can resume after losing its state.
+// client can resume after losing its state; ErrDiffers when that is known to be of another file.
 func (s *Store) Create(ctx context.Context, group, p string, size int64, sha string) (*Upload, error) {
 	if !groupRe.MatchString(group) {
 		return nil, fmt.Errorf("%w: group must be 8-64 letters, digits, - or _", ErrRefused)
@@ -225,8 +228,8 @@ func (s *Store) Create(ctx context.Context, group, p string, size int64, sha str
 		}
 	}
 	if u, err := scan(s.db.QueryRowContext(ctx, `SELECT `+cols+` FROM uploads WHERE grp = ? AND path = ?`, group, clean)); err == nil {
-		if u.Size != size {
-			return nil, fmt.Errorf("%w: %s was already started with a different size", ErrRefused, clean)
+		if u.Size != size || sha != "" && u.sha256 != "" && !strings.EqualFold(u.sha256, sha) {
+			return nil, fmt.Errorf("%w: %s was already started with another file", ErrDiffers, clean)
 		}
 		return u, nil
 	} else if !errors.Is(err, ErrNotFound) {
@@ -264,6 +267,46 @@ func (s *Store) Create(ctx context.Context, group, p string, size int64, sha str
 	}
 	f.Close()
 	return u, nil
+}
+
+// Replace starts an upload as Create does, in place of the one with the same group and path when
+// that is of another file (review #348): what was received of it goes. ErrBusy while an import has
+// the group.
+func (s *Store) Replace(ctx context.Context, group, p string, size int64, sha string) (*Upload, error) {
+	u, err := s.Create(ctx, group, p, size, sha)
+	if !errors.Is(err, ErrDiffers) {
+		return u, err
+	}
+	clean, err := CleanPath(p)
+	if err != nil {
+		return nil, err
+	}
+	old, err := scan(s.db.QueryRowContext(ctx, `SELECT `+cols+` FROM uploads WHERE grp = ? AND path = ?`, group, clean))
+	if err == nil {
+		err = s.drop(ctx, old)
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	return s.Create(ctx, group, p, size, sha)
+}
+
+// drop removes an upload and what was received of it, unless an import has its group.
+func (s *Store) drop(ctx context.Context, u *Upload) error {
+	defer s.lock(u.ID)()
+	r, err := s.db.ExecContext(ctx, `DELETE FROM uploads WHERE id = ? AND NOT `+importing, u.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		if _, err := s.Get(ctx, u.ID); err != nil {
+			return err
+		}
+		return ErrBusy
+	}
+	os.Remove(s.partPath(u))
+	os.Remove(s.finalPath(u))
+	return nil
 }
 
 // Append writes one chunk. offset must equal what the server already has; on mismatch the

@@ -112,10 +112,10 @@ func TestPlaylists(t *testing.T) {
 	if err := s.UpdatePlaylist(ctx, id, "Night drive", "late"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeletePlaylist(ctx, id); err != nil {
+	if err := s.DeletePlaylist(ctx, id, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DeletePlaylist(ctx, id); !errors.Is(err, ErrNotFound) {
+	if err := s.DeletePlaylist(ctx, id, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second delete: %v", err)
 	}
 }
@@ -193,5 +193,72 @@ func TestFoundLyrics(t *testing.T) {
 	}
 	if saved, _ := s.SetFoundLyrics(ctx, 999, "x", true); saved {
 		t.Fatal("stored for a track that does not exist")
+	}
+}
+
+// A playlist is deleted as it was shown, or not at all: renamed, or its songs or rules changed since
+// (within the same millisecond, or with the clock set back, too), it stays (review #343).
+func TestDeletePlaylistAsShown(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	r := publish(t, s, "dp", EntryInput{Title: "Song", Album: "A", AlbumArtist: "X"})
+	shown := func(id int64) int64 {
+		t.Helper()
+		p, err := s.Playlist(ctx, id)
+		if err != nil || p == nil {
+			t.Fatal(p, err)
+		}
+		return p.UpdatedAt
+	}
+	id, err := s.CreatePlaylist(ctx, "Trip", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	smart, err := s.CreateSmartPlaylist(ctx, "Heard", "", Rules{Match: "all", Sort: "random"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE playlists SET updated_at = updated_at + 3600000`); err != nil { // the clock was an hour ahead
+		t.Fatal(err)
+	}
+	var item int64
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		what   string
+		id     int64
+		change func()
+	}{
+		{"renamed", id, func() { must(s.UpdatePlaylist(ctx, id, "Keep", "")) }},
+		{"added to", id, func() {
+			_, err := s.AddToPlaylist(ctx, id, []PlaylistAdd{{TrackID: r.TrackID}, {TrackID: r.TrackID}})
+			must(err)
+		}},
+		{"put in another order", id, func() {
+			p, _ := s.Playlist(ctx, id)
+			item = p.Items[0].ItemID
+			must(s.ReorderPlaylist(ctx, id, []int64{p.Items[1].ItemID, item}))
+		}},
+		{"a song removed", id, func() { must(s.RemovePlaylistItem(ctx, id, item)) }},
+		{"other rules", smart, func() { must(s.SetPlaylistRules(ctx, smart, Rules{Match: "all", Sort: "album"})) }},
+	} {
+		was := shown(c.id)
+		c.change()
+		if err := s.DeletePlaylist(ctx, c.id, was); !errors.Is(err, ErrChanged) {
+			t.Fatalf("%s: %v", c.what, err)
+		}
+		shown(c.id) // still there
+	}
+	for _, v := range []int64{id, smart} {
+		if err := s.DeletePlaylist(ctx, v, shown(v)); err != nil {
+			t.Fatalf("as shown: %v", err)
+		}
+		if err := s.DeletePlaylist(ctx, v, 1); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("gone: %v", err)
+		}
 	}
 }

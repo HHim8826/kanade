@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -96,6 +97,80 @@ func TestTrashLeavesAnotherFile(t *testing.T) {
 				t.Fatalf("its own, read: %v, there %q", err, there())
 			}
 		})
+	}
+}
+
+// Another tool writing in the bucket while a file goes to the trash: what it wrote stays, whether it
+// came before the copy, between the copy and the delete, or (where the service minds the delete's
+// condition) as the delete came; and it stays when the move is tried again (review #341).
+func TestTrashLeavesWhatCameMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	const key = "library/Artist/Album/01 Song.flac"
+	for _, conditions := range []string{"", "ignored", "refused"} {
+		for _, at := range []string{"never", "PUT copy", "HEAD", "DELETE"} {
+			for _, other := range []string{"another, longer song", "another one's"} {
+				if at == "DELETE" && conditions != "" {
+					continue // nothing tells it then
+				}
+				t.Run(fmt.Sprintf("%s/%s/%d", conditions, at, len(other)), func(t *testing.T) {
+					s, data := newSet(t)
+					fake := storagetest.NewS3(t)
+					fake.Conditions = conditions
+					if _, err := addBucket(t, s, fake, "kanade", Managed, fake.SecretKey); err != nil {
+						t.Fatal(err)
+					}
+					dest, err := s.Destination(ctx, "1")
+					if err != nil {
+						t.Fatal(err)
+					}
+					p, sha := file(t, data, "a.flac", "the library's")
+					ref, err := dest.Put(ctx, PutFile{Path: p, Dir: "library/Artist/Album", Name: "01 Song.flac", Size: 13, SHA256: sha})
+					if err != nil {
+						t.Fatal(err)
+					}
+					owe(t, s, ref, 13, sha, time.Now())
+					copied, written := false, false
+					fake.Fail = func(r *http.Request) int {
+						kind := r.Method
+						if r.Header.Get("X-Amz-Copy-Source") != "" {
+							kind = "PUT copy"
+						}
+						if kind == at && !written && (kind == "PUT copy" || copied) {
+							written = true
+							fake.Put("kanade/"+key, []byte(other))
+						}
+						copied = copied || kind == "PUT copy"
+						return 0
+					}
+					if at == "never" {
+						if err := s.Trash(ctx, ref); err != nil || fake.Object("kanade/"+key) != nil {
+							t.Fatalf("its own: %v, still there %v", err, fake.Object("kanade/"+key) != nil)
+						}
+						return
+					}
+					for range 2 {
+						if err := s.Trash(ctx, ref); !errors.Is(err, ErrReplaced) {
+							t.Fatalf("another written there: %v", err)
+						}
+						if o := fake.Object("kanade/" + key); !written || o == nil || string(o.Data) != other {
+							t.Fatalf("what was written there is gone (%v)", written)
+						}
+					}
+					if at == "PUT copy" && conditions != "" {
+						return // the copy made is the other's, and does no harm
+					}
+					var kept []string
+					for _, n := range fake.Names() {
+						if strings.Contains(n, trashDir) {
+							kept = append(kept, string(fake.Object(n).Data))
+						}
+					}
+					if want := map[bool]int{true: 0, false: 1}[at == "PUT copy"]; len(kept) != want || want == 1 && kept[0] != "the library's" {
+						t.Fatalf("in the trash: %q", kept)
+					}
+				})
+			}
+		}
 	}
 }
 

@@ -36,6 +36,9 @@ type S3 struct {
 	Fail func(r *http.Request) int
 	// Requests counts the requests by method and kind ("PUT part", "PUT", "GET list", ...).
 	Requests map[string]int
+	// Conditions is what a condition (If-Match, X-Amz-Copy-Source-If-Match) on a copy or a delete does:
+	// "" is minded, as AWS does; "ignored", as rclone's serve s3 does; "refused" (501).
+	Conditions string
 	// NoRanges answers a ranged GET with the whole object, as a server not supporting ranges does.
 	NoRanges bool
 	// RangeStatus is the status a range is sent with (0: 206); rclone's serve s3 sends 200 with its
@@ -250,10 +253,19 @@ func (s *S3) serve(w http.ResponseWriter, r *http.Request) {
 			s3Fail(w, http.StatusNotFound, "NoSuchKey", "The specified key does not exist.")
 			return
 		}
+		if !s.meets(w, r.Header.Get("X-Amz-Copy-Source-If-Match"), o) {
+			return
+		}
 		cp := *o
 		s.objects[name] = &cp
 		fmt.Fprintf(w, `<CopyObjectResult><ETag>"%s"</ETag></CopyObjectResult>`, o.ETag)
 	case "DELETE":
+		if o := s.objects[name]; r.Header.Get("If-Match") != "" && s.Conditions == "" && o == nil {
+			s3Fail(w, http.StatusNotFound, "NoSuchKey", "The specified key does not exist.")
+			return
+		} else if !s.meets(w, r.Header.Get("If-Match"), o) {
+			return
+		}
 		delete(s.objects, name)
 		w.WriteHeader(http.StatusNoContent)
 	case "POST create":
@@ -337,6 +349,21 @@ func (s *S3) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		s3Fail(w, http.StatusNotImplemented, "NotImplemented", kind)
 	}
+}
+
+// meets says whether o is the object a condition asks for, answering the request when it is not.
+func (s *S3) meets(w http.ResponseWriter, etag string, o *S3Object) bool {
+	switch {
+	case etag == "" || s.Conditions == "ignored":
+		return true
+	case s.Conditions == "refused":
+		s3Fail(w, http.StatusNotImplemented, "NotImplemented", "A header you provided implies functionality that is not implemented")
+		return false
+	case o == nil || etag != `"`+o.ETag+`"`:
+		s3Fail(w, http.StatusPreconditionFailed, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold")
+		return false
+	}
+	return true
 }
 
 func (s *S3) list(w http.ResponseWriter, q url.Values) {

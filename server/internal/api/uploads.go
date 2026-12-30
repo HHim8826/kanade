@@ -15,6 +15,8 @@ func (s *Server) uploadError(w http.ResponseWriter, u *uploads.Upload, err error
 		writeError(w, http.StatusNotFound, err)
 	case errors.Is(err, uploads.ErrRefused):
 		writeError(w, http.StatusBadRequest, err)
+	case errors.Is(err, uploads.ErrDiffers):
+		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "changed": true})
 	case errors.Is(err, uploads.ErrBusy):
 		writeError(w, http.StatusConflict, err)
 	case errors.Is(err, uploads.ErrOverBudget):
@@ -30,21 +32,33 @@ func (s *Server) uploadError(w http.ResponseWriter, u *uploads.Upload, err error
 }
 
 // createUpload: {"group": "...", "path": "Album/Disc 1/01.flac", "size": 123, "sha256": "..."}.
-// Repeating the call for the same group and path returns the existing upload, for resuming.
+// Repeating the call for the same group and path returns the existing upload, for resuming. When the
+// size or SHA-256 says it is another file by now, the answer is 409 with "changed": true, and
+// "replace": true sends it in place of the one before (review #348).
 func (s *Server) createUpload(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Group  string `json:"group"`
 		Path   string `json:"path"`
 		Size   int64  `json:"size"`
 		SHA256 string `json:"sha256"`
+
+		Replace bool `json:"replace"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	u, err := s.uploads.Create(r.Context(), req.Group, req.Path, req.Size, req.SHA256)
+	create := s.uploads.Create
+	if req.Replace {
+		create = s.uploads.Replace
+	}
+	u, err := create(r.Context(), req.Group, req.Path, req.Size, req.SHA256)
 	if err != nil {
-		if !errors.Is(err, uploads.ErrRefused) && !errors.Is(err, uploads.ErrOverBudget) && !errors.Is(err, uploads.ErrLowDisk) {
+		known := false
+		for _, e := range []error{uploads.ErrRefused, uploads.ErrDiffers, uploads.ErrBusy, uploads.ErrOverBudget, uploads.ErrLowDisk} {
+			known = known || errors.Is(err, e)
+		}
+		if !known {
 			s.internal(w, r, err) // not the file's fault: the web client leaves out one that is refused (400)
 			return
 		}

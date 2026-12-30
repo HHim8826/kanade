@@ -418,7 +418,7 @@ var reasons = []struct {
 		"this upload is being imported; cancel the import first",
 	}},
 	{"upload_going", []string{"{n} file(s) in this group are still uploading"}},
-	{"upload_other", []string{"{name} was already started with a different size"}},
+	{"upload_other", []string{"{name} was already started with another file"}},
 
 	// feeds
 	{"no_feed", []string{"no such source"}},

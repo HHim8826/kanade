@@ -458,3 +458,76 @@ func TestLongUploadName(t *testing.T) {
 		t.Errorf("%+v %v", again, err)
 	}
 }
+
+// A file changed between two tries, under the same path of the same group: the client is told, not
+// given what the server has of the file before, whether all of it was received or a part; asked to,
+// the server takes the new one instead. Unchanged, or not known to have changed, it goes on where it
+// stopped (review #348).
+func TestFileChangedSinceSent(t *testing.T) {
+	ctx := context.Background()
+	const group = "cli-0123456789"
+	sum := func(b string) string { h := sha256.Sum256([]byte(b)); return hex.EncodeToString(h[:]) }
+	first, other, longer := "the first song", "a later song..", "a later, longer song"
+	if len(first) != len(other) {
+		t.Fatal("of different sizes")
+	}
+	for _, all := range []bool{true, false} {
+		for _, now := range []string{other, longer} {
+			s := newStore(t, 1<<20)
+			u, err := s.Create(ctx, group, "Album/01.wav", int64(len(first)), sum(first))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sent := first
+			if !all {
+				sent = first[:5]
+			}
+			if _, err := s.Append(ctx, u.ID, 0, strings.NewReader(sent), int64(len(sent))); err != nil {
+				t.Fatal(err)
+			}
+			if all {
+				if _, err := s.Complete(ctx, u.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, sha := range []string{sum(first), strings.ToUpper(sum(first)), ""} { // the same, or not said
+				if again, err := s.Create(ctx, group, "Album/01.wav", int64(len(first)), sha); err != nil || again.ID != u.ID || again.Received != int64(len(sent)) {
+					t.Fatalf("all %v: the same again: %+v %v", all, again, err)
+				}
+				if again, err := s.Replace(ctx, group, "Album/01.wav", int64(len(first)), sha); err != nil || again.ID != u.ID {
+					t.Fatalf("all %v: the same, to replace: %+v %v", all, again, err)
+				}
+			}
+			if _, err := s.Create(ctx, group, "Album/01.wav", int64(len(now)), sum(now)); !errors.Is(err, ErrDiffers) {
+				t.Fatalf("all %v: another file: %v", all, err)
+			}
+			if kept, _ := s.Get(ctx, u.ID); kept == nil || kept.Received != int64(len(sent)) {
+				t.Fatalf("all %v: what was sent went without being asked: %+v", all, kept)
+			}
+			s.db.Exec(`INSERT INTO import_batches (kind, source, state, created_at) VALUES ('upload', ?, 'running', 0)`, group)
+			if _, err := s.Replace(ctx, group, "Album/01.wav", int64(len(now)), sum(now)); !errors.Is(err, ErrBusy) {
+				t.Fatalf("all %v: being imported: %v", all, err)
+			}
+			s.db.Exec(`UPDATE import_batches SET state = 'canceled'`)
+			re, err := s.Replace(ctx, group, "Album/01.wav", int64(len(now)), sum(now))
+			if err != nil || re.ID == u.ID || re.Received != 0 || re.State != StateReceiving {
+				t.Fatalf("all %v: replaced: %+v %v", all, re, err)
+			}
+			if _, err := s.ReadyForImport(ctx, group); err == nil {
+				t.Fatal("ready to import without it")
+			}
+			if _, err := s.Append(ctx, re.ID, 0, strings.NewReader(now), int64(len(now))); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Complete(ctx, re.ID); err != nil {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(filepath.Join(s.GroupDir(group), "Album", "01.wav")); string(b) != now {
+				t.Fatalf("all %v: %q is what would be imported", all, b)
+			}
+			if left, _ := os.ReadDir(s.partsDir()); len(left) != 0 {
+				t.Fatalf("all %v: parts left: %v", all, left)
+			}
+		}
+	}
+}

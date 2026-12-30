@@ -4,7 +4,8 @@
 usage: upload-folder.py FOLDER [--server URL] [--token TOKEN | --token-file PATH] [--stop-after-chunks N]
 
 Files keep their paths relative to FOLDER, so disc folders and cover images still group
-correctly. Chunks are 32 MB; an interrupted run resumes when started again with the same folder.
+correctly. Chunks are 32 MB; an interrupted run resumes when started again with the same folder,
+sending again a file that changed in between.
 """
 import argparse
 import hashlib
@@ -69,8 +70,11 @@ def main():
         with open(path, "rb") as f:
             for block in iter(lambda: f.read(1 << 20), b""):
                 h.update(block)
-        status, r = call(a.server, token, "POST", "/api/v1/uploads",
-                         {"group": group, "path": rel, "size": size, "sha256": h.hexdigest()})
+        new = {"group": group, "path": rel, "size": size, "sha256": h.hexdigest()}
+        status, r = call(a.server, token, "POST", "/api/v1/uploads", new)
+        if status == 409 and isinstance(r, dict) and r.get("changed"):  # the server has it as it was before
+            print(f"  {rel}: changed since it was sent, sending it again")
+            status, r = call(a.server, token, "POST", "/api/v1/uploads", {**new, "replace": True})
         if status != 201:
             sys.exit(f"{rel}: {status} {r}")
         up, chunk = r["upload"], r["chunk_size"]
@@ -103,7 +107,7 @@ def main():
     secs = time.time() - t0
     print(f"uploaded {sent_bytes / 2**20:.1f} MiB in {secs:.1f}s ({sent_bytes / 2**20 / max(secs, 0.001):.1f} MiB/s)")
     status, r = call(a.server, token, "POST", "/api/v1/imports", {"upload_group": group})
-    if status != 201:
+    if status not in (200, 201):  # 200: the batch made when it was asked before
         sys.exit(f"import: {status} {r}")
     print(f"import batch {r['id']} with {r['files']} audio file(s)")
 
