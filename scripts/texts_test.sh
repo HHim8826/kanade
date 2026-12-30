@@ -43,7 +43,7 @@ is "a text nobody translated" "$(m 'c {1} {2}' x)" 'c x '
 spoken() { # spoken ASKED KEPT INSTALLED LC_ALL LANG
   (
     STATE_FILE="$tmp/etc/manager.conf"
-    rm -rf "$tmp/etc"
+    rm -rf "${tmp:?}/etc"
     mkdir "$tmp/etc"
     [ -z "$2" ] || save_lang "$2"
     [ -z "$3" ] || touch "$STATE_FILE"
