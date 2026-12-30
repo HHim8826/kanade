@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
-import { fmtDate, tr, words } from '../i18n.js';
+import { fmtDate, sentences, tr, words } from '../i18n.js';
 import { playQueue, playSmart } from '../player.js';
 import { go } from '../router.js';
 import { Dialog, ErrorBox, Icon, IconButton, Spinner, fmtTime, html, showDialog, toast, useLoad } from '../ui.js';
@@ -140,8 +140,8 @@ export function SmartEditor({ playlist, close }) {
       ${incomplete ? html`<p class="sub">${tr('選好每個條件的分類、專輯或歌手後會顯示結果。')}</p>`
         : preview.key === key && preview.error ? html`<${ErrorBox} error=${preview.error} />`
           : !p ? html`<${Spinner} />`
-            : html`<p>${tr('{songs}，{time}{matches}。', { songs: html`<b>${tr('{n} 首', { n: p.count })}</b>`, time: fmtTime(p.duration_ms), matches: p.matches > p.count ? tr('（符合條件的有 {matches} 首，依上限取前面的）', { matches: p.matches }) : '' })}
-              ${r.sort === 'random' ? tr('隨機排序每次開啟都不同。') : ''}</p>
+            : html`<p>${sentences(tr('{songs}，{time}{matches}。', { songs: html`<b>${tr('{n} 首', { n: p.count })}</b>`, time: fmtTime(p.duration_ms), matches: p.matches > p.count ? tr('（符合條件的有 {matches} 首，依上限取前面的）', { matches: p.matches }) : '' }),
+              r.sort === 'random' && tr('隨機排序每次開啟都不同。'))}</p>
               ${p.count === 0 ? html`<p class="sub">${tr('目前沒有符合的歌。')}</p>` : html`<ol class="plain-list preview-list">${p.tracks.slice(0, 8).map((t) => html`<li key=${t.id}>
                 ${t.title}<span class="sub"> · ${t.artist}</span></li>`)}${p.count > 8 && html`<li class="sub">…</li>`}</ol>`}`}
     </div>

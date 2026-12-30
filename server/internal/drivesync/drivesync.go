@@ -24,6 +24,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/gdrive"
 	"github.com/HHim8826/kanade/server/internal/library"
+	"github.com/HHim8826/kanade/server/internal/reason"
 )
 
 type Drive interface {
@@ -82,12 +83,14 @@ type Status struct {
 	LastFullRes *Result `json:"last_full_result,omitempty"`
 	LastInbox   int64   `json:"last_inbox,omitempty"`
 	LastError   string  `json:"last_error,omitempty"`
+	reason.Is           // what LastError is known as (D17)
 	// BaselinePending: no full pass has checked the library since the change feed (re)started, so
 	// files gone before then are not known yet.
 	BaselinePending bool `json:"baseline_pending"`
 	// TrashPending counts deleted files still to be moved to the Drive trash (retried).
-	TrashPending int    `json:"trash_pending,omitempty"`
-	TrashError   string `json:"trash_error,omitempty"`
+	TrashPending int            `json:"trash_pending,omitempty"`
+	TrashError   string         `json:"trash_error,omitempty"`
+	TrashErrorIs *reason.Reason `json:"trash_error_is,omitempty"`
 }
 
 func (s *Syncer) Status() Status {
@@ -97,6 +100,7 @@ func (s *Syncer) Status() Status {
 	ctx := context.Background()
 	st.BaselinePending = s.baselinePending(ctx)
 	st.TrashPending, st.TrashError, _ = s.Lib.TrashPending(ctx)
+	st.Is, st.TrashErrorIs = reason.For(st.LastError), reason.Of(st.TrashError)
 	if st.LastFull == 0 {
 		var last struct {
 			At     int64   `json:"at"`

@@ -1,6 +1,6 @@
 import { useEffect, useState } from '../../vendor/hooks.module.js';
 import { get, post } from '../api.js';
-import { fmtMoment, tr, words } from '../i18n.js';
+import { fmtMoment, sentences, tr, words } from '../i18n.js';
 import { errorSaid } from '../reasons.js';
 import { go } from '../router.js';
 import { Dialog, ErrorBox, Icon, Spinner, fmtBytes, html, showDialog, toast, useLoad } from '../ui.js';
@@ -81,10 +81,10 @@ function MoveFiles({ origin, albums, title, close, onDone }) {
     ${plan.key === key && plan.error && html`<${ErrorBox} error=${plan.error} />`}
     ${chosen && !p && !plan.error && html`<${Spinner} />`}
     ${p && html`<div class="merge-plan">
-      <p>${p.files
+      <p>${sentences(p.files
         ? html`<b>${p.songs ? tr('{songs} 首歌', { songs: p.songs }) : ''}${p.songs && others ? tr('和 ') : ''}${others ? tr('{others} 個封面、CUE／LOG 或內頁圖', { others }) : ''}</b>${tr('會搬到「{dest_name}」{bytes}。', { dest_name: p.dest_name, bytes: p.bytes ? tr('（約 {bytes}）', { bytes: fmtBytes(p.bytes) }) : '' })}`
-        : tr('沒有要搬的檔案。')}
-        ${p.here ? tr('{here} 個已經在「{dest_name}」。', { here: p.here, dest_name: p.dest_name }) : ''}${p.fixed ? tr('{fixed} 個在只讀來源裡，留在原處。', { fixed: p.fixed }) : ''}</p>
+        : tr('沒有要搬的檔案。'),
+      p.here > 0 && tr('{here} 個已經在「{dest_name}」。', { here: p.here, dest_name: p.dest_name }), p.fixed > 0 && tr('{fixed} 個在只讀來源裡，留在原處。', { fixed: p.fixed }))}</p>
       ${p.missing > 0 && html`<p class="state-failed">${tr('另有 {missing} 首遺失的歌，檔案已不在這裡，沒辦法搬；要刪除或找回它們之後，才能移除這個位置。', { missing: p.missing })}</p>`}
       ${p.default && html`<p class="state-failed">${tr('「{title}」仍是新匯入的位置：之後匯入的音樂還是會存到這裡。要清空它的話，先在「儲存位置」最上方把新匯入的位置改到別處。', { title })}</p>`}
       ${p.files > 0 && html`<p class="hint tight">${tr('每個檔案複製到新位置並核對 SHA-256 之後，曲庫才改從新位置讀取，播放中的歌不受影響；原本的檔案 15 分鐘後移到它所在位置的垃圾桶。在雲端之間搬移時，檔案會先經過伺服器的暫存空間。目的地暫時連不上或空間不夠時會等一下再試，可以在「任務」查看進度或取消。')}</p>`}

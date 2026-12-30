@@ -316,7 +316,7 @@ function AlbumEditor({ album, close }) {
       <${Field} label=${tr('別名（每行一個）')} value=${f.aliases} onInput=${set('aliases')} multiline rows=${2} wide />
     </div>
     <div class="section-head"><h3 class="section-title small">${tr('歌曲')}</h3>
-      <button class="btn text" disabled=${!f.album_artist.trim()} onClick=${() => setRows(rows.map((r) => ({ ...r, artist: f.album_artist })))}>${tr('全部的歌手設為專輯歌手')}</button></div>
+      <button class="btn text wraps" disabled=${!f.album_artist.trim()} onClick=${() => setRows(rows.map((r) => ({ ...r, artist: f.album_artist })))}>${tr('全部的歌手設為專輯歌手')}</button></div>
     <div class="entry-rows">
       <div class="entry-row head" aria-hidden="true"><span>${tr('碟')}</span><span>${tr('曲序')}</span><span>${tr('曲名')}</span><span>${tr('歌手')}</span></div>
       ${rows.map((r, i) => html`<div class="entry-row" role="group" aria-label=${tr('第 {i} 列', { i: i + 1 })} key=${r.entry_id}>

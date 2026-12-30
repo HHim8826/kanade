@@ -2,8 +2,8 @@
 // collections already somewhere (a NAS, a OneDrive) imported where they are.
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
-import { fmtMoment, tr, words } from '../i18n.js';
-import { errorSaid } from '../reasons.js';
+import { fmtMoment, sentences, tr, words } from '../i18n.js';
+import { errorSaid, reasonIs } from '../reasons.js';
 import { keepPlaces, loadPlaces, places } from '../places.js';
 import { useStore } from '../store.js';
 import { confirmDialog, Field, textDialog, useRunner } from './organize.js';
@@ -23,7 +23,7 @@ function stateLine(st) {
   if (st.kind === 'onedrive' && !odConfig(st).folder) return html`<span class="sub state-failed">${tr('已連線 {account}，還沒選擇資料夾：按「選擇資料夾」。', { account: odConfig(st).account })}</span>`;
   if (!st.state) return html`<span class="sub">${tr('還沒檢查')}</span>`;
   if (st.state !== 'ok') {
-    const auth = st.kind === 'onedrive' && st.error_is && ['store_auth', 'onedrive_secret', 'onedrive_off'].includes(st.error_is.reason);
+    const auth = st.kind === 'onedrive' && reasonIs(st.error_is, 'store_auth', 'onedrive_secret', 'onedrive_off');
     return html`<span class="sub state-failed">${tr('{x}：{error}', { x: st.state === 'offline' ? tr('目前無法使用（未掛載、離線或連不上）') : tr('無法使用'), error: errorSaid(st) })}</span>
       ${auth && html`<span class="sub state-failed">${tr('Microsoft 不再接受這次登入（密碼改了、在帳號移除了存取權，或用戶端密碼過期）：按「重新連線」，用戶端密碼過期的話先「更新用戶端密碼」。')}</span>`}`;
   }
@@ -266,10 +266,10 @@ export function StorageLocations({ first }) {
           <option value="drive">Google Drive${drive.connected ? '' : tr('（尚未連線）')}</option>
           ${managed.map((s) => html`<option value=${String(s.id)}>${tr('{name}（{kinds}）', { name: s.name, kinds: kinds[s.kind] })}</option>`)}
         </select><//>
-      ${defaultOffline && html`<div class="task-error">${v.default === 'drive'
+      ${defaultOffline && html`<div class="task-error">${sentences(v.default === 'drive'
         ? tr('還沒連線 Google Drive：匯入會失敗。請連線 Google Drive，或新增一個存放位置並選它。')
-        : tr('這個位置目前無法使用：匯入會失敗，直到它恢復。')}${v.stores.some((s) => s.mode === 'source')
-        ? tr('只讀來源的歌仍可原位匯入，但需要轉檔或分軌的檔案會匯入失敗（之後可以在任務重試），只內嵌在音檔裡的封面也不會保存。') : ''}</div>`}
+        : tr('這個位置目前無法使用：匯入會失敗，直到它恢復。'), v.stores.some((s) => s.mode === 'source')
+        && tr('只讀來源的歌仍可原位匯入，但需要轉檔或分軌的檔案會匯入失敗（之後可以在任務重試），只內嵌在音檔裡的封面也不會保存。'))}</div>`}
     </div>
     <${DriveRow} drive=${drive} isDefault=${v.default === 'drive'} managed=${managed} onChange=${load} />
     ${v.stores.map((st) => html`<${StoreRow} key=${st.id} st=${st} isDefault=${String(st.id) === v.default} onChange=${load} />`)}

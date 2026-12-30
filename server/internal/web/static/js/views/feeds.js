@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
 import { fmtMoment, tr, words } from '../i18n.js';
+import { errorSaid } from '../reasons.js';
 import { go, href } from '../router.js';
 import { Dialog, Empty, ErrorBox, Icon, IconButton, PageTitle, Spinner, Tabs, fmtBytes, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
 import { GONE, gone } from './organize.js';
@@ -134,6 +135,7 @@ function ItemRow({ it, live }) {
     setBusy(false);
   };
   const busyNow = underWay(state) || state === 'seeding' || state === 'completed';
+  const error = errorSaid({ error: it.auto_error, error_is: it.error_is });
   const [label, tone] = underWay(state) ? [tr('下載中'), ''] : dlLook[state] || [];
   return html`<li class="feed-item">
     <div class="grow">
@@ -147,8 +149,8 @@ function ItemRow({ it, live }) {
         ${!busyNow && it.auto_state === 'failed' && html` <span class="pill warn">${tr('自動下載失敗')}</span>`}
         ${!it.download && html` <span class="pill warn">${tr('只有網頁，無法直接下載')}</span>`}
       </div>
-      ${!busyNow && it.auto_error && html`<div class="task-error">${it.auto_state === 'failed' ? tr('自動下載失敗，已停止重試：{error}', { error: it.auto_error })
-        : it.auto_state === 'pending' ? tr('自動下載暫時失敗，稍後再試：{error}', { error: it.auto_error }) : tr('自動下載：{error}', { error: it.auto_error })}</div>`}
+      ${!busyNow && it.auto_error && html`<div class="task-error">${it.auto_state === 'failed' ? tr('自動下載失敗，已停止重試：{error}', { error })
+        : it.auto_state === 'pending' ? tr('自動下載暫時失敗，稍後再試：{error}', { error }) : tr('自動下載：{error}', { error })}</div>`}
     </div>
     <div class="feed-actions">
       ${it.download && !busyNow && html`<button class="btn tonal" disabled=${busy} onClick=${download}>
@@ -193,7 +195,7 @@ function SourceList({ sources, reload }) {
         <div class="title">${s.name}${!s.enabled && html` <span class="chip">${tr('已停用')}</span>`}${s.auto_download && html` <span class="chip state-completed">${tr('自動下載')}</span>`}</div>
         <div class="sub path">${s.url}</div>
         <div class="sub">
-          ${s.last_error ? html`<span class="state-failed">${tr('更新失敗 {failures} 次：{last_error}', { failures: s.failures, last_error: s.last_error })}</span>` : tr('上次更新：{ago}', { ago: ago(s.last_ok_at) })}
+          ${s.last_error ? html`<span class="state-failed">${tr('更新失敗 {failures} 次：{last_error}', { failures: s.failures, last_error: errorSaid({ error: s.last_error, error_is: s.error_is }) })}</span>` : tr('上次更新：{ago}', { ago: ago(s.last_ok_at) })}
           ${tr('· {items} 個條目 · 每 {interval_min} 分鐘{next_poll_at}', { items: s.items, interval_min: s.interval_min, next_poll_at: s.enabled && s.next_poll_at ? tr(' · 下次 {next_poll_at}', { next_poll_at: clock(s.next_poll_at) }) : '' })}
         </div>
         ${(s.include || s.exclude) && html`<div class="sub rules">${s.include && html`<span>${tr('包含：{split}', { split: s.include.split('\n').join(tr('｜')) })}</span>`}
@@ -267,7 +269,7 @@ function SourceDialog({ src, close, reload }) {
             ${nyaaFilters.map(([k, label]) => html`<option value=${k}>${label}</option>`)}</select></label>
           <label class="field">${tr('關鍵字')}<input value=${nyaa.q} placeholder=${tr('作品、歌手等關鍵字')} onInput=${(e) => setNyaa({ ...nyaa, q: e.target.value })} /></label>
         </div>
-        <button type="button" class="btn tonal" onClick=${applyNyaa}>${tr('套用到下面的網址')}</button>
+        <button type="button" class="btn tonal wraps" onClick=${applyNyaa}>${tr('套用到下面的網址')}</button>
       </div>`}
       <div class="form-grid">
         <label class="field">${tr('名稱')}<input value=${f.name} required maxlength="200" onInput=${set('name')} /></label>

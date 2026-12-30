@@ -77,11 +77,24 @@ function load(l) {
   return files.get(l.code);
 }
 
+// localeOf is the language a choice stands for.
+const localeOf = (choice) => (choice === 'auto' ? browserLocale() : LOCALES.find((x) => x.code === choice) || BASE);
+
+// shownChoice is what the picker says: the choice made, or, its language not shown (its file could
+// not be loaded when the page opened), the one that is.
+export const shownChoice = ({ choice, code } = lang.get()) => (choice && localeOf(choice).code === code ? choice : code);
+
 let asked = 0;
 async function show(choice) {
-  const n = ++asked, l = choice === 'auto' ? browserLocale() : LOCALES.find((x) => x.code === choice) || BASE;
-  const texts = await load(l);
-  if (n !== asked) return; // another was chosen meanwhile
+  const n = ++asked, l = localeOf(choice);
+  let texts;
+  try {
+    texts = await load(l);
+  } catch (e) {
+    if (n !== asked) return; // another was chosen meanwhile: that this one failed is no matter
+    throw e;
+  }
+  if (n !== asked) return;
   document.documentElement.lang = l.code;
   plurals = new Intl.PluralRules(l.code);
   lang.set({ code: l.code, tag: regional(l), choice, texts });
@@ -97,7 +110,8 @@ export function startLang() {
   const tryIt = (left) => show(choice).catch(() => {
     if (left > 0) setTimeout(() => { if (!chosen) tryIt(left - 1); }, 10_000);
   });
-  return Promise.race([tryIt(4), new Promise((r) => { setTimeout(r, 5000); })]);
+  return Promise.race([tryIt(4), new Promise((r) => { setTimeout(r, 5000); })])
+    .then(() => { document.documentElement.lang = lang.get().code; }); // js/theme-init.js took it as loaded
 }
 
 // chooseLang shows a language and keeps the choice, or fails and leaves all as it was.
@@ -159,6 +173,13 @@ export function words(table) {
     else out[k] = v && typeof v === 'object' && !(v instanceof Set) ? words(v) : v;
   }
   return out;
+}
+
+// sentences puts whole sentences one after another (what is empty left out), with a space between
+// where the language has one. For html, which drops the line breaks of its template.
+export function sentences(...list) {
+  const said = list.filter(Boolean);
+  return lang.get().code === 'en' ? said.flatMap((s, i) => (i ? [' ', s] : [s])) : said;
 }
 
 // Dates, times and numbers as the language shown writes them, the hours of a day 0 to 23 in all.

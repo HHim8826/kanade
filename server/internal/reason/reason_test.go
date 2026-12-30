@@ -74,7 +74,8 @@ var older = map[string]bool{
 	"Bangumi 不再接受這個連結（授權過期或被撤銷），請重新連結。":                             true,
 	"Discord 不再接受這個連結（授權被撤銷或已失效），請重新連結。":                            true,
 	"Discord 拒絕用這個連結更新狀態，換了新的授權也一樣：請確認應用程式的 Social SDK 仍然開著，再重新連結。": true,
-	"「{keep}」已經記為「{name}」":                                          true,
+	`Get "{url}": {error}`: true,
+	"「{keep}」已經記為「{name}」": true,
 }
 
 // Every text of the table is one the server writes: a change of its words there is one here too.

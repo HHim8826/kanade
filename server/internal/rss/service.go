@@ -18,6 +18,7 @@ import (
 
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/netguard"
+	"github.com/HHim8826/kanade/server/internal/reason"
 )
 
 const (
@@ -113,6 +114,7 @@ type Source struct {
 	LastOKAt     int64  `json:"last_ok_at"`
 	Failures     int    `json:"failures"`
 	LastError    string `json:"last_error,omitempty"`
+	reason.Is           // what LastError is known as (D17)
 	Items        int    `json:"items"`
 	Matched      int    `json:"matched"` // items the include rules match (computed)
 	pass, cookie string
@@ -132,6 +134,7 @@ func scanSource(sc interface{ Scan(...any) error }) (*Source, error) {
 		return nil, err
 	}
 	s.HasPassword, s.HasCookie = s.pass != "", s.cookie != ""
+	s.Is = reason.For(s.LastError)
 	if u, err := url.Parse(s.URL); err == nil {
 		s.Searchable = u.Query().Has("q")
 	}
@@ -636,6 +639,7 @@ type Item struct {
 	Downloaded    bool   `json:"downloaded"`
 	AutoState     string `json:"auto_state,omitempty"` // pending | done | failed (review #23)
 	AutoError     string `json:"auto_error,omitempty"`
+	reason.Is            // what AutoError is known as (D17)
 }
 
 const itemSQL = `SELECT i.id, i.source_id, s.name, i.guid, i.title, i.page, i.download, i.info_hash, i.size, i.seeders,
@@ -652,6 +656,7 @@ func (s *Service) scanItems(ctx context.Context, rows *sql.Rows) ([]Item, error)
 			&it.Seeders, &it.Published, &it.FirstSeen, &include, &exclude, &it.DownloadID, &it.AutoState, &it.AutoError); err != nil {
 			return nil, err
 		}
+		it.Is = reason.For(it.AutoError)
 		it.Match = Match(include, exclude, it.Title)
 		out = append(out, it)
 	}

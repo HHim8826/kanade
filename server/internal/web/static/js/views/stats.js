@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get } from '../api.js';
-import { fmtDate, tr, words } from '../i18n.js';
+import { fmtDate, sentences, tr, words } from '../i18n.js';
 import { fromTrack, playQueue } from '../player.js';
 import { href, keepInAddress, parseHash } from '../router.js';
 import { Cover, Dialog, Empty, ErrorBox, Icon, IconButton, Spinner, html, radioKeys, showDialog, toast, useLoad } from '../ui.js';
@@ -219,8 +219,8 @@ function Heatmap({ q, today, rev }) {
       <span class="year">${year}</span>
       <${IconButton} icon="back" label=${tr('後一年')} className="flip" disabled=${year >= thisYear} onClick=${() => toYear(year + 1)} />
     </div>
-    <div class="heat-line"><p class="sub">${data.data ? tr('{year} 年共聽了 {total}，{n} 天有聽。', { year, total: fmtDur(total), n: data.data.days.filter((d) => d.ms >= 60_000).length }) : '\u00a0'}
-      ${data.data && data.data.estimated_until ? tr('{estimated_until} 以前的時間是從舊的播放紀錄推算的（每次播放從最後回報往前算），跨午夜的部分可能歸錯日子。', { estimated_until: data.data.estimated_until }) : ''}</p>
+    <div class="heat-line"><p class="sub">${sentences(data.data ? tr('{year} 年共聽了 {total}，{n} 天有聽。', { year, total: fmtDur(total), n: data.data.days.filter((d) => d.ms >= 60_000).length }) : '\u00a0',
+      data.data && data.data.estimated_until && tr('{estimated_until} 以前的時間是從舊的播放紀錄推算的（每次播放從最後回報往前算），跨午夜的部分可能歸錯日子。', { estimated_until: data.data.estimated_until }))}</p>
       <button class="btn tonal" disabled=${!total} onClick=${() => showYearCard(year, q, today)}><${Icon} name="image" />${tr('{year} 年回顧圖卡', { year })}</button></div>
     ${data.error && html`<${ErrorBox} error=${data.error} onRetry=${data.reload} />`}
     <div class="heat-area" ref=${area}>

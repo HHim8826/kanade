@@ -1,7 +1,7 @@
 import { useEffect, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
 import { addToPlaylist, favs } from '../actions.js';
-import { tr } from '../i18n.js';
+import { sentences, tr } from '../i18n.js';
 import { enqueue, fromEntry, intent, playNext, playQueue } from '../player.js';
 import { driveOnly, trashLeft, trashNote } from '../places.js';
 import { go } from '../router.js';
@@ -135,9 +135,9 @@ function MergeAlbums({ albums, close, onDone }) {
     ${plan.key === key && plan.error && html`<${ErrorBox} error=${plan.error} />`}
     ${!p && !plan.error && html`<${Spinner} />`}
     ${p && html`<div class="merge-plan">
-      <p>${tr('{songs}會在「{title}」{dups}。', { songs: html`<b>${tr('{n} 首', { n: p.moves.length - dups })}</b>`, title: p.target.title, dups: dups ? tr('，{dups} 首已有同一個音檔，不會重複加入', { dups }) : '' })}
-        ${p.emptied.length ? tr('{n} 張專輯會清空，之後用它們的標籤匯入的檔案也會歸到這裡。', { n: p.emptied.length }) : ''}
-        ${tr('{sidecars}音檔不會重新下載或上傳。可在修改紀錄撤回。', { sidecars: p.sidecars ? tr('{sidecars} 個 CUE／LOG 附屬檔案跟著過去。', { sidecars: p.sidecars }) : '' })}</p>
+      <p>${sentences(tr('{songs}會在「{title}」{dups}。', { songs: html`<b>${tr('{n} 首', { n: p.moves.length - dups })}</b>`, title: p.target.title, dups: dups ? tr('，{dups} 首已有同一個音檔，不會重複加入', { dups }) : '' }),
+        p.emptied.length > 0 && tr('{n} 張專輯會清空，之後用它們的標籤匯入的檔案也會歸到這裡。', { n: p.emptied.length }),
+        tr('{sidecars}音檔不會重新下載或上傳。可在修改紀錄撤回。', { sidecars: p.sidecars ? tr('{sidecars} 個 CUE／LOG 附屬檔案跟著過去。', { sidecars: p.sidecars }) : '' }))}</p>
       ${discs.length > 0 && html`<ol class="plain-list sections-list">${discs.map(([d, name]) => html`<li key=${d}>${tr('{name}（{count} 首）', { name, count: count(d) })}</li>`)}</ol>`}
     </div>`}
   <//>`;

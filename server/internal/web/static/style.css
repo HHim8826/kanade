@@ -391,6 +391,7 @@ body.locked .content { overflow: hidden; }
 .form-grid .field input, .form-grid .field textarea { width: 100%; min-width: 0; }
 @media (max-width: 560px) { .form-grid { grid-template-columns: 1fr; } }
 .hint.tight { margin: 0; font-size: 12px; }
+.hint .link { overflow-wrap: anywhere; }
 .seg label { display: flex; align-items: center; padding: 8px 16px; cursor: pointer; color: var(--on-surface); font-size: 14px; }
 @media (max-width: 560px) {
   .seg.stack > label { justify-content: flex-start; }
@@ -445,7 +446,8 @@ button.plain { border: 0; background: none; font: inherit; color: inherit; text-
 .edit-title .title { overflow-wrap: anywhere; }
 .edit-details { list-style: none; margin: 8px 0 0; padding: 8px 12px; border-radius: var(--radius-s); background: var(--surface-container-low); font-size: 14px; }
 .edit-details li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 0; }
-.edit-details .diff-field { width: auto; }
+.edit-details .diff-field { max-width: 100%; width: auto; overflow-wrap: anywhere; }
+.edit-details .diff-values { flex-basis: 180px; }
 .mb-head a.link { color: var(--primary); }
 
 /* ---- import preview (P2-3) ---- */
@@ -626,7 +628,7 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 
 /* ---- selecting several albums or songs (review #83) ---- */
 .select-info { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.select-info .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-info .grow { min-width: 7.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .select-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .select-actions .btn { height: 36px; padding: 0 14px; font-size: 14px; }
 .select-hint { margin: 4px 0 2px 48px; }
@@ -651,7 +653,7 @@ details.auth summary { cursor: pointer; color: var(--on-surface-variant); font-s
 @media (max-width: 600px) { /* one scrolling row of actions: the bar stays small on a phone */
   .select-actions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 8px -12px 0; padding: 0 12px; }
   .select-actions .btn { flex: none; }
-  .select-info .btn { padding: 0 8px; }
+  .select-info .btn { padding-inline: 8px; flex-shrink: 1; }
 }
 .grouping { margin: 8px 0 12px; }
 .grouping > .sub { margin-bottom: 6px; }

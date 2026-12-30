@@ -136,7 +136,7 @@ let taking = 0; // the latest take-over: an older one's answer arriving late doe
 // only its last song can be continued here.
 export async function takeOver(d) {
   const my = ++taking, name = nameOf(d), began = generation();
-  if (!d.online || !d.player) return fallback(d, d.gone ? tr('已經離開') : tr('目前收不到要求'));
+  if (!d.online || !d.player) return fallback(d, d.gone ? tr('「{name}」已經離開', { name }) : tr('「{name}」目前收不到要求', { name }));
   toast(tr('正在接手「{name}」的播放…', { name }));
   let snap;
   try {

@@ -159,8 +159,8 @@ function DriveSync({ first, conf }) {
       ${!sync.data && sync.loading && html`<${Spinner} />`}
       <${ErrorBox} error=${sync.error} onRetry=${sync.reload} />
       <div class="sub">${tr('上次檢查：{last_checked}', { last_checked: when(s.last_checked) })}</div>
-      ${s.last_error && html`<div class="task-error">${s.last_error}</div>`}
-      ${s.trash_pending > 0 && html`<div class="sub state-failed">${tr('{trash_pending} 個已永久刪除的檔案還沒移到 Drive 垃圾桶，會自動重試{trash_error}。', { trash_pending: s.trash_pending, trash_error: s.trash_error ? tr('（上次錯誤：{trash_error}）', { trash_error: s.trash_error }) : '' })}</div>`}
+      ${s.last_error && html`<div class="task-error">${errorSaid({ error: s.last_error, error_is: s.error_is })}</div>`}
+      ${s.trash_pending > 0 && html`<div class="sub state-failed">${tr('{trash_pending} 個已永久刪除的檔案還沒移到 Drive 垃圾桶，會自動重試{trash_error}。', { trash_pending: s.trash_pending, trash_error: s.trash_error ? tr('（上次錯誤：{trash_error}）', { trash_error: errorSaid({ error: s.trash_error, error_is: s.trash_error_is }) }) : '' })}</div>`}
       ${s.baseline_pending && html`<div class="sub state-failed">${tr('基準對帳尚未完成：開始同步或變更紀錄過期後，會自動做一次完整對帳；完成前，之前就已在 Drive 刪除的檔案可能還沒標出。')}</div>`}
       <div class="sub">${tr('上次完整對帳：{last_full}{checked}', { last_full: when(s.last_full), checked: res ? tr('（檢查 {checked} 個，標為遺失 {missing}，恢復 {restored}）', { checked: res.checked, missing: res.missing, restored: res.restored }) : '' })}</div>
       <div class="actions"><button class="btn tonal" disabled=${s.full_running} onClick=${reconcile}><${Icon} name="refresh" />${s.full_running ? tr('對帳中…') : tr('完整對帳')}</button>

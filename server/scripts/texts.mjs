@@ -87,6 +87,11 @@ export function checkTexts(code, dict, all) {
     const forms = s.split('||');
     if (forms.length > (code === 'en' ? 2 : 1)) out.push(`${code}: too many forms: ${t}`);
     if (params(forms[forms.length - 1]) !== params(t) || forms.length > 1 && params(forms[0]).split(' ').some((p) => !params(t).split(' ').includes(p))) out.push(`${code}: other {names} than in: ${t}`);
+    if (forms.length === 2) { // the first number named picks the form: no other may come before what differs
+      let i = 0;
+      while (i < forms[0].length && forms[0][i] === forms[1][i]) i++;
+      if (params(forms[0].slice(0, i)).includes(' ')) out.push(`${code}: say {n|one|many} where a word has forms, as another {name} comes before the number: ${s}`);
+    }
     if (code === 'en' && CJK.test(s.replace(/カラオケ|番组计划|inbox\/(重複|已處理)/g, ''))) out.push(`${code}: Chinese left in: ${s}`);
   }
   return out;

@@ -40,32 +40,45 @@ T=(['a {1}']='{2}, {1}')
 is "values are put in as they are" "$(m 'a {1}' '{2} & \1' 'b')" 'b, {2} & \1'
 is "a text nobody translated" "$(m 'c {1} {2}' x)" 'c x '
 
-spoken() { # spoken ASKED SAVED STATE_FILE LC_ALL LANG
+spoken() { # spoken ASKED KEPT INSTALLED LC_ALL LANG
   (
-    SAVED_LANG=$2 STATE_FILE=$3 LC_ALL=$4 LC_MESSAGES="" LANG=$5
+    STATE_FILE="$tmp/etc/manager.conf"
+    rm -rf "$tmp/etc"
+    mkdir "$tmp/etc"
+    [ -z "$2" ] || save_lang "$2"
+    [ -z "$3" ] || touch "$STATE_FILE"
+    LC_ALL=$4 LC_MESSAGES="" LANG=$5
     choose_lang "$1" 2>/dev/null
     echo "$KLANG"
   ) 2>/dev/null
 }
-none="$tmp/none"
-is "the system's: Japanese" "$(spoken "" "" "$none" "" ja_JP.UTF-8)" ja
-is "the system's: Simplified Chinese" "$(spoken "" "" "$none" "" zh_CN.UTF-8)" zh-Hans
-is "the system's: Traditional Chinese" "$(spoken "" "" "$none" "" zh_HK)" zh-Hant
-is "the system's: British English" "$(spoken "" "" "$none" "" en_GB.UTF-8)" en
-is "the system's: LC_ALL first" "$(spoken "" "" "$none" en_US.UTF-8 ja_JP.UTF-8)" en
-is "the system's: none" "$(spoken "" "" "$none" "" C.UTF-8)" zh-Hant
-is "installed before there were others" "$(spoken "" "" "$tmp/used" "" en_US.UTF-8)" zh-Hant
-is "the one chosen before" "$(spoken "" en "$tmp/used" "" ja_JP.UTF-8)" en
-is "the one asked for" "$(spoken zh-CN en "$tmp/used" "" ja_JP.UTF-8)" zh-Hans
-is "one there is not" "$(spoken xx "" "$none" "" "")" ""
+is "the system's: Japanese" "$(spoken "" "" "" "" ja_JP.UTF-8)" ja
+is "the system's: Simplified Chinese" "$(spoken "" "" "" "" zh_CN.UTF-8)" zh-Hans
+is "the system's: Traditional Chinese" "$(spoken "" "" "" "" zh_HK)" zh-Hant
+is "the system's: British English" "$(spoken "" "" "" "" en_GB.UTF-8)" en
+is "the system's: LC_ALL first" "$(spoken "" "" "" en_US.UTF-8 ja_JP.UTF-8)" en
+is "the system's: none" "$(spoken "" "" "" "" C.UTF-8)" zh-Hant
+is "installed before there were others" "$(spoken "" "" yes "" en_US.UTF-8)" zh-Hant
+is "the one chosen before" "$(spoken "" en yes "" ja_JP.UTF-8)" en
+is "the one asked for" "$(spoken zh-CN en yes "" ja_JP.UTF-8)" zh-Hans
+is "one there is not" "$(spoken xx "" "" "" "")" ""
 
-export KANADE_DIR="$none" LANG=C.UTF-8
+export KANADE_DIR="$tmp/none" LANG=C.UTF-8
 unset LC_ALL LC_MESSAGES KANADE_LANG
 is "--lang before the command" "$(bash "$here/kanade.sh" --lang en help | head -n 1)" "Kanade management script"
 is "--lang after the command" "$(bash "$here/kanade.sh" help --lang=ja | head -n 1)" "Kanade 管理スクリプト"
 is "KANADE_LANG" "$(KANADE_LANG=zh-Hans bash "$here/kanade.sh" help | head -n 1)" "Kanade 管理脚本"
 bash "$here/kanade.sh" --lang xx help >/dev/null 2>&1
 is "--lang of one there is not" "$?" 1
+
+# Kept where anyone can read it, as "please run this as root" is said to others.
+STATE_FILE="$tmp/kept/manager.conf" BIN="$tmp/kept/kanade"
+check_root() { :; }
+(umask 077 && do_language ja >/dev/null)
+is "nothing is kept before it is installed" "$(ls "$tmp/kept" 2>/dev/null)" ""
+mkdir "$tmp/kept" && touch "$BIN" && chmod 755 "$BIN"
+(umask 077 && do_language ja >/dev/null)
+is "language ja" "$(cat "$tmp/kept/language") $(stat -c '%a' "$tmp/kept" "$tmp/kept/language" | tr '\n' ' ')" "ja 755 644 "
 
 [ "$fails" = 0 ] || {
   echo "$fails failed"

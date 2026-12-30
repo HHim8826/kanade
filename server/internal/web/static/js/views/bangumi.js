@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
-import { fmtMoment, tr, words } from '../i18n.js';
+import { fmtMoment, sentences, tr, words } from '../i18n.js';
 import { errorSaid } from '../reasons.js';
 import { go, href, keepInAddress, parseHash } from '../router.js';
 import { siteName } from '../site.js';
@@ -194,9 +194,9 @@ function CollectionDialog({ album, close }) {
     ${data && !data.linked && html`<p>${tr('連結你的 Bangumi 帳號後，就能在這裡標記想聽、聽過，評分、加標籤和吐槽。')}</p>
       <button class="btn tonal" onClick=${() => { close(); go('settings?s=linked'); }}><${Icon} name="link" />${tr('到設定連結 Bangumi')}</button>`}
     ${ready && html`
-      <p class="hint tight collection-as" role="status">${left ? tr('這是上次沒能儲存的內容。') : ''}${asking ? tr('正在向 Bangumi 確認…')
+      <p class="hint tight collection-as" role="status">${sentences(left && tr('這是上次沒能儲存的內容。'), asking ? tr('正在向 Bangumi 確認…')
         : error ? html`${tr('沒能向 Bangumi 確認，這是 {read_at} 的狀態。', { read_at: fmtWhen(data.read_at) })}<button class="link" onClick=${() => readCollection(album)}>${tr('再試一次')}</button>`
-          : tr('Bangumi 上 {read_at} 的狀態', { read_at: fmtWhen(data.read_at) })}</p>
+          : tr('Bangumi 上 {read_at} 的狀態', { read_at: fmtWhen(data.read_at) }))}</p>
       <div class="seg collection-type" role="radiogroup" aria-label=${tr('收藏狀態')}>${Object.entries(statusNames).map(([k, label]) => html`<label key=${k}
         class=${form.type === Number(k) ? 'on' : ''}><input type="radio" checked=${form.type === Number(k)} onChange=${() => setForm({ ...form, type: Number(k) })} />${label}</label>`)}</div>
       <div class="field">${tr('我的評價')}

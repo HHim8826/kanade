@@ -77,15 +77,26 @@ speak() { # speak CODE
   esac
 }
 
+# lang_file: where the language chosen is kept. Not in the state file, which only root can read:
+# "help" and "please run this as root" are said to others.
+lang_file() { printf '%s/language' "$(dirname "$STATE_FILE")"; }
+
+save_lang() { # save_lang CODE
+  local f
+  f=$(lang_file)
+  mkdir -p "$(dirname "$f")" && printf '%s\n' "$1" >"$f" && chmod 755 "$(dirname "$f")" && chmod 644 "$f"
+}
+
 # choose_lang ASKED: the language asked for (--lang, KANADE_LANG), the one chosen before, or, before
 # Kanade is installed, the system's. An installation from before there were others stays as it was.
 choose_lang() {
-  local code
+  local code kept=""
+  [ -r "$(lang_file)" ] && read -r kept <"$(lang_file)"
   if [ -n "$1" ]; then
     code=$(lang_of "$1")
     [ -n "$code" ] || die "語言只能是 zh-Hant、zh-Hans、en 或 ja。 The language must be zh-Hant, zh-Hans, en or ja."
-  elif [ -n "${SAVED_LANG:-}" ]; then
-    code=$(lang_of "$SAVED_LANG")
+  elif [ -n "$kept" ]; then
+    code=$(lang_of "$kept")
   elif [ -e "$STATE_FILE" ]; then
     code=zh-Hant
   else
@@ -464,7 +475,6 @@ save_state() {
     printf 'INSTALL_DIR=%q\n' "$INSTALL_DIR"
     printf 'SAVED_INIT=%q\n' "$INIT_TYPE"
     printf 'GH_PROXY=%q\n' "$GH_PROXY"
-    printf 'SAVED_LANG=%q\n' "${SAVED_LANG:-}"
   } >"$STATE_FILE"
   chmod 600 "$STATE_FILE"
 }
@@ -1091,8 +1101,7 @@ do_install() {
     printf '%s\n' "$password" | kanade user add "$admin" >/dev/null 2>"$tmp/err" || die "$(m '建立管理員失敗：{1}' "$(cat "$tmp/err")")"
   fi
 
-  SAVED_LANG=$KLANG
-  save_state || die "$(m '無法寫入 {1}。' "$STATE_FILE")"
+  { save_state && save_lang "$KLANG"; } || die "$(m '無法寫入 {1}。' "$STATE_FILE")"
   install_manager "$tmp/kanade.sh"
   write_service || die "$(m '無法建立服務。')"
   info "$(m '啟動服務……')"
@@ -1415,7 +1424,7 @@ do_uninstall() {
     fi
   fi
   rmdir "$INSTALL_DIR" 2>/dev/null
-  rm -f "$STATE_FILE"
+  rm -f "$STATE_FILE" "$(lang_file)"
   rmdir "$(dirname "$STATE_FILE")" 2>/dev/null
   if [ ! -d "$DATA_DIR" ] && id "$RUN_USER" >/dev/null 2>&1; then # else what is left is its
     userdel "$RUN_USER" 2>/dev/null || deluser "$RUN_USER" 2>/dev/null
@@ -1744,11 +1753,11 @@ do_language() {
     return 1
   fi
   speak "$code"
-  SAVED_LANG=$code
-  if installed; then # else it is saved with the installation
-    detect_init
-    save_state || return 1
+  if ! installed; then # kept when it is, from the same menu
+    info "$(m '還沒有安裝 Kanade：這次先用這個語言，從選單安裝時會記住。')"
+    return 0
   fi
+  save_lang "$code" || die "$(m '無法寫入 {1}。' "$(lang_file)")"
   info "$(m '之後都用這個語言。')"
 }
 
@@ -2086,6 +2095,7 @@ texts_en() {
     ['現在重新啟動嗎？']='Restart now?'
     ['下次啟動時會用到。']='They will be used the next time Kanade starts.'
     ['語言只能是 zh-Hant、zh-Hans、en 或 ja。']='The language must be zh-Hant, zh-Hans, en or ja.'
+    ['還沒有安裝 Kanade：這次先用這個語言，從選單安裝時會記住。']='Kanade is not installed yet: this language is used for now, and kept when you install from the menu.'
     ['之後都用這個語言。']='This language is used from now on.'
     ['已安裝的版本：要用 sudo 才看得到（sudo kanade-manager version）']='Installed version: only root can see it (sudo kanade-manager version)'
     ['已安裝：{1}（{2}）']='Installed: {1} ({2})'
@@ -2346,6 +2356,7 @@ texts_ja() {
     ['現在重新啟動嗎？']='今すぐ再起動しますか？'
     ['下次啟動時會用到。']='次回の起動時から使われます。'
     ['語言只能是 zh-Hant、zh-Hans、en 或 ja。']='言語に指定できるのは zh-Hant、zh-Hans、en、ja だけです。'
+    ['還沒有安裝 Kanade：這次先用這個語言，從選單安裝時會記住。']='Kanade はまだインストールされていません。今回はこの言語を使い、メニューからインストールすると記憶します。'
     ['之後都用這個語言。']='今後はこの言語を使います。'
     ['已安裝的版本：要用 sudo 才看得到（sudo kanade-manager version）']='インストール済みのバージョン：表示するには sudo が必要です（sudo kanade-manager version）'
     ['已安裝：{1}（{2}）']='インストール済み：{1}（{2}）'
@@ -2606,6 +2617,7 @@ texts_zh_Hans() {
     ['現在重新啟動嗎？']='现在重新启动吗？'
     ['下次啟動時會用到。']='下次启动时会用到。'
     ['語言只能是 zh-Hant、zh-Hans、en 或 ja。']='语言只能是 zh-Hant、zh-Hans、en 或 ja。'
+    ['還沒有安裝 Kanade：這次先用這個語言，從選單安裝時會記住。']='还没有安装 Kanade：这次先用这个语言，从菜单安装时会记住。'
     ['之後都用這個語言。']='之后都用这个语言。'
     ['已安裝的版本：要用 sudo 才看得到（sudo kanade-manager version）']='已安装的版本：要用 sudo 才看得到（sudo kanade-manager version）'
     ['已安裝：{1}（{2}）']='已安装：{1}（{2}）'

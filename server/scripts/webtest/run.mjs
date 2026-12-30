@@ -2850,6 +2850,33 @@ async function languages(page, token, browser) {
   const last = { lang: await tag(), kept: await kept() };
   ok(last.lang === 'ja' && last.kept === 'ja', `of two chosen in a row it is the last: ${JSON.stringify(last)}`);
 
+  // One that fails after another was chosen says nothing of it.
+  await page.evaluate(() => localStorage.setItem('kanade.locale', 'en'));
+  await page.reload();
+  await page.waitForSelector('.language select');
+  await page.evaluate(() => {
+    const get = window.fetch;
+    window.fetch = (u, ...x) => (String(u).endsWith('/ja.json') ? new Promise((_, no) => { setTimeout(() => no(new TypeError('gone')), 500); }) : get(u, ...x));
+  });
+  await pick('ja');
+  await sleep(100);
+  await pick('zh-Hans');
+  await sleep(900);
+  const late = { lang: await tag(), kept: await kept(), toast: await page.evaluate(() => document.querySelector('.toast')?.textContent || '') };
+  ok(late.lang === 'zh-Hans' && late.kept === 'zh-Hans' && !late.toast, `one that fails after another was chosen is no matter: ${JSON.stringify(late)}`);
+
+  // The one kept cannot be loaded as the page opens: what is shown is what the page and the picker
+  // say, and it can be chosen again.
+  await page.evaluate(() => localStorage.setItem('kanade.locale', 'ja'));
+  end = await answers(page, (r) => (jas(r) ? [503, {}] : null));
+  await page.reload();
+  await page.waitForSelector('.language select');
+  const without = { lang: await tag(), kept: await kept(), ...await page.evaluate(() => ({ select: document.querySelector('.language select').value, title: document.querySelector('main h1').textContent })) };
+  await end();
+  await pick('ja');
+  const back = await until(() => document.querySelector('main h1').textContent !== '外觀' && document.documentElement.lang === 'ja' && document.querySelector('.language select').value === 'ja');
+  ok(without.lang === 'zh-Hant' && without.select === 'zh-Hant' && without.kept === 'ja' && without.title.includes('外觀') && back, `the one kept, not to be had when the page opens: ${JSON.stringify({ without, back })}`);
+
   // Another tab follows; "as the browser" is the browser's.
   const other = await browser.newPage();
   await other.goto(base + '/app/#/settings?s=look');
@@ -2869,20 +2896,57 @@ async function languages(page, token, browser) {
   const pl = await api('POST', '/playlists', { name: 'Evening walk', items: [] }, token);
   const pages = ['', 'library/albums', 'library/artists', 'library/tracks', 'library/categories', 'library/works', 'album/' + album.id, 'artist/' + artist.id, 'playlist/' + pl.id, 'search', 'search?q=Tide',
     'search?q=nothing at all', 'me/playlists', 'me/favorites', 'me/bookmarks', 'me/history', 'me/stats', 'organize', 'splits', 'same', 'missing', 'edits', 'tasks', 'upload', 'feeds', 'feeds?tab=sources',
-    'settings', 'settings?s=playback', 'settings?s=look', 'settings?s=linked', 'settings?s=account', 'settings?s=storage', 'settings?s=service', 'nowhere/1', '@menu', '@edit', '@smart', '@info', '@np'];
+    'settings', 'settings?s=playback', 'settings?s=look', 'settings?s=linked', 'settings?s=account', 'settings?s=storage', 'settings?s=service', 'nowhere/1'];
   const press = (sel, n = 0) => page.evaluate((s, i) => { const e = [...document.querySelectorAll(s)].at(i); if (!e) throw new Error('no ' + s); e.click(); }, sel, n);
   const go = async (r) => {
     await page.evaluate((h) => { location.hash = '#/' + h; }, r);
     await sleep(450);
     await page.waitForFunction(() => document.querySelector('main .page > *') && !document.querySelector('main .spinner'), { timeout: 5000 }).catch(() => {});
   };
+  // named presses the button or the menu's item that says text (the source's), in the language shown.
+  const named = async (text) => {
+    const said = await module(page, 'i18n.js', `return m.tr(${JSON.stringify(text)});`);
+    await page.evaluate((t) => {
+      const e = [...document.querySelectorAll('button, [role=menuitem]')].filter((x) => x.checkVisibility() && x.textContent.trim().endsWith(t)).at(-1);
+      if (!e) throw new Error('no ' + t);
+      e.click();
+    }, said);
+  };
+  const songMenu = async (item) => { await go('album/' + album.id); await press('main .row-more'); await sleep(300); if (item) await named(item); };
+  const albumMenu = async (item) => { await go('album/' + album.id); await press('.album-info .actions button', -1); await sleep(300); if (item) await named(item); };
   const open = { // what is opened on a page
-    '@menu': async () => { await go('album/' + album.id); await press('main .row-more'); },
-    '@edit': async () => { await go('album/' + album.id); await press('main .row-more'); await sleep(300); await press('.menu [role=menuitem]', 5); },
-    '@smart': async () => { await go('me/playlists'); await press('main .actions button, main .btn', 1); },
-    '@info': async () => { await go('album/' + album.id); await press('.album-info .actions button', -1); },
+    '@song': () => songMenu(),
+    '@song-edit': () => songMenu('編輯資訊…'),
+    '@song-info': () => songMenu('歌曲資訊…'),
+    '@album': () => albumMenu(),
+    '@album-edit': () => albumMenu('編輯專輯資訊…'),
+    '@sections': () => albumMenu('區段名稱…'),
+    '@vgmdb': () => albumMenu('從 VGMdb 匯入…'),
+    '@merge': () => albumMenu('合併到其他專輯…'),
+    '@remove': () => albumMenu('移除專輯…'),
+    '@select': async () => {
+      if (!await page.$('.select-bar')) await albumMenu('選取歌曲');
+      await sleep(200);
+      await press('main .tracks input[type=checkbox]:not(:checked)');
+    },
+    '@smart': async () => { await go('me/playlists'); await named('新增智慧歌單'); },
+    '@feed': async () => { await go('feeds?tab=sources'); await named('新增來源'); },
+    '@store': async () => { await go('settings?s=storage'); await named('新增儲存位置'); },
+    '@log': async () => { await go('edits'); await page.evaluate(() => document.querySelector('main .edit-title[aria-expanded=false]')?.click()); },
     '@np': async () => { await go('album/' + album.id); await press('.album-info .actions button'); await page.waitForSelector('.player-bar.playing'); await press('.player-bar .now'); },
   };
+  pages.push(...Object.keys(open));
+  // A OneDrive whose sign-in is refused says what to press: the error names the location first.
+  const stores = await api('GET', '/storage', undefined, token);
+  end = await answers(page, (r) => (/\/api\/v1\/storage$/.test(r.url()) && r.method() === 'GET' ? [200, { ...stores, stores: [...stores.stores, { ...stores.stores[0], id: 99, kind: 'onedrive', name: 'Family drive',
+    config: { folder: 'x', account: 'Ann' }, signed_in: true, state: 'error', error: 'Family drive: the client secret expired', error_is: { reason: 'of', params: { what: 'Family drive' }, detail: { reason: 'onedrive_secret' } } }] }] : null));
+  await page.reload();
+  await at(page, 'settings?s=storage');
+  await page.evaluate(() => [...document.querySelectorAll('.store-head')].find((b) => b.textContent.includes('Family drive'))?.click());
+  const refused = await until(() => document.querySelector('.store-row.open')?.textContent.includes('Microsoft no longer accepts'));
+  await end();
+  ok(refused, 'a OneDrive whose sign-in is refused says what to press');
+
   for (const l of ['en', 'ja', 'zh-Hans']) {
     await page.setViewport({ width: 375, height: 700 });
     await at(page, 'settings?s=look');
@@ -2934,6 +2998,8 @@ async function languages(page, token, browser) {
           }
           const at = document.scrollingElement;
           const far = at.scrollWidth > at.clientWidth + 1 && [...document.querySelectorAll('main *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).at(-1);
+          for (const e of document.querySelectorAll('.select-info b')) if (e.getBoundingClientRect().right > e.parentElement.getBoundingClientRect().right + 1) cut.push(`how many are picked: ${e.textContent}`);
+          for (const e of document.querySelectorAll('.dialog-body, .dialog-actions, .menu')) if (e.scrollWidth > e.clientWidth + 1) cut.push(`${e.className} is ${e.scrollWidth} of ${e.clientWidth} wide: ${[...e.querySelectorAll('*')].filter((x) => x.getBoundingClientRect().right > e.getBoundingClientRect().right - parseFloat(getComputedStyle(e).paddingRight) + 1).map((x) => x.className || x.tagName).join(' ')}`);
           return { cut, widest: at.scrollWidth > at.clientWidth + 1 ? `${at.scrollWidth} of ${at.clientWidth}: ${far?.className || far?.tagName} ${far?.textContent.slice(0, 40)}` : '' };
         });
         if (v.widest) wide.push(`${r || 'home'} (${width}px) ${v.widest}`);

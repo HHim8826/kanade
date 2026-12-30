@@ -94,7 +94,7 @@ export function SelectBar({ sel, kind, loaded, items, more, children }) {
       <${IconButton} icon="close" label=${tr('結束選取')} onClick=${sel.stop} />
       <span class="grow"><b>${say.picked(sel.count)}</b>${away ? html`<span class="sub" title=${say.why(away)}>　${say.away(away)}</span>`
         : more ? html`<span class="sub">　${tr('還有沒載入的；全選只含已載入的')}</span>` : ''}</span>
-      <button class="btn text" onClick=${() => sel.setMany(loaded, !all)}>${all ? tr('全不選') : say.all(loaded.length)}</button>
+      <button class="btn text wraps" onClick=${() => sel.setMany(loaded, !all)}>${all ? tr('全不選') : say.all(loaded.length)}</button>
     </div>
     ${sel.count > 0 ? html`<div class="select-actions">${children}</div>` : html`<div class="sub select-hint">${tr('點選要處理的項目；按住 Shift 可以一次選一段。')}</div>`}
   </div>`;

@@ -141,7 +141,7 @@ DIR/
 
 以下是主要的端點；完整的路由在 `server/internal/api/server.go`。
 
-錯誤（D17）：`{"error": "英文句子", "reason": "代碼", "params": {…}, "detail": "外部的訊息"}`。`error` 一直都有；認得的錯誤另有 `reason` 與句子裡的值，用戶端依代碼用自己的語言說，不認得的代碼就顯示 `error`。存在資料庫裡、之後才讀出來的錯誤（匯入的檔案、下載、儲存位置、搬移、分析、備份、Bangumi 與 Discord 連結）旁邊有同樣形狀的 `error_is`（匯入的警告是 `warn_is`）。代碼與它認得的句子在 `server/internal/reason/table.go`。
+錯誤（D17）：`{"error": "英文句子", "reason": "代碼", "params": {…}, "detail": "外部的訊息"}`。`error` 一直都有；認得的錯誤另有 `reason` 與句子裡的值，用戶端依代碼用自己的語言說，不認得的代碼就顯示 `error`。存在資料庫裡、之後才讀出來的錯誤（匯入的檔案、下載、儲存位置、搬移、分析、備份、RSS 來源與自動下載、Drive 同步、Bangumi 與 Discord 連結）旁邊有同樣形狀的 `error_is`（匯入的警告是 `warn_is`，移到垃圾桶的錯誤是 `trash_error_is`）。代碼與它認得的句子在 `server/internal/reason/table.go`。
 
 | 方法與路徑 | 用途 |
 |---|---|

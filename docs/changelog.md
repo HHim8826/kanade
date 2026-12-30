@@ -1177,7 +1177,7 @@ Leo：「開兩個 sub agents 持續來找問題，然後你來優化這個專�
 - 鍵盤與朗讀：上移、下移、移除一首歌後，焦點留在清單裡；經典風格的頁籤與分段鈕，焦點框完整顯示；搜尋結果會朗讀；專輯編輯視窗的每一列有名稱。
 - 測試：`run.mjs` 新增 `edits` 一項（CI 多一個並行工作），另外擴充 `lastWord`、`longLists`、`slowBangumi`、`staleAndRemote`，新增 `lateLinks`、`manyTabs`。
 
-### v0.4.0：四種語言（2026-12-29，遷移 62）
+### v0.4.0：四種語言（2026-12-30，遷移 62）
 
 介面可以用繁體中文、简体中文、English、日本語。做法與取捨見 D17。
 
@@ -1189,6 +1189,14 @@ Leo：「開兩個 sub agents 持續來找問題，然後你來優化這個專�
 - Discord 狀態的「已暫停」可以在「設定 → 連結的帳號」選語言。
 - `kanade-manager`：新安裝時用系統的語言，`kanade-manager language` 或任何指令加 `--lang` 可以改；已經在用的維持繁體中文。
 - 較長的外文在手機上會擠出畫面的按鈕、分頁列與標題已調整，320 px 寬也放得下。
+- 做完後由一個子代理審查，15 項裡修了 14 項；剩下的一項是更新時還開著的舊分頁在修改紀錄的明細裡顯示原始值，重新載入就好，頁面本來就會提示有新版。主要的：
+  - OneDrive 不再接受登入時，「按重新連線」的說明不見了：錯誤改成先說是哪個位置，網頁端只看最外層的代碼。改用 `reasonIs`，裡層的也認得。
+  - 英文句子裡數量前面還有別的數字時，單複數看錯數字（「Disc 2 (1 songs)」）：這種句子改寫成 `{n|song|songs}`，`check-web.mjs` 會擋下寫錯的。
+  - 英文連著的兩句中間沒有空格：由 `i18n.js` 的 `sentences` 依語言接起來。
+  - 開啟頁面時語言檔載入失敗，選單仍顯示選過的語言，再選一次也沒有反應；很快換選兩種語言時，前一個失敗會跳出不相干的提示。
+  - RSS 來源、自動下載與 Google Drive 同步的錯誤也有代碼（`error_is`、`trash_error_is`）。
+  - `kanade-manager` 選的語言改存在 `/etc/kanade/language`，沒有管理員權限的人執行時也看得懂「請用 sudo」；還沒安裝時選語言，說明只用於這次。
+  - 從別台裝置接手播放失敗時會說是哪一台；手機上英文與日文過長的按鈕、很長的資料夾路徑可以換行，選取列一直看得到選了幾首，修改紀錄的明細不再超出畫面。
 - 檢查：`check-web.mjs` 比對每一句的翻譯、要填的值，以及伺服器與網頁端的代碼表；`run.mjs` 新增 `languages` 一項；`scripts/texts_test.sh` 檢查管理腳本。
 - 測試：`TestSummariesAreComplete`、`TestEditCodes`、`TestSignInTexts`、`TestSignInPageLanguage`、`TestErrorsHaveReasons`、`TestLocales`，以及 `internal/reason`、`internal/locale` 的測試。
 

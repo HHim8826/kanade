@@ -39,7 +39,7 @@ const reasons = {
   passkey_bad: () => tr('Passkey 驗證沒有通過'),
   name_empty: () => tr('名稱不能是空白'),
   // the library
-  title_empty: () => tr('名稱不能是空白'),
+  title_empty: () => tr('名稱不能是空白##title'),
   date_form: () => tr('日期請寫成 2026-01-31 這樣'),
   number_range: (p) => tr('請填 {from} 到 {to} 之間的數字', p),
   category_exists: () => tr('已經有同名的分類'),
@@ -165,7 +165,7 @@ const reasons = {
   import_kept: () => tr('只有已完成、檔案都已處理的匯入可以移除'),
   group_title: () => tr('新的一組需要專輯名稱'),
   not_audio: () => tr('不是可辨識的音訊檔'),
-  format_unsupported: (p) => tr('{format} 不支援（DSD 與 MP3、AAC、Vorbis、Opus 以外的有損格式會略過）', p),
+  format_unsupported: (p) => tr('{format} 不支援（DSD 與 MP3、AAC、Vorbis、Opus 以外的有損格式會略過）', { format: p.format.toUpperCase() }),
   cue_split: (p) => tr('整軌已依 CUE 分成 {count} 首', p),
   cue_times: () => tr('CUE 的曲目時間與整軌檔對不上'),
   cue_other: () => tr('修正後的 CUE 分法不同，這首不再需要'),
@@ -211,6 +211,10 @@ const reasons = {
   feed_site: (p) => tr('{url} 不是網站位址，請寫成 https://dl.example.org 這樣', p),
   feed_no_link: () => tr('這一項沒有種子或磁力連結，請開啟它的頁面'),
   feed_no_search: () => tr('這個訂閱不能搜尋'),
+  feed_big: (p) => tr('訂閱內容超過 {n} MB', p),
+  feed_canceled: () => tr('它的下載被取消了'),
+  check_running: () => tr('完整對帳已經在進行'),
+  unreachable: (p) => tr('連不上 {url}', p),
   // other services
   mb_busy: () => tr('MusicBrainz 沒有回應，請一分鐘後再試'),
   mb_none: () => tr('在 MusicBrainz 找不到這個發行'),
@@ -257,6 +261,13 @@ export function reasonSaid(r) {
   const more = typeof r.detail === 'object' ? reasonSaid(r.detail) : '';
   return more ? tr('{what}：{error}', { what: said.replace(/[。.]$/, ''), error: more })
     : typeof r.detail === 'string' ? tr('{said}（{detail}）', { said, detail: r.detail }) : said;
+}
+
+// reasonIs says whether what went wrong with something is one of these codes: the thing named, or
+// whatever it is wrapped in.
+export function reasonIs(r, ...codes) {
+  for (; r && typeof r === 'object'; r = r.detail) if (codes.includes(r.reason)) return true;
+  return false;
 }
 
 // errorSaid says what is wrong with a thing of the server's (a download, a file of an import):

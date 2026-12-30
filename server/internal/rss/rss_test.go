@@ -285,7 +285,7 @@ func TestPollFailureBacksOff(t *testing.T) {
 	s.Poll(ctx, src.ID)
 	got, _ := s.Source(ctx, src.ID)
 	wait := got.NextPollAt - got.LastPollAt
-	if got.Failures != 2 || got.LastError == "" || wait != 20*60*1000 {
+	if got.Failures != 2 || got.LastError == "" || got.ErrorIs == nil || wait != 20*60*1000 {
 		t.Fatalf("after failures %+v wait %d", got, wait)
 	}
 	fs.fail = false

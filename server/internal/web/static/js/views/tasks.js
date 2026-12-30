@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
-import { fmtMoment, tr, words } from '../i18n.js';
+import { fmtMoment, sentences, tr, words } from '../i18n.js';
 import { errorSaid } from '../reasons.js';
 import { href } from '../router.js';
 import { Dialog, Empty, ErrorBox, FilePick, Icon, IconButton, Spinner, fmtBytes, html, keepAnswer, keptAnswer, showDialog, toast } from '../ui.js';
@@ -304,8 +304,8 @@ function Grouping({ value, onChange, paths }) {
       <${Field} label=${tr('合集名稱')} value=${value.title} onInput=${(v) => onChange({ ...value, title: v })} />
       <${Field} label=${tr('專輯歌手')} value=${value.artist} onInput=${(v) => onChange({ ...value, artist: v })} placeholder="Various Artists" />
     </div>
-    <p class="hint">${sections.length ? tr('分區：{sections}', { sections: sections.map(([n, c]) => tr('{name} {n} 首', { name: n || tr('（最上層）'), n: c })).join(tr('、')) }) : tr('選取的檔案中沒有音檔。')}
-      ${tr('分批下載時，每一批都會加入同一張合集的對應分區。')}</p>`}
+    <p class="hint">${sentences(sections.length ? tr('分區：{sections}', { sections: sections.map(([n, c]) => tr('{name} {n} 首', { name: n || tr('（最上層）'), n: c })).join(tr('、')) }) : tr('選取的檔案中沒有音檔。'),
+      tr('分批下載時，每一批都會加入同一張合集的對應分區。'))}</p>`}
   </div>`;
 }
 
@@ -478,10 +478,10 @@ function MakeCollection({ d, close }) {
     </div>
     <${ErrorBox} error=${error} />
     ${!p && !error && html`<${Spinner} />`}
-    ${p && html`<p>${tr('{target}：{songs}，{n} 個分區。', { target: p.target.id ? tr('加入已有的合集「{title}」', { title: p.target.title }) : tr('新增專輯「{title}」', { title: p.target.title }), songs: html`<b>${tr('{n} 首', { n: songs.length })}</b>`, n: discs.length })}
-      ${p.emptied.length ? tr('{n} 張原本的專輯會清空，之後用它們的標籤匯入的檔案也會歸到合集。', { n: p.emptied.length }) : ''}
-      ${dups ? tr('{dups} 首已有同一個音檔，不重複加入。', { dups }) : ''}${loose ? tr('{loose} 首目前不在任何專輯，會放進合集。', { loose }) : ''}${others ? tr('{others} 首也在其他專輯，會一併加入合集，原處不變。', { others }) : ''}
-      ${tr('{sidecars}可在修改紀錄撤回。', { sidecars: p.sidecars ? tr('{sidecars} 個 CUE／LOG 附屬檔案跟著過去。', { sidecars: p.sidecars }) : '' })}</p>
+    ${p && html`<p>${sentences(tr('{target}：{songs}，{n} 個分區。', { target: p.target.id ? tr('加入已有的合集「{title}」', { title: p.target.title }) : tr('新增專輯「{title}」', { title: p.target.title }), songs: html`<b>${tr('{n} 首', { n: songs.length })}</b>`, n: discs.length }),
+      p.emptied.length > 0 && tr('{n} 張原本的專輯會清空，之後用它們的標籤匯入的檔案也會歸到合集。', { n: p.emptied.length }),
+      dups > 0 && tr('{dups} 首已有同一個音檔，不重複加入。', { dups }), loose > 0 && tr('{loose} 首目前不在任何專輯，會放進合集。', { loose }), others > 0 && tr('{others} 首也在其他專輯，會一併加入合集，原處不變。', { others }),
+      tr('{sidecars}可在修改紀錄撤回。', { sidecars: p.sidecars ? tr('{sidecars} 個 CUE／LOG 附屬檔案跟著過去。', { sidecars: p.sidecars }) : '' }))}</p>
       <ul class="list sections-preview">${discs.map((n) => {
         const list = songs.filter((m) => m.disc === n).sort((a, b) => a.track - b.track);
         return html`<li key=${n}><button class="row plain wide" aria-expanded=${open === n} onClick=${() => setOpen(open === n ? 0 : n)}>
