@@ -80,6 +80,43 @@ mkdir "$tmp/kept" && touch "$BIN" && chmod 755 "$BIN"
 (umask 077 && do_language ja >/dev/null)
 is "language ja" "$(cat "$tmp/kept/language") $(stat -c '%a' "$tmp/kept" "$tmp/kept/language" | tr '\n' ' ')" "ja 755 644 "
 
+# An installation keeps the language there would be without --lang, which is for the one command
+# (review #337); the one of KANADE_LANG, or chosen in the menu, it keeps. main and do_install are the
+# script's; the download, the program, the account and the service are made up.
+installs() { # installs KANADE_LANG ARGS...: the first line of help afterwards
+  (
+    STATE_FILE="$tmp/new-etc/manager.conf"
+    rm -rf "${tmp:?}/new" "${tmp:?}/new-etc"
+    export KANADE_DIR="$tmp/new" KANADE_YES=1 KANADE_PUBLIC_URL=https://music.example.com KANADE_LISTEN=127.0.0.1:1 KANADE_INIT=none
+    export LANG=ja_JP.UTF-8 KANADE_LANG=$1
+    shift
+    for f in check_linux detect_arch need_tools fetch install_deps kanade install_manager write_service service_start wait_up chown id; do
+      eval "$f() { :; }"
+    done
+    ask_trusted_proxy() { :; }
+    autostart_enabled() { return 1; }
+    installed_version() { echo v0; }
+    download_release() { echo program >"$1/kanade"; }
+    (main "$@") >"$tmp/out" 2>&1 </dev/null || echo "not installed: $(tail -n 1 "$tmp/out")"
+    [ -x "$KANADE_DIR/kanade" ] || echo "no program"
+    KANADE_LANG=""
+    main help | head -n 1
+  )
+}
+is "the system's stays after an installation" "$(installs "" install)" "Kanade 管理スクリプト"
+is "--lang en install" "$(installs "" --lang en install)" "Kanade 管理スクリプト"
+grep -q 'Install Kanade' "$tmp/out"
+is "--lang en install speaks English" "$?" 0
+is "KANADE_LANG=en, installed" "$(installs en install)" "Kanade management script"
+is "KANADE_LANG=en --lang zh-Hans install" "$(installs en --lang zh-Hans install)" "Kanade management script"
+(
+  LANG=ja_JP.UTF-8 STATE_FILE="$tmp/none/manager.conf" BIN="$tmp/none/kanade"
+  choose_lang "" en
+  do_language zh-Hans >/dev/null
+  echo "$KEEP_LANG"
+) >"$tmp/out"
+is "chosen in the menu, kept" "$(cat "$tmp/out")" zh-Hans
+
 [ "$fails" = 0 ] || {
   echo "$fails failed"
   exit 1

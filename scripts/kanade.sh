@@ -43,6 +43,7 @@ set -o pipefail
 # The language this script speaks: Traditional Chinese, as its texts are written, or the one of the
 # texts_… below that speak loads into T. What m is not told of is said in Traditional Chinese.
 KLANG="zh-Hant"
+KEEP_LANG="zh-Hant" # the one an installation keeps
 declare -A T=()
 
 # m TEXT VALUE...: TEXT in the language, with {1}, {2}… filled in.
@@ -87,14 +88,17 @@ save_lang() { # save_lang CODE
   mkdir -p "$(dirname "$f")" && printf '%s\n' "$1" >"$f" && chmod 755 "$(dirname "$f")" && chmod 644 "$f"
 }
 
-# choose_lang ASKED: the language asked for (--lang, KANADE_LANG), the one chosen before, or, before
+# choose_lang ASKED [ONCE]: the language asked for (KANADE_LANG), the one chosen before, or, before
 # Kanade is installed, the system's. An installation from before there were others stays as it was.
+# ONCE (--lang) is spoken instead for this command alone: an installation keeps the one there would
+# be without it (KEEP_LANG, review #337).
 choose_lang() {
-  local code kept=""
+  local code kept="" asked="${2:-$1}"
+  [ -z "$asked" ] || [ -n "$(lang_of "$asked")" ] ||
+    die "語言只能是 zh-Hant、zh-Hans、en 或 ja。 The language must be zh-Hant, zh-Hans, en or ja."
   [ -r "$(lang_file)" ] && read -r kept <"$(lang_file)"
   if [ -n "$1" ]; then
     code=$(lang_of "$1")
-    [ -n "$code" ] || die "語言只能是 zh-Hant、zh-Hans、en 或 ja。 The language must be zh-Hant, zh-Hans, en or ja."
   elif [ -n "$kept" ]; then
     code=$(lang_of "$kept")
   elif [ -e "$STATE_FILE" ]; then
@@ -102,7 +106,8 @@ choose_lang() {
   else
     code=$(lang_of "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}")
   fi
-  speak "${code:-zh-Hant}"
+  KEEP_LANG="${code:-zh-Hant}"
+  speak "$([ -n "${2:-}" ] && lang_of "$2" || echo "$KEEP_LANG")"
 }
 
 REPO="HHim8826/kanade"
@@ -1101,7 +1106,7 @@ do_install() {
     printf '%s\n' "$password" | kanade user add "$admin" >/dev/null 2>"$tmp/err" || die "$(m '建立管理員失敗：{1}' "$(cat "$tmp/err")")"
   fi
 
-  { save_state && save_lang "$KLANG"; } || die "$(m '無法寫入 {1}。' "$STATE_FILE")"
+  { save_state && save_lang "$KEEP_LANG"; } || die "$(m '無法寫入 {1}。' "$STATE_FILE")"
   install_manager "$tmp/kanade.sh"
   write_service || die "$(m '無法建立服務。')"
   info "$(m '啟動服務……')"
@@ -1753,6 +1758,7 @@ do_language() {
     return 1
   fi
   speak "$code"
+  KEEP_LANG=$code
   if ! installed; then # kept when it is, from the same menu
     info "$(m '還沒有安裝 Kanade：這次先用這個語言，從選單安裝時會記住。')"
     return 0
@@ -2654,22 +2660,22 @@ texts_zh_Hans() {
 }
 
 main() {
-  local asked="${KANADE_LANG:-}"
+  local once=""
   local -a args=()
   while [ $# -gt 0 ]; do
     case "$1" in
     --lang)
-      asked="${2:-?}"
+      once="${2:-?}"
       [ $# -lt 2 ] || shift
       ;;
-    --lang=*) asked="${1#--lang=}" ;;
+    --lang=*) once="${1#--lang=}" ;;
     *) args+=("$1") ;;
     esac
     shift
   done
   set -- ${args[@]+"${args[@]}"}
   load_state
-  choose_lang "$asked"
+  choose_lang "${KANADE_LANG:-}" "$once"
   check_linux
   case "${1:-}" in
   help | -h | --help | version) ;;
