@@ -18,7 +18,7 @@
 
 **[功能](#功能)** · **[截圖](#截圖)** · **[安裝](#安裝)** · **[使用說明](docs/guide.zh-TW.md)** · **[開發](docs/development.zh-TW.md)**
 
-![首頁：正在播放的歌、最近播放、未聽完的廣播劇](docs/images/zh-TW/home.webp)
+![Material 3 Expressive 的首頁：正在播放的歌與最近播放](docs/images/zh-TW/home.webp)
 
 Kanade 是給一個人用的：另外新增的帳號看到的是同一份曲庫、收藏和播放記錄。Android App 還在計畫中；現在可以把網頁加到手機的主畫面，開起來和 App 一樣。
 
@@ -74,22 +74,26 @@ Kanade 是給一個人用的：另外新增的帳號看到的是同一份曲庫�
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/images/zh-TW/album.webp" alt="專輯頁：音質、分類、作品與 Bangumi 收藏"><br>專輯，連同它的作品與 Bangumi 收藏</td>
-<td width="50%" valign="top"><img src="docs/images/zh-TW/now-playing.webp" alt="正在播放與同步歌詞，青綠深色"><br>正在播放與同步歌詞</td>
+<td width="50%" valign="top"><img src="docs/images/zh-TW/album.webp" alt="Neural Expressive 深色的專輯頁：音質、分類、作品與 Bangumi 收藏"><br>專輯，連同它的作品與 Bangumi 收藏</td>
+<td width="50%" valign="top"><img src="docs/images/zh-TW/now-playing.webp" alt="Neural Expressive 深色的播放頁：同步歌詞，光暈是封面的顏色"><br>正在播放：同步歌詞與跟著封面變色的光暈</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/images/zh-TW/stats.webp" alt="聆聽統計：年度熱圖"><br>一年的聆聽</td>
+<td width="50%" valign="top"><img src="docs/images/zh-TW/stats.webp" alt="Material 3 Expressive 的聆聽統計：年度熱圖"><br>一年的聆聽</td>
+<td width="50%" valign="top"><img src="docs/images/zh-TW/year-card.webp" alt="年度回顧圖卡：時數、每月分布、最常聽的專輯、歌手與歌"><br>可以下載分享的年度回顧圖卡</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/zh-TW/search.webp" alt="搜尋一個詞：最佳結果、歌曲、專輯與歌詞"><br>搜尋，歌詞裡的句子也找得到</td>
 <td width="50%" valign="top"><img src="docs/images/zh-TW/smart-playlist.webp" alt="智慧歌單：規則和挑出的歌"><br>智慧歌單和它挑出的歌</td>
 </tr>
 <tr>
+<td width="50%" valign="top"><img src="docs/images/zh-TW/equalizer.webp" alt="Material 3 Expressive 深色的音量平衡與十段均衡器"><br>音量平衡與均衡器</td>
 <td width="50%" valign="top"><img src="docs/images/zh-TW/tasks.webp" alt="任務：下載、做種與匯入"><br>下載與匯入</td>
-<td width="50%" valign="top"><img src="docs/images/zh-TW/downloads.webp" alt="選擇要下載的檔案"><br>選擇要下載的檔案</td>
 </tr>
 </table>
 
-![手機上的三種風格：經典的首頁、Material 3 Expressive 的播放頁、Neural Expressive 的專輯頁（深色）](docs/images/zh-TW/phone.webp)
+![手機：Material 3 Expressive 的首頁、Neural Expressive 的播放頁（深色）、經典的專輯頁](docs/images/zh-TW/phone.webp)
 
-手機上的三種風格：經典、Material 3 Expressive 與 Neural Expressive。
+手機上的三種風格：Material 3 Expressive、Neural Expressive 與經典。
 
 圖中的曲庫是虛構的：專輯、歌手、歌詞、封面和作品都是為了截圖編出來的。
 

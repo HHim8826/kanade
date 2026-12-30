@@ -18,7 +18,7 @@ A private, self-hosted music library. Kanade downloads releases, tidies them int
 
 **[Features](#features)** · **[Screenshots](#screenshots)** · **[Install](#install)** · **[User guide](docs/guide.md)** · **[Development](docs/development.md)**
 
-![Home: the song playing, recently played, an unfinished audio drama](docs/images/en/home.webp)
+![Home in Material 3 Expressive: the song playing and recently played](docs/images/en/home.webp)
 
 Kanade is made for one person: any further account sees the same library, favorites and history. An Android app is planned; for now, add the web page to your phone's home screen and it opens like one.
 
@@ -74,22 +74,26 @@ Kanade is made for one person: any further account sees the same library, favori
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/images/en/album.webp" alt="An album: quality, category, its work and Bangumi collection"><br>An album, with its work and Bangumi collection</td>
-<td width="50%" valign="top"><img src="docs/images/en/now-playing.webp" alt="Now playing with synced lyrics, teal and dark"><br>Now playing, with synced lyrics</td>
+<td width="50%" valign="top"><img src="docs/images/en/album.webp" alt="An album in Neural Expressive, dark: quality, category, its work and Bangumi collection"><br>An album, with its work and Bangumi collection</td>
+<td width="50%" valign="top"><img src="docs/images/en/now-playing.webp" alt="Now playing in Neural Expressive, dark, with synced lyrics and lights in the colors of the cover"><br>Now playing, with synced lyrics and the colors of the cover</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/images/en/stats.webp" alt="Listening statistics: a heat map of the year"><br>A year of listening</td>
+<td width="50%" valign="top"><img src="docs/images/en/stats.webp" alt="Listening statistics in Material 3 Expressive: a heat map of the year"><br>A year of listening</td>
+<td width="50%" valign="top"><img src="docs/images/en/year-card.webp" alt="The picture of a year: hours, months, and the albums, artists and songs heard most"><br>The year as a picture to share</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/en/search.webp" alt="Searching for a word: the best match, songs, albums and lines of lyrics"><br>Search, which looks in the lyrics too</td>
 <td width="50%" valign="top"><img src="docs/images/en/smart-playlist.webp" alt="A smart playlist: its rules and the songs they pick"><br>A smart playlist and what it picks</td>
 </tr>
 <tr>
+<td width="50%" valign="top"><img src="docs/images/en/equalizer.webp" alt="Volume balance and the ten-band equalizer in Material 3 Expressive, dark"><br>Volume balance and the equalizer</td>
 <td width="50%" valign="top"><img src="docs/images/en/tasks.webp" alt="Tasks: downloads, seeding and imports"><br>Downloads and imports</td>
-<td width="50%" valign="top"><img src="docs/images/en/downloads.webp" alt="Choosing which files of a download to keep"><br>Choosing the files of a download</td>
 </tr>
 </table>
 
-![On a phone, in the three styles: home in Classic, now playing in Material 3 Expressive, an album in Neural Expressive (dark)](docs/images/en/phone.webp)
+![On a phone: home in Material 3 Expressive, now playing in Neural Expressive (dark), an album in Classic](docs/images/en/phone.webp)
 
-On a phone, in the three styles: Classic, Material 3 Expressive and Neural Expressive.
+On a phone, in the three styles: Material 3 Expressive, Neural Expressive and Classic.
 
 The library in the pictures is made up: its albums, artists, lyrics, covers and works were invented for them.
 

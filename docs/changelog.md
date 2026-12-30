@@ -1205,7 +1205,7 @@ Leo：「開兩個 sub agents 持續來找問題，然後你來優化這個專�
 - 更新 README 時，用示範曲庫的英文截圖發現 v0.4.0 的一個錯誤：「我的聆聽」裡不到一小時的時間，英文寫成「19 points」、日文寫成「19 点」，因為「{n} 分」同時是時間和評分。改用 `##minutes` 分開，並把其他在多處共用的短句逐一看過：另外分開了「閒置」（裝置狀態與 Discord 狀態的日文不同），智慧歌單的條件讀起來是「not heard in the last 30 days」。`languages` 測試新增一項檢查。
 - README 重寫：以前每一項功能是一整段，服務的設定步驟佔了一半。現在 README 只留功能重點、支援的格式、截圖、安裝與常用指令；細節移到 [`guide.md`](guide.md)／[`guide.zh-TW.md`](guide.zh-TW.md)（使用說明）與 [`development.md`](development.md)／[`development.zh-TW.md`](development.zh-TW.md)（開發）。
 - 補上原本沒寫的：均衡器與音量平衡、從瀏覽器上傳、支援的格式、介面跟著封面變色、所有帳號共用一份曲庫；中文版也補上人聲偵測與它的模型授權。
-- 截圖以 v0.4.1 重拍，中英文各一組（`images/zh-TW/`、`images/en/`）。
+- 截圖以 v0.4.1 重拍，中英文各一組（`images/zh-TW/`、`images/en/`）。第一次重拍沿用經典風格與原來的構圖，看起來和 v0.3.6 的一樣；改用 Material 3 Expressive 與 Neural Expressive，並加上年度回顧圖卡、搜尋與均衡器。
 - 檢查：兩種語言的標題、清單、表格與步驟數一致；所有站內連結與錨點有效；以 GitHub 的排版在電腦與手機寬度看過。
 
 ### 網頁端（2026-10-02，D8）
