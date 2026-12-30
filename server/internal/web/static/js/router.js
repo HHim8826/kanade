@@ -155,6 +155,7 @@ export function takeBack() {
   addEventListener('popstate', done);
   history.back();
 }
+export const takingBack = () => taking !== 0;
 // go leads to a page. From a dialog or now playing (a layer, ui.js) it takes the place of their entry:
 // else going back would stop at that one first, showing the same page as the one before it. To the page
 // under it, the layer closes.

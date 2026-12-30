@@ -1469,6 +1469,26 @@ async function yearPicture(page, token) {
   ok(wrong.off && wrong.said.includes('not now') && again.size === '1080x1350', `a picture that could not be made says so, and is on a second try: ${wrong.said}`);
   await page.keyboard.press('Escape');
 
+  // Opened again as the one before goes, whose entry of the history is still being taken back, it
+  // stays open. Another language chosen, in another tab say: the picture is made anew, and what it says
+  // goes by its numbers (review #339, #340).
+  await open();
+  const chinese = await made();
+  const otherTab = (to) => page.evaluate((v) => { // as the storage event of another tab
+    localStorage.setItem('kanade.locale', v);
+    dispatchEvent(new StorageEvent('storage', { key: 'kanade.locale', newValue: v }));
+  }, to);
+  await otherTab('en');
+  const anew = await page.waitForFunction((y) => document.querySelector('.year-card img')?.alt.includes(` in ${y}`), { timeout: 10000 }, year).then(() => true, () => false);
+  const english = await made();
+  ok(anew && english.png !== chinese.png && !/[\u3400-\u9fff]/.test(english.alt) && !/[.!?][A-Z]/.test(english.alt), `the picture is made anew in the language chosen: ${english.alt} (#339, #340)`);
+  const units = await module(page, 'views/yearcard.js', 'return [60_000, 120_000, 3_600_000, 7_200_000, 3_600_000 * 1234].map((ms) => m.hours(ms).join(" "))');
+  ok(units.join() === '1 minute,2 minutes,1 hour,2 hours,1,234 hours', `one minute, two minutes: ${units} (#340)`);
+  await otherTab('zh-Hant');
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-Hant');
+  await page.keyboard.press('Escape');
+  await sleep(300);
+
   // The year before: six songs heard longer than any other and deleted since, and two months side by
   // side heard as long. The songs still there are named (review #316), and what is written over the
   // columns of the months does not run into itself (review #324).
@@ -1514,6 +1534,93 @@ async function yearPicture(page, token) {
   await sleep(500);
   await picture(page, 'neural-year-phone');
   await page.setViewport({ width: 1280, height: 900 });
+}
+
+// Playlists changed in two places, or twice in a row: the order last made is the one kept, however
+// the requests go, and what was changed since it was shown is not deleted. A song's plays follow it
+// into the album it was merged into. A long name is read whole.
+async function changedElsewhere(page, token) {
+  const songs = await api('GET', '/tracks?limit=50', undefined, token);
+  const pl = await api('POST', '/playlists', { name: 'Evening', items: songs.map((t) => ({ track_id: t.id })) }, token);
+  const kept = async () => (await api('GET', '/playlists/' + pl.id, undefined, token)).items.map((i) => i.title);
+  await at(page, 'playlist/' + pl.id);
+  const rows = () => page.$$eval('main .tracks > li .title', (els) => els.map((e) => e.textContent.trim()));
+  const before = await rows();
+  const choose = async (row, label) => {
+    await page.evaluate((n) => document.querySelectorAll('main .tracks > li')[n].querySelector('.row-more').click(), row);
+    await page.waitForSelector('.menu:not(.leaving *)');
+    await page.evaluate((l) => [...document.querySelectorAll('.menu:not(.leaving *) button')].find((b) => b.textContent.trim() === l).click(), label);
+    await sleep(150);
+  };
+
+  // The first order held back on its way: the second one waits for it, and is the last word (#342).
+  let letGo = await holding(page, (r) => r.method() === 'PUT' && r.url().endsWith('/order'));
+  await choose(0, '下移');
+  await choose(1, '下移');
+  const made = await rows();
+  const held = await letGo();
+  await sleep(1200);
+  const after = { shown: await rows(), kept: await kept() };
+  ok(held === 1 && made[2] === before[0] && after.shown.join() === made.join() && after.kept.join() === made.join(), `two moves in a row, the first one late: ${JSON.stringify({ held, before, made, ...after })} (#342)`);
+
+  // One removed while an order is on its way is not named by the next one.
+  letGo = await holding(page, (r) => r.method() === 'PUT' && r.url().endsWith('/order'));
+  await choose(0, '下移');
+  const second = (await rows())[1];
+  await choose(1, '從歌單移除');
+  await choose(0, '下移');
+  await letGo();
+  await sleep(1500);
+  const less = { shown: await rows(), kept: await kept(), toast: await texts(page, '.toast.error') };
+  ok(less.kept.length === before.length - 1 && !less.kept.includes(second) && less.shown.join() === less.kept.join() && !less.toast.length, `one removed in between: ${JSON.stringify(less)} (#342)`);
+
+  // Changed on another device while the question is open: it stays, and is shown as it is (#343).
+  const del = async () => {
+    await page.evaluate(() => document.querySelector('.album-info .actions [aria-label="更多"]').click());
+    await page.waitForSelector('.menu:not(.leaving *)');
+    await page.evaluate(() => [...document.querySelectorAll('.menu:not(.leaving *) button')].find((b) => b.textContent.trim() === '刪除歌單').click());
+    await page.waitForSelector('.dialog:not(.leaving *)');
+  };
+  const sure = () => page.evaluate(() => document.querySelector('.dialog:not(.leaving *) .dialog-actions .btn.danger').click());
+  expected.push(/\/playlists\/\d+\?updated_at=/);
+  await del();
+  await api('PATCH', '/playlists/' + pl.id, { name: 'Morning', description: '' }, token);
+  await sure();
+  await page.waitForSelector('.toast.error');
+  await sleep(800);
+  const stays = await page.evaluate(() => ({ at: location.hash, title: document.querySelector('main h1').textContent, said: document.querySelector('.toast.error').textContent }));
+  ok(stays.at.endsWith('playlist/' + pl.id) && stays.title.includes('Morning') && stays.said.includes('Morning') && (await kept()).length === less.kept.length, `a playlist changed meanwhile is not deleted: ${JSON.stringify(stays)} (#343)`);
+  await del();
+  await sure();
+  await sleep(800);
+  const left = (await api('GET', '/playlists', undefined, token)).some((p) => p.id === pl.id);
+  ok(!left && (await page.evaluate(() => location.hash)).endsWith('me/playlists'), 'asked again as it is, it is deleted');
+
+  // A long name without a space: read whole in the question, on a phone too, by the keys too (#347).
+  const long = await api('POST', '/playlists', { name: 'EveningWalk'.repeat(18), items: [] }, token);
+  for (const [width, height] of [[1280, 900], [320, 480]]) {
+    await page.setViewport({ width, height });
+    await at(page, 'playlist/' + long.id);
+    const wide = await page.evaluate(() => { const h = document.querySelector('.album-info h1'); return { h: h.scrollWidth - h.clientWidth, page: document.documentElement.scrollWidth - innerWidth }; });
+    await del();
+    await sleep(400);
+    await picture(page, `long-name-${width}`);
+    const box = await page.evaluate(() => {
+      const b = document.querySelector('.dialog-body');
+      return { wide: b.scrollWidth - b.clientWidth, high: b.scrollHeight - b.clientHeight, tab: b.tabIndex };
+    });
+    let end = box.high <= 1;
+    if (!end) {
+      await page.focus('.dialog-body');
+      await page.keyboard.press('End');
+      await sleep(400);
+      end = await page.evaluate(() => { const b = document.querySelector('.dialog-body'); return b.scrollTop + b.clientHeight >= b.scrollHeight - 2; });
+    }
+    ok(wide.h <= 0 && wide.page <= 0 && box.wide <= 0 && end, `${width} px: a long name is read whole: ${JSON.stringify({ wide, box, end })} (#347)`);
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewport({ width: 1280, height: 900 });
+  await api('DELETE', '/playlists/' + long.id, undefined, token);
 }
 
 // The flows of the UI review (2026-11-16): back to a page where it was left, a phone's album page
@@ -2030,10 +2137,25 @@ async function motion(page, token) {
     await page.click('.player-bar .now');
     await page.waitForSelector('.now-playing');
     await sleep(700);
+    // Watched from before the key: it is over in 220 ms, less than a busy machine takes to ask (#350).
+    await page.evaluate(() => {
+      window.went = { left: 0, moved: false };
+      window.watching = new MutationObserver((list) => {
+        for (const m of list) {
+          for (const el of m.addedNodes) {
+            const panel = el instanceof Element && el.matches('.leaving') && el.querySelector('.now-playing');
+            if (!panel) continue;
+            window.went.left++;
+            queueMicrotask(() => { window.went.moved ||= panel.getAnimations().length > 0; });
+          }
+        }
+      });
+      window.watching.observe(document.body, { childList: true });
+    });
     await page.keyboard.press('Escape');
-    const going = await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(!!document.querySelector('.leaving .now-playing'))))));
-    await sleep(500);
-    ok(going && await page.evaluate(() => !document.querySelector('.leaving, .now-playing')), `${style}: now playing goes as it came, and is gone`);
+    const gone = await page.waitForFunction(() => window.went.left && !document.querySelector('.leaving, .now-playing'), { timeout: 5000 }).then(() => true, () => false);
+    const went = await page.evaluate(() => { window.watching.disconnect(); return window.went; });
+    ok(gone && went.left === 1 && went.moved, `${style}: now playing goes as it came, and is gone: ${JSON.stringify({ gone, ...went })}`);
   }
   await at(page, 'library/albums');
   const pill = await page.evaluate(async () => {
@@ -2794,6 +2916,25 @@ async function languages(page, token, browser) {
     button: document.querySelector('form button[type=submit], form .btn').textContent, on: document.activeElement.tagName, kept: localStorage.getItem('kanade.locale') }));
   ok(typed.mark === 1 && typed.user === 'demo' && typed.pass === 'half a pass' && /sign in|log in/i.test(typed.button) && typed.on === 'SELECT' && typed.kept === 'en',
     `the login page changes with what was typed left: ${JSON.stringify(typed)}`);
+  // What went wrong is said in the language shown, also after another is chosen (review #335).
+  expected.push(/\/login$/);
+  let answer = 401;
+  const stopRefusing = await answers(login, (r) => (r.url().endsWith('/api/v1/login') ? [answer, { error: 'no' }] : null));
+  const wrong = {};
+  for (const status of [401, 429]) {
+    answer = status;
+    await login.evaluate(() => document.querySelector('form').requestSubmit());
+    await login.waitForSelector('form .error-box');
+    wrong[status] = [];
+    for (const l of ['ja', 'en']) {
+      await pick(l, login);
+      await login.waitForFunction((x) => document.documentElement.lang === x, { timeout: 10000 }, l);
+      await sleep(100);
+      wrong[status].push(await login.evaluate(() => document.querySelector('form .error-box').textContent.trim()));
+    }
+  }
+  await stopRefusing();
+  ok(Object.values(wrong).every(([ja, en]) => /[\u3040-\u30ff]/.test(ja) && /^[\x20-\x7e’“”–—…]+$/.test(en)) && wrong[401][1] !== wrong[429][1], `an error on the login page changes with it: ${JSON.stringify(wrong)} (#335)`);
   await out.close();
 
   // While a song plays and a form is open.
@@ -2885,6 +3026,49 @@ async function languages(page, token, browser) {
   const follows = await other.waitForFunction(() => document.documentElement.lang === 'en', { timeout: 10000 }).then(() => true, () => false);
   await other.close();
   ok(follows, 'another tab follows');
+
+  // The language kept not to be had as the page opens, and another chosen in another tab before it is
+  // asked for again: the later choice stays (review #336).
+  await page.evaluate(() => localStorage.setItem('kanade.locale', 'ja'));
+  const tab = await browser.newPage();
+  await tab.evaluateOnNewDocument(() => { // ten seconds to the next try are half a second here
+    const real = window.setTimeout;
+    window.setTimeout = (f, ms, ...x) => real(f, ms === 10_000 ? 500 : ms, ...x);
+  });
+  let down = true;
+  await tab.setRequestInterception(true);
+  tab.on('request', (r) => (down && jas(r) ? r.respond({ status: 503, body: '' }) : r.continue()));
+  await tab.goto(base + '/app/#/settings?s=look');
+  await tab.waitForSelector('.language select');
+  await pick('en');
+  await tab.waitForFunction(() => document.documentElement.lang === 'en', { timeout: 10000 });
+  down = false;
+  await sleep(1500);
+  const chose = await tab.evaluate(() => ({ lang: document.documentElement.lang, kept: localStorage.getItem('kanade.locale') }));
+  await tab.close();
+  ok(chose.lang === 'en' && chose.kept === 'en', `a language asked for again does not undo a later choice: ${JSON.stringify(chose)} (#336)`);
+
+  // A question open while another language is chosen in another tab: all of it changes (review #338).
+  const asked = await api('POST', '/playlists', { name: 'Evening', items: [] }, token);
+  await at(page, 'playlist/' + asked.id);
+  await page.evaluate(() => document.querySelector('.album-info .actions [aria-label="More"]').click());
+  await page.waitForSelector('.menu');
+  await page.evaluate(() => [...document.querySelectorAll('.menu button')].find((b) => /delete/i.test(b.textContent)).click());
+  await page.waitForSelector('.dialog');
+  const question = async (l) => {
+    await page.evaluate((v) => {
+      localStorage.setItem('kanade.locale', v);
+      dispatchEvent(new StorageEvent('storage', { key: 'kanade.locale', newValue: v }));
+    }, l);
+    await shown(l);
+    await sleep(150);
+    return page.evaluate(() => ({ title: document.querySelector('.dialog h2, .dialog h1, .dialog .dialog-title').textContent, text: document.querySelector('.dialog-body').textContent, buttons: [...document.querySelectorAll('.dialog-actions button')].map((b) => b.textContent.trim()) }));
+  };
+  const questions = { ja: await question('ja'), en: await question('en') };
+  await page.keyboard.press('Escape');
+  await api('DELETE', '/playlists/' + asked.id, undefined, token);
+  ok(/[\u3040-\u30ff]/.test(questions.ja.title + questions.ja.text) && /[\u3040-\u30ff]/.test(questions.ja.text) && !/[\u3040-\u30ff\u3400-\u9fff]/.test(JSON.stringify(questions.en)),
+    `a question changes with it, all of it: ${JSON.stringify(questions)} (#338)`);
   const auto = {};
   for (const [tags, want] of [[['de-DE', 'ja-JP', 'en'], 'ja'], [['zh-CN', 'en'], 'zh-Hans'], [['zh-HK'], 'zh-Hant'], [['en-GB'], 'en'], [['fr'], 'zh-Hant']]) {
     auto[tags] = await module(page, 'i18n.js', `return m.browserLocale(${JSON.stringify(tags)}).code === '${want}'`);
@@ -3057,6 +3241,7 @@ const parts = {
     await second(page, token);
     await leftAndLate(page, token);
     await lateLinks(page, token);
+    await changedElsewhere(page, token);
   },
   lists: async ({ page, browser }, token) => {
     await lastWord(page, token);

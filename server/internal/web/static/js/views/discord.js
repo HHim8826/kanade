@@ -69,11 +69,11 @@ export function DiscordSettings({ first }) {
     saves.current = saves.current.then(() => api('PATCH', '/discord/link', patch)).then(() => {}, (e) => toast(e.message, 'error'))
       .then(() => my === changes.current && load());
   };
-  const unlink = () => confirmDialog({
+  const unlink = () => confirmDialog(() => ({
     title: tr('解除 Discord 連結'), action: tr('解除連結'), danger: true,
     children: html`<p>${tr('{siteName} 會停止更新你的 Discord 狀態，並向 Discord 撤銷這次授權。之後要再顯示，需要重新連結。', { siteName: siteName() })}</p>`,
     onConfirm: () => api('DELETE', '/discord/link').then(load),
-  });
+  }));
   const l = info && info.link;
   const st = info && info.state;
   const ready = info && info.client_id && info.has_secret;

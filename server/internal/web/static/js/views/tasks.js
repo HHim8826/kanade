@@ -117,7 +117,7 @@ export function Tasks() {
   const moves = t ? t.moves || [] : [];
   const clearable = t && (downloads.some((d) => d.clearable) || imports.some((b) => b.clearable) || hasMore('downloads') || hasMore('imports')
     || moves.some((m) => m.state === 'done' || m.state === 'canceled'));
-  const clearAll = () => confirmDialog({
+  const clearAll = () => confirmDialog(() => ({
     title: tr('清除已結束的記錄'), action: tr('清除'),
     children: html`<p>${tr('從任務清單移除所有已結束的下載、匯入與搬移記錄。已入庫的歌曲、專輯和存好（或搬好）的檔案都不受影響；還在進行、做種，或還有檔案沒存進曲庫的任務會留著。')}</p>`,
     onConfirm: async () => {
@@ -126,7 +126,7 @@ export function Tasks() {
       setOlder({ downloads: null, imports: null });
       tasks.reload();
     },
-  });
+  }));
   // Moves are listed once there are any: first while one is under way.
   const movesFirst = moves.some((m) => m.state === 'running' || m.state === 'waiting');
   const moveList = moves.length > 0 && html`<h2 class="section-title">${tr('搬移檔案')}</h2>
@@ -190,12 +190,12 @@ function DownloadCard({ d, onSelect, onChange }) {
         ${d.can_retry && html`<button class="btn tonal" onClick=${() => act('retry')}>${tr('重試')}</button>`}
         ${!['completed', 'canceled'].includes(d.state) && (d.state !== 'failed' || !d.files_removed) && html`<${IconButton} icon="close"
           label=${d.state === 'seeding' ? tr('停止做種') : d.state === 'failed' ? tr('放棄並清除') : tr('取消')}
-          onClick=${() => confirmDialog({
+          onClick=${() => confirmDialog(() => ({
             title: d.state === 'seeding' ? tr('停止做種') : d.state === 'failed' ? tr('放棄下載') : tr('取消下載'),
             action: d.state === 'seeding' ? tr('停止做種') : d.state === 'failed' ? tr('放棄並清除') : tr('取消下載'), danger: true,
             children: html`<p>${cancelPrompt(d)}</p>`,
             onConfirm: () => post(`/downloads/${d.id}/cancel`).then(onChange),
-          })} />`}
+          }))} />`}
         ${d.import_batch_id > 0 && html`<${IconButton} icon="album" label=${tr('整理成合集…')}
           onClick=${() => showDialog((close) => html`<${MakeCollection} d=${d} close=${close} />`)} />`}
         ${d.clearable && html`<${IconButton} icon="delete" label=${tr('移除記錄')} onClick=${() => act('clear')} />`}
@@ -389,7 +389,7 @@ function ImportCard({ b, onChange }) {
   const clear = () => post(`/imports/${b.id}/clear`).then(onChange, (e) => toast(e.message, 'error'));
   const retry = () => post(`/imports/${b.id}/retry`).then((r) => { toast(retried(r), r.lost ? 'error' : 'info'); onChange(); }, (e) => toast(e.message, 'error'));
   const kept = { upload: tr('原始檔留在伺服器的暫存空間'), download: tr('下載的檔案會保留'), inbox: tr('檔案留在 Drive 收件匣'), source: tr('檔案留在來源原處') }[b.kind] || '';
-  const discard = () => confirmDialog({
+  const discard = () => confirmDialog(() => ({
     title: tr('捨棄未存進曲庫的檔案'), action: tr('捨棄'), danger: true,
     children: html`<p>${tr('這次匯入有 {unsaved} 個檔案沒有存進曲庫（原因見下方各檔案）。捨棄後就不再重試，{x}。', { unsaved: b.unsaved, x: b.kind === 'upload' ? tr('伺服器上的上傳暫存會刪除') : b.kind === 'download' ? tr('下載的檔案會在下載任務結束（做種的在做種結束）後刪除') : tr('不會刪除任何檔案') })}</p>`,
     onConfirm: async () => {
@@ -397,7 +397,7 @@ function ImportCard({ b, onChange }) {
       toast(tr('已捨棄 {discarded} 個檔案', { discarded: r.discarded }));
       onChange();
     },
-  });
+  }));
   return html`<article class="task">
     <button class="task-head plain" onClick=${() => setOpen(!open)} aria-expanded=${open}>
       <div class="grow">

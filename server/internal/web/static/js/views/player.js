@@ -425,7 +425,7 @@ function findLyrics(trackId, query = '') {
   const key = trackId + '?' + query;
   if (foundCache.has(key)) return Promise.resolve(foundCache.get(key));
   // 503 with Kanade's own answer: LRCLIB, not this server, failed.
-  const said = (e) => (e.status === 503 && e.body ? new ApiError(503, tr('LRCLIB 暫時沒有回應，請稍後再試。'), e.body, e.retryAfter) : e);
+  const said = (e) => (e.status === 503 && e.body ? new ApiError(503, () => tr('LRCLIB 暫時沒有回應，請稍後再試。'), e.body, e.retryAfter) : e);
   return get(`/tracks/${trackId}/lyrics/online${query ? '?' + query : ''}`).catch((e) => (e.status === 404 ? [] : Promise.reject(said(e)))).then((list) => {
     foundCache.set(key, list);
     return list;

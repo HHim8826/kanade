@@ -1,6 +1,6 @@
 import { useEffect, useState } from '../../vendor/hooks.module.js';
 import { get, post } from '../api.js';
-import { tr } from '../i18n.js';
+import { Said, tr } from '../i18n.js';
 import { loginWithPasskey, passkeyMessage, passkeysSupported } from '../passkey.js';
 import { iconURL, site } from '../site.js';
 import { useStore } from '../store.js';
@@ -28,8 +28,7 @@ export function Login({ onLogin }) {
       await loginWithPasskey();
       onLogin();
     } catch (err) {
-      const msg = passkeyMessage(err);
-      if (msg) setError(new Error(msg));
+      if (passkeyMessage(err)) setError(new Said(() => passkeyMessage(err)));
       setBusy(false);
     }
   };
@@ -44,9 +43,9 @@ export function Login({ onLogin }) {
       // Refused for guesses from elsewhere: not this person's mistake, and not over in 15 minutes
       // while it goes on (review #182).
       const everyone = err.body && err.body.reason === 'throttled_all';
-      setError(err.status === 401 ? new Error(tr('帳號或密碼錯誤'))
-        : everyone ? new Error(tr('最近有許多來自其他地方的錯誤密碼，暫時不接受新裝置用密碼登入。請改用 passkey，或用曾經登入過的瀏覽器登入。'))
-          : err.status === 429 ? new Error(tr('嘗試次數過多，請 15 分鐘後再試')) : err);
+      setError(err.status === 401 ? new Said(() => tr('帳號或密碼錯誤'))
+        : everyone ? new Said(() => tr('最近有許多來自其他地方的錯誤密碼，暫時不接受新裝置用密碼登入。請改用 passkey，或用曾經登入過的瀏覽器登入。'))
+          : err.status === 429 ? new Said(() => tr('嘗試次數過多，請 15 分鐘後再試')) : err);
       setBusy(false);
     }
   };

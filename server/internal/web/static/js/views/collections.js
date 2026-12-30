@@ -1,5 +1,5 @@
-import { useState } from '../../vendor/hooks.module.js';
-import { api, get, post } from '../api.js';
+import { useRef, useState } from '../../vendor/hooks.module.js';
+import { api, get, inTurn, post } from '../api.js';
 import { addToPlaylist } from '../actions.js';
 import { fmtClock, fmtDate, tr } from '../i18n.js';
 import { enqueue, fromTrack, playNext, playQueue, shuffled } from '../player.js';
@@ -8,7 +8,7 @@ import { Cover, Dialog, Empty, ErrorBox, Icon, IconButton, Spinner, fmtTime, htm
 import { AlbumGrid, TrackList, keeps, playInAlbum } from './common.js';
 import { AlbumActions, SongActions } from './batch.js';
 import { SelectBar, SelectToggle, useSelection } from '../selection.js';
-import { GONE, confirmDialog, gone, useLibRev } from './organize.js';
+import { CHANGED, GONE, confirmDialog, stale, useLibRev } from './organize.js';
 import { SmartActions, describe, editSmart, newSmart, saveAsPlain, useRuleNames } from './smart.js';
 
 // Playlists, favorites and play history (P2-1).
@@ -77,39 +77,61 @@ export function FavoritesTab({ data }) {
     <${SelectBar} sel=${songs} kind="tracks" loaded=${items.map((it) => it.trackId)} items=${items}><${SongActions} sel=${songs} /><//>`;
 }
 
-const deletePlaylist = (p, title, children) => confirmDialog({
-  title, children, action: tr('刪除'), danger: true,
+// deletePlaylist asks, and deletes the playlist as it was shown: changed since, on another device say,
+// it stays, and is shown as it is now (review #343).
+const deletePlaylist = (p, reload, said) => confirmDialog(() => ({
+  ...said(), action: tr('刪除'), danger: true,
   onConfirm: async () => {
-    const r = await api('DELETE', '/playlists/' + p.id).catch(gone);
+    const r = await api('DELETE', `/playlists/${p.id}?updated_at=${p.updated_at}`).catch(stale);
+    if (r === CHANGED) {
+      reload();
+      const now = await get('/playlists/' + p.id);
+      return toast(tr('歌單剛才有變動，這次沒有刪除。現在是「{name}」，有 {n} 首；確定要刪除請再按一次。', { name: now.name, n: now.tracks }), 'error');
+    }
     toast(r === GONE ? tr('「{name}」已經不在了（在別處刪除了）', { name: p.name }) : tr('已刪除「{name}」', { name: p.name }));
     go('me/playlists');
   },
-});
+}));
+
+// The order last asked for of each playlist, and the entries taken out of them here: an order not
+// sent yet is left out when a later one says it all, and does not name what is gone (review #342).
+const lastOrder = new Map();
+const takenOut = new Set();
 
 export function Playlist({ id }) {
   const rev = useLibRev();
   const pl = useLoad(() => get('/playlists/' + id), [id], rev, 'playlist/' + id);
-  const [order, setOrder] = useState(null); // optimistic item order while a reorder is saved
+  const [order, setOrder] = useState(null); // the order made here ({ ids, until }), shown while it is saved
+  const loaded = useRef(null);
+  loaded.current = pl.data;
   const names = useRuleNames(pl.data && pl.data.rules);
   if (pl.loading && !pl.data) return html`<${Spinner} />`;
   if (pl.error) return html`<${ErrorBox} error=${pl.error} onRetry=${pl.reload} />`;
   const p = pl.data;
   if (p.smart) return html`<${SmartPlaylist} p=${p} names=${names} reload=${pl.reload} />`;
   const byId = new Map(p.items.map((it) => [it.item_id, it]));
-  // A saved order stays in use while it still names exactly the loaded items, so the list does not
-  // jump back while the reload is on its way.
-  const current = order && order.length === byId.size && order.every((i) => byId.has(i)) ? order : p.items.map((it) => it.item_id);
+  // An order made here stays in use while it still names exactly the loaded items, so the list does
+  // not jump back while it is saved and read again; then the server's is shown (until: what was loaded
+  // when it was saved).
+  const ours = order && (!order.until || order.until === p) && order.ids.length === byId.size && order.ids.every((i) => byId.has(i));
+  const current = ours ? order.ids : p.items.map((it) => it.item_id);
   const rows = current.map((i) => byId.get(i));
   const items = rows.map((it) => ({ ...fromTrack(it), key: 'p' + it.item_id, itemId: it.item_id }));
 
   const saveOrder = async (ids) => {
-    setOrder(ids);
+    lastOrder.set(id, ids);
+    const last = () => lastOrder.get(id) === ids;
+    setOrder({ ids });
     try {
-      await api('PUT', `/playlists/${id}/order`, { items: ids });
+      await inTurn('playlist/' + id, () => last() && api('PUT', `/playlists/${id}/order`, { items: ids.filter((i) => !takenOut.has(i)) }, { timeout: 30_000 }));
+      if (!last()) return; // the later one goes on
     } catch (e) {
+      if (!last()) return;
       toast(e.message, 'error');
       setOrder(null);
     }
+    lastOrder.delete(id);
+    setOrder((o) => o && { ...o, until: loaded.current });
     pl.reload();
   };
   const reorder = (from, to) => {
@@ -119,7 +141,8 @@ export function Playlist({ id }) {
   };
   const remove = async (item) => {
     try {
-      await api('DELETE', `/playlists/${id}/items/${item.itemId}`);
+      await inTurn('playlist/' + id, () => api('DELETE', `/playlists/${id}/items/${item.itemId}`, undefined, { timeout: 30_000 }));
+      takenOut.add(item.itemId);
       toast(tr('已從歌單移除「{title}」', { title: item.title }));
       pl.reload();
     } catch (e) {
@@ -128,7 +151,8 @@ export function Playlist({ id }) {
   };
   const rename = () => showDialog((close) => html`<${NameDialog} title=${tr('重新命名歌單')} action=${tr('儲存')} initial=${p.name} close=${close}
     onSubmit=${async (name) => { await api('PATCH', '/playlists/' + id, { name, description: p.description }); pl.reload(); }} />`);
-  const destroy = () => deletePlaylist(p, tr('刪除歌單'), html`<p>${tr('要刪除「{name}」嗎？歌單裡的歌曲不會從曲庫刪除。', { name: p.name })}</p>`);
+  const destroy = () => deletePlaylist(p, pl.reload, () => ({ title: tr('刪除歌單'),
+    children: html`<p>${tr('要刪除「{name}」嗎？歌單裡的歌曲不會從曲庫刪除。', { name: p.name })}</p>` }));
 
   return html`<section>
     <header class="album-head">
@@ -168,7 +192,8 @@ function SmartPlaylist({ p, names, reload }) {
   const items = p.items.map((it, i) => ({ ...fromTrack(it), key: 's' + it.id + ':' + i }));
   const rename = () => showDialog((close) => html`<${NameDialog} title=${tr('重新命名歌單')} action=${tr('儲存')} initial=${p.name} close=${close}
     onSubmit=${async (name) => { await api('PATCH', '/playlists/' + p.id, { name, description: p.description }); reload(); }} />`);
-  const destroy = () => deletePlaylist(p, tr('刪除智慧歌單'), html`<p>${tr('只刪除這個智慧歌單的條件；曲庫裡的歌曲都不受影響。')}</p>`);
+  const destroy = () => deletePlaylist(p, reload, () => ({ title: tr('刪除智慧歌單'),
+    children: html`<p>${tr('只刪除這個智慧歌單的條件；曲庫裡的歌曲都不受影響。')}</p>` }));
   return html`<section>
     <header class="album-head">
       <${Cover} id=${p.cover_id} size=${600} alt=${p.name} className="big" />

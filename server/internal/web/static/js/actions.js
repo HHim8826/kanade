@@ -1,5 +1,5 @@
 import { useState } from '../vendor/hooks.module.js';
-import { api, get, post } from './api.js';
+import { api, get, inTurn, post } from './api.js';
 import { tr } from './i18n.js';
 import { enqueue, playNext } from './player.js';
 import { go } from './router.js';
@@ -37,7 +37,7 @@ export async function toggleFav(kind, id) {
   });
   apply(on);
   try {
-    await api(on ? 'PUT' : 'DELETE', `/favorites/${key}/${id}`);
+    await inTurn('fav:' + key + id, () => api(on ? 'PUT' : 'DELETE', `/favorites/${key}/${id}`));
     toast(on ? tr('已加入收藏') : tr('已從收藏移除'));
   } catch (e) {
     apply(!on);

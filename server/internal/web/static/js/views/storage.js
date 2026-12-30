@@ -2,7 +2,7 @@
 // collections already somewhere (a NAS, a OneDrive) imported where they are.
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
-import { fmtMoment, sentences, tr, words } from '../i18n.js';
+import { Said, fmtMoment, sentences, tr, words } from '../i18n.js';
 import { errorSaid, reasonIs } from '../reasons.js';
 import { keepPlaces, loadPlaces, places } from '../places.js';
 import { useStore } from '../store.js';
@@ -97,10 +97,10 @@ function StoreRow({ st, isDefault, onChange }) {
     toast(v.state === 'ok' ? tr('可以使用') : tr('目前無法使用'), v.state === 'ok' ? 'info' : 'error');
     onChange();
   });
-  const rename = () => textDialog({
+  const rename = () => textDialog(() => ({
     title: tr('重新命名'), label: tr('名稱'), initial: st.name, maxLength: 60,
     onSubmit: async (name) => { await api('PATCH', `/storage/${st.id}`, { name: name.trim() }); onChange(); },
-  });
+  }));
   const auto = (on) => run(async () => { await api('PATCH', `/storage/${st.id}`, { auto_scan: on }); onChange(); });
   const categorize = (category) => run(async () => {
     await api('PATCH', `/storage/${st.id}`, { category });
@@ -112,7 +112,7 @@ function StoreRow({ st, isDefault, onChange }) {
     toast(tr('新匯入的音樂會存到「{name}」', { name: st.name }));
     onChange();
   });
-  const remove = () => confirmDialog({
+  const remove = () => confirmDialog(() => ({
     title: tr('移除「{name}」', { name: st.name }), action: tr('移除'), danger: st.mode === 'source' && st.use.songs > 0,
     children: st.mode === 'source'
       ? html`<p>${tr('{songs}這個來源還在預覽或匯入中的檔案會一起取消，不會再匯入。{location} 裡的檔案不會動。', { songs: st.use.songs > 0 ? tr('這個來源的 {songs} 首歌會從曲庫移除（連同它們的播放記錄、收藏和歌單項目）。', { songs: st.use.songs }) : '', location: st.location })}</p>`
@@ -127,7 +127,7 @@ function StoreRow({ st, isDefault, onChange }) {
       else toast(r.songs ? tr('已移除，曲庫少了 {songs} 首歌', { songs: r.songs }) : tr('已移除'));
       onChange();
     },
-  });
+  }));
   const inUse = st.mode === 'managed' && st.use.songs + st.use.others > 0;
   // A move takes files there: it stays (and keeps its folder) until the move is over or canceled.
   const movingIn = st.moving_in > 0;
@@ -222,13 +222,13 @@ function DriveRow({ drive, isDefault, managed, onChange }) {
 // above it once it answers (review #218).
 export function StorageLocations({ first }) {
   const [v, setV] = useState(first && first.data || null);
-  const [error, setError] = useState(first && first.error ? new Error(tr('讀不到儲存位置')) : null);
+  const [error, setError] = useState(first && first.error ? new Said(() => tr('讀不到儲存位置')) : null);
   const load = () => loadPlaces().then((r) => {
     if (r) {
       setV(r);
       setError(null);
     } else {
-      setError(new Error(tr('讀不到儲存位置')));
+      setError(new Said(() => tr('讀不到儲存位置')));
     }
   });
   useEffect(() => {
@@ -345,11 +345,11 @@ function AddStore({ close, dataDir, redirect, paste, onAdded }) {
       if (st.kind === 'onedrive') {
         connectOneDrive(st, onAdded);
       } else if (st.mode === 'source') {
-        confirmDialog({
+        confirmDialog(() => ({
           title: tr('掃描「{name}」？', { name: st.name }), action: tr('掃描並匯入'),
           children: html`<p>${tr('把 {location} 裡的音樂原位匯入曲庫：不會複製、移動或改寫任何檔案。{x}也可以之後在設定頁按「掃描並先預覽」，先確認專輯分組。', { location: st.location, x: st.kind === 'local' ? '' : tr('匯入時會逐首下載到暫存空間讀取，完成後刪除暫存複本；播放時從原處串流。') })}</p>`,
           onConfirm: async () => { await post(`/storage/${st.id}/scan`, {}); toast(tr('開始掃描')); onAdded(); },
-        });
+        }));
       } else {
         toast(tr('已新增「{name}」；可以在上面把它設為新匯入的位置', { name: st.name }));
       }
@@ -587,11 +587,11 @@ function FolderPicker({ st, close, onChange }) {
     close();
     onChange();
     if (now.state === 'ok' && now.mode === 'source') {
-      confirmDialog({
+      confirmDialog(() => ({
         title: tr('掃描「{name}」？', { name: now.name }), action: tr('掃描並匯入'),
         children: html`<p>${tr('把 {location} 裡的音樂原位匯入曲庫：不會複製、移動或改寫任何檔案。匯入時會逐首下載到暫存空間讀取，用 OneDrive 的 quickXorHash 核對後再計算 SHA-256，完成後刪除暫存複本；播放時從 OneDrive 串流。也可以之後按「掃描並先預覽」。', { location: now.location })}</p>`,
         onConfirm: async () => { await post(`/storage/${now.id}/scan`, {}); toast(tr('開始掃描')); onChange(); },
-      });
+      }));
     } else {
       toast(now.state === 'ok' ? tr('「{name}」使用 {location}{x}', { name: now.name, location: now.location, x: now.mode === 'managed' ? tr('；可以把它設為新匯入的位置') : '' }) : tr('已選擇資料夾，但目前無法使用：{error}', { error: now.error }), now.state === 'ok' ? 'info' : 'error');
     }

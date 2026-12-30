@@ -1,6 +1,6 @@
 import { useEffect } from '../../vendor/hooks.module.js';
 import { ApiError, api, get, post } from '../api.js';
-import { fmtMoment, tr } from '../i18n.js';
+import { Said, fmtMoment, tr } from '../i18n.js';
 import { go } from '../router.js';
 import { createStore, useStore } from '../store.js';
 import { ErrorBox, FilePick, Icon, PageTitle, fmtBytes, html, toast, useLoad } from '../ui.js';
@@ -32,7 +32,7 @@ async function again(send) {
 // Sends one file in chunks, resuming from whatever the server already has (decision D4).
 async function sendFile(group, entry, onProgress) {
   const { upload: up, chunk_size: chunk } = await again(() => post('/uploads', { group, path: entry.path, size: entry.file.size })).catch((e) => {
-    if (e.status === 400) e.refused = true; // this file, for good: its name, say
+    if (e.status === 400 || (e.body && e.body.changed)) e.refused = true; // this file, for good: its name, say, or another sent as it
     throw e;
   });
   if (up.state !== 'receiving') return;
@@ -133,7 +133,7 @@ function Unfinished({ rev, sending, onChange }) {
     return () => clearInterval(t);
   }, [others]);
   if (!groups.length) return null;
-  const cancel = (g) => confirmDialog({
+  const cancel = (g) => confirmDialog(() => ({
     title: tr('取消這次上傳'), action: tr('取消上傳'), danger: true,
     children: html`<p>${tr('刪除伺服器上這次上傳已收到的 {received}，釋出它預留的暫存空間。檔案還在你的電腦上，之後可以重新上傳。', { received: fmtBytes(g.received) })}</p>`,
     onConfirm: async () => {
@@ -141,7 +141,7 @@ function Unfinished({ rev, sending, onChange }) {
       toast(tr('已取消上傳'));
       onChange();
     },
-  });
+  }));
   return html`<h2 class="section-title">${tr('未完成的上傳')}</h2>
     <p class="hint">${tr('重新選擇同樣的檔案或資料夾並按「開始上傳」，會從中斷的地方繼續。一週沒有動靜的上傳會自動清除。')}</p>
     <ul class="items">${groups.map((g) => html`<li key=${g.group}>
@@ -217,7 +217,7 @@ export function Upload() {
     const { list: entries = [], clash, error = null } = await apart(full).catch((error) => ({ error }));
     if (job.get().progress) return; // begun meanwhile
     job.set({ entries, empty: list.length - full.length, refused: [], error: clash
-      ? new Error(tr('選到了同名的檔案（{clash}），分不出 CUE 或歌詞是哪一首的。請用「選擇資料夾」，或分開上傳。', { clash: some(clash, 3) })) : error });
+      ? new Said(() => tr('選到了同名的檔案（{clash}），分不出 CUE 或歌詞是哪一首的。請用「選擇資料夾」，或分開上傳。', { clash: some(clash, 3) })) : error });
   };
 
   const audioCount = entries.filter((e) => AUDIO.test(e.path)).length;

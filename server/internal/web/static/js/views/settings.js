@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { api, get, post } from '../api.js';
-import { fmtMoment, tr, words } from '../i18n.js';
+import { Said, fmtMoment, tr, words } from '../i18n.js';
 import { errorSaid } from '../reasons.js';
 import { addPasskey, passkeyMessage, passkeysSupported } from '../passkey.js';
 import { EffectsPanel } from './effects.js';
@@ -507,7 +507,7 @@ function Passkeys({ first }) {
   const data = useSection('/passkeys', first);
   const add = () => showDialog((close) => html`<${AddPasskey} close=${close} onAdded=${data.reload} />`);
   // Themed dialogs, not the browser's (review #168).
-  const rename = (p) => textDialog({
+  const rename = (p) => textDialog(() => ({
     title: tr('重新命名 passkey'), label: tr('名稱'), initial: p.name, maxLength: 60, hint: tr('用來認出是哪一台裝置或哪個密碼管理器，最多 60 字。'),
     onSubmit: async (value) => {
       const name = value.trim();
@@ -515,8 +515,8 @@ function Passkeys({ first }) {
       await api('PATCH', `/passkeys/${p.id}`, { name });
       data.reload();
     },
-  });
-  const remove = (p) => confirmDialog({
+  }));
+  const remove = (p) => confirmDialog(() => ({
     title: tr('移除 passkey'), action: tr('移除'), danger: true,
     children: html`<p>${tr('移除「{name}」後就不能用它登入。裝置或密碼管理器裡的這個 passkey 也可以一併刪除。', { name: p.name })}</p>`,
     onConfirm: async () => {
@@ -524,7 +524,7 @@ function Passkeys({ first }) {
       toast(tr('已移除 passkey'));
       data.reload();
     },
-  });
+  }));
   const list = data.data || [];
   return html`<div class="card pad">
     <${Tip} className="tip-line" tip=${tr('加入後，登入頁會出現「使用 passkey 登入」，用裝置的指紋、臉部或螢幕鎖定登入，不必輸入密碼；密碼仍然可以用。')}><span class="title">${tr('Passkey')}</span><//>
@@ -547,7 +547,7 @@ function Passkeys({ first }) {
 // Logins: every device logged in to this account, and ending the others (review #76).
 function Logins({ first, onLogout }) {
   const data = useSection('/sessions', first);
-  const end = (v) => confirmDialog({
+  const end = (v) => confirmDialog(() => ({
     title: tr('登出這台裝置'), action: tr('登出'), danger: true,
     children: html`<p>${tr('登出「{name}」？那台裝置要重新登入才能使用。', { name: loginName(v.name) })}</p>`,
     onConfirm: async () => {
@@ -555,8 +555,8 @@ function Logins({ first, onLogout }) {
       toast(tr('已登出那台裝置'));
       data.reload();
     },
-  });
-  const endOthers = () => confirmDialog({
+  }));
+  const endOthers = () => confirmDialog(() => ({
     title: tr('登出其他裝置'), action: tr('全部登出'), danger: true,
     children: html`<p>${tr('登出這台以外的所有裝置？它們要重新登入才能使用。')}</p>`,
     onConfirm: async () => {
@@ -564,7 +564,7 @@ function Logins({ first, onLogout }) {
       toast(r.ended ? tr('已登出 {ended} 台裝置', { ended: r.ended }) : tr('沒有其他登入中的裝置'));
       data.reload();
     },
-  });
+  }));
   const list = data.data || [];
   const others = list.filter((v) => !v.current).length;
   return html`<div class="card pad">
@@ -606,7 +606,7 @@ function ChangePassword({ close, onDone }) {
       resetPlayer(true, true);
       onDone();
     } catch (err) {
-      setError(err.status === 403 ? new Error(tr('目前的密碼不對。')) : err.status === 429 ? new Error(tr('錯誤太多次，請 15 分鐘後再試。')) : err);
+      setError(err.status === 403 ? new Said(() => tr('目前的密碼不對。')) : err.status === 429 ? new Said(() => tr('錯誤太多次，請 15 分鐘後再試。')) : err);
       setBusy(false);
     }
   };
@@ -727,13 +727,13 @@ function ClientSetup({ status, close, onSaved }) {
       setSecret(c.client_secret);
       setError(null);
     } catch {
-      setError(new Error(tr('這不是 Google 的 OAuth 用戶端 JSON 檔。')));
+      setError(new Said(() => tr('這不是 Google 的 OAuth 用戶端 JSON 檔。')));
     }
   };
   const save = async (e) => {
     e.preventDefault();
     if (!id.trim().endsWith('.apps.googleusercontent.com')) {
-      setError(new Error(tr('用戶端 ID 應該以 .apps.googleusercontent.com 結尾。')));
+      setError(new Said(() => tr('用戶端 ID 應該以 .apps.googleusercontent.com 結尾。')));
       return;
     }
     setBusy(true);

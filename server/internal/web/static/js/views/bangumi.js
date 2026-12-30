@@ -260,11 +260,11 @@ export function BangumiAccount({ first }) {
   const link = () => run(async () => {
     location.href = (await post('/bangumi/link')).url;
   });
-  const unlink = () => confirmDialog({
+  const unlink = () => confirmDialog(() => ({
     title: tr('解除 Bangumi 連結'), action: tr('解除連結'), danger: true,
     children: html`<p>${tr('{siteName} 會忘記這個帳號的授權，之後無法在這裡管理收藏；已綁定的條目會保留。Bangumi 沒有撤銷授權的功能，舊授權會在一週內自動失效。', { siteName: siteName() })}</p>`,
     onConfirm: () => api('DELETE', '/bangumi/link').then(() => { forgetKept(); load(); }),
-  });
+  }));
   const l = info && info.link;
   const ready = info && info.app_id && info.has_secret;
   const dirty = info && (id !== (info.app_id || '') || secret !== '');

@@ -1,11 +1,11 @@
-import { lang, tr } from './i18n.js';
+import { Said, lang, tr } from './i18n.js';
 import { reasonSaid } from './reasons.js';
 // Thin client for /api/v1. The session lives in an HttpOnly cookie; every request carries the
 // header the server requires from cookie-authenticated clients (CSRF protection).
 
-export class ApiError extends Error {
-  constructor(status, message, body, retryAfter = 0) {
-    super(message);
+export class ApiError extends Said {
+  constructor(status, say, body, retryAfter = 0) {
+    super(say);
     this.status = status;
     this.body = body;
     this.retryAfter = retryAfter; // seconds the server asked to wait before trying again
@@ -53,20 +53,30 @@ export async function api(method, path, body, opts = {}) {
     text = await res.text();
   } catch (e) { // status 0: no answer at all; the browser's own words for it ("Failed to fetch") say little
     if (e.name === 'AbortError') throw e;
-    throw new ApiError(0, e.name === 'TimeoutError' ? tr('伺服器沒有回應，請稍後再試') : tr('連不上伺服器，請檢查網路後再試'));
+    throw new ApiError(0, () => (e.name === 'TimeoutError' ? tr('伺服器沒有回應，請稍後再試') : tr('連不上伺服器，請檢查網路後再試')));
   }
   if (res.status === 401 && !opts.allow401) onUnauthorized();
   let data = null;
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
-    throw new ApiError(res.status, unreadable(res.status), null, retryAfter(res));
+    throw new ApiError(res.status, () => unreadable(res.status), null, retryAfter(res));
   }
   if (!res.ok) {
-    const said = reasonSaid(data) || (data && data.error ? tr('伺服器回報：{error}', { error: data.error }) : unreadable(res.status));
+    const said = () => reasonSaid(data) || (data && data.error ? tr('伺服器回報：{error}', { error: data.error }) : unreadable(res.status));
     throw new ApiError(res.status, said, data, retryAfter(res));
   }
   return data;
+}
+
+// inTurn sends what changes one thing (of) a request at a time: two on their way together may be taken
+// the other way round, and what the first asked would stand (review #342).
+const turns = new Map();
+export function inTurn(of, send) {
+  const sent = (turns.get(of) || Promise.resolve()).then(send);
+  const over = sent.catch(() => {}).then(() => { if (turns.get(of) === over) turns.delete(of); });
+  turns.set(of, over);
+  return sent;
 }
 
 export const get = (path, opts) => api('GET', path, undefined, opts);

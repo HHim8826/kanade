@@ -3,7 +3,7 @@ import { useEffect, useErrorBoundary, useId, useLayoutEffect, useRef, useState }
 import htm from '../vendor/htm.module.js';
 import { coverURL } from './api.js';
 import { lang, tr } from './i18n.js';
-import { href, takeBack } from './router.js';
+import { href, takeBack, takingBack } from './router.js';
 import { createStore, useStore } from './store.js';
 import { useLook } from './theme.js';
 
@@ -633,6 +633,7 @@ export function staying() {
 addEventListener('popstate', () => {
   const top = layers[layers.length - 1];
   if (!top || !history.state) return; // none: another page, which closes them all (hashchange)
+  if (takingBack()) return pushLayer(); // the entry of the one before, this one opened meanwhile: not gone back from
   if (menus.get().menu) { // a menu over it closes first
     closeMenu(true);
     pushLayer();
@@ -750,6 +751,20 @@ export function Dialog({ title, onClose, children, actions, wide, dirty }) {
   // Its "discard" goes with it (review #299).
   useEffect(() => () => { if (toastID.current) dropToast(toastID.current); }, []);
   useLayer(box, onClose, undefined, hold);
+  // A text longer than its box can be reached to scroll it with the keys, where nothing in it can
+  // (review #347).
+  const body = useRef(null);
+  const reach = () => {
+    const el = body.current;
+    if (el.scrollHeight > el.clientHeight + 1 && !el.querySelector('a[href], button, input, select, textarea, [tabindex]')) el.tabIndex = 0;
+    else el.removeAttribute('tabindex');
+  };
+  useEffect(reach);
+  useEffect(() => {
+    const sized = new ResizeObserver(reach);
+    sized.observe(body.current);
+    return () => sized.disconnect();
+  }, []);
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && !menuHas(e) && onClose();
     addEventListener('keydown', onKey);
@@ -761,7 +776,7 @@ export function Dialog({ title, onClose, children, actions, wide, dirty }) {
     <div class=${'dialog' + (wide ? ' wide' : '') + (nudged % 2 ? ' nudge' : nudged ? ' nudge2' : '')} role="dialog" aria-modal="true" aria-label=${title} ref=${box}
       onInput=${() => { touched.current = true; }} onChange=${() => { touched.current = true; }}>
       <h2 title=${typeof title === 'string' ? title : undefined}>${title}</h2>
-      <div class="dialog-body">${children}</div>
+      <div class="dialog-body" ref=${body}>${children}</div>
       ${actions && html`<div class="dialog-actions">${actions}</div>`}
     </div>
   </div>`;

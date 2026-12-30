@@ -61,11 +61,11 @@ export function DevicesButton({ size }) {
 }
 
 function rename(d) {
-  textDialog({
+  textDialog(() => ({
     title: tr('裝置名稱'), label: tr('名稱'), action: tr('儲存'), maxLength: 40, initial: nameOf(d),
     hint: tr('這個帳號的所有裝置都會用這個名稱稱呼它。'),
     onSubmit: (name) => api('PUT', '/devices/' + d.device, { name }).then(() => toast(tr('已更改裝置名稱'))),
-  });
+  }));
 }
 const unname = (d) => api('PUT', '/devices/' + d.device, { name: '' }).then(() => toast(tr('已改回瀏覽器的名稱')), (e) => toast(e.message, 'error'));
 
@@ -136,13 +136,13 @@ let taking = 0; // the latest take-over: an older one's answer arriving late doe
 // only its last song can be continued here.
 export async function takeOver(d) {
   const my = ++taking, name = nameOf(d), began = generation();
-  if (!d.online || !d.player) return fallback(d, d.gone ? tr('「{name}」已經離開', { name }) : tr('「{name}」目前收不到要求', { name }));
+  if (!d.online || !d.player) return fallback(d, () => (d.gone ? tr('「{name}」已經離開', { name }) : tr('「{name}」目前收不到要求', { name })));
   toast(tr('正在接手「{name}」的播放…', { name }));
   let snap;
   try {
     snap = await send(d.player, 'snapshot');
   } catch (e) {
-    if (my === taking) fallback(d, whyNot(e, nameOf(d)));
+    if (my === taking) fallback(d, () => whyNot(e, nameOf(d)));
     return;
   }
   const got = Date.now();
@@ -206,10 +206,10 @@ function askSleep(sleep, name) {
 // #205), unless something else was taken over or played here meanwhile.
 function fallback(d, why) {
   if (!(d.asset_id > 0 && d.album_id > 0)) {
-    return toast(tr('沒辦法接續：{why}，也沒有說最後播的是曲庫的哪首歌', { why }), 'error');
+    return toast(tr('沒辦法接續：{why}，也沒有說最後播的是曲庫的哪首歌', { why: why() }), 'error');
   }
   const at = positionOf(d);
-  confirmDialog({
+  confirmDialog(() => ({
     title: tr('只能從最後的歌接續'), action: tr('從這首開始'),
     onConfirm: async () => {
       const my = ++taking, began = generation();
@@ -222,9 +222,9 @@ function fallback(d, why) {
       endControl();
       playQueue(items, i);
     },
-    children: html`<p>${tr('{why}，它的佇列帶不過來。', { why })}</p>
+    children: html`<p>${tr('{why}，它的佇列帶不過來。', { why: why() })}</p>
       <p>${tr('可以從它最後播放的《{title}》{at} 開始，接著播同一張專輯。', { title: d.title, at: fmtTime(at) })}</p>`,
-  });
+  }));
 }
 
 // ---- the device controlled ----

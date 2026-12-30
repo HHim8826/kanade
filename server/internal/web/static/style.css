@@ -87,6 +87,7 @@ button.link { padding: 0; border: 0; background: none; color: var(--primary); fo
 
 /* ---- album header ---- */
 .album-info { flex: 1; min-width: 240px; }
+.album-titles { overflow-wrap: anywhere; }
 @media (max-width: 599px) {
   .album-head .cover-open, .album-head > .cover { grid-area: cover; } /* an album's opens; a playlist's or a work's does not */
   .album-head .cover.big { width: 120px; border-radius: var(--radius-m); }
@@ -149,8 +150,9 @@ button.link { padding: 0; border: 0; background: none; color: var(--primary); fo
   background: rgb(0 0 0 / .4); }
 .dialog.wide { width: min(1120px, 100%); }
 /* The scrolling part reserves its scrollbar's room and pads its edges, so focus rings, corners and
-   resize handles are never cut off (review #29). */
-.dialog-body { overflow: auto; flex: 1; scrollbar-gutter: stable; padding: 4px 6px; margin: -4px -6px; }
+   resize handles are never cut off (review #29). A long name without a space in it goes on in the next
+   line: which playlist is about to be deleted is read whole (review #347). */
+.dialog-body { overflow: auto; overflow-wrap: break-word; flex: 1; scrollbar-gutter: stable; padding: 4px 6px; margin: -4px -6px; }
 .dialog-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; font-size: 13px; color: var(--on-surface-variant); }
 .field input:not([type=file]), .field textarea {
@@ -346,7 +348,7 @@ kbd { display: inline-block; min-width: 1.9em; padding: 1px 7px; border: 1px sol
 .empty { text-align: center; color: var(--on-surface-variant); padding: 32px 16px; }
 .toasts { position: fixed; z-index: 60; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + var(--player-h) + 16px + var(--safe-b));
   display: flex; flex-direction: column; gap: 8px; width: min(480px, calc(100% - 32px)); pointer-events: none; }
-.toast span { flex: 1; }
+.toast span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .toast-action { pointer-events: auto; flex: none; border: 0; background: none; color: var(--primary-container); font: inherit; font-weight: 600; cursor: pointer;
   padding: 6px 8px; margin: -6px -8px -6px 0; border-radius: var(--radius-s); }
 .toast.error { background: var(--error-container); color: var(--on-error-container); }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { ApiError, api, get, post } from '../api.js';
 import { editSummary, valueSaid } from '../edits.js';
 import { forgetAlbums } from '../effects.js';
-import { fmtMoment, tr, words } from '../i18n.js';
+import { Said, fmtMoment, tr, words } from '../i18n.js';
 import { reasonSaid } from '../reasons.js';
 import { go, href } from '../router.js';
 import { driveOnly, missingNote, places, trashLeft, trashNote } from '../places.js';
@@ -172,9 +172,13 @@ function Confirm({ title, children, action, danger, onConfirm, close }) {
   <//>`;
 }
 
-export const confirmDialog = (props) => showDialog((close) => html`<${Confirm} ...${props} close=${close} />`);
-// textDialog asks for a line (or lines) of text; onSubmit gets it, and false from it keeps the dialog.
-export const textDialog = (props) => showDialog((close) => html`<${TextDialog} ...${props} close=${close} />`);
+// confirmDialog asks before something is done: props gives its texts and what to do ({ title, children,
+// action, danger, onConfirm }), called each time it is drawn, so that it says all of itself in the
+// language shown (review #338).
+export const confirmDialog = (props) => showDialog((close) => html`<${Confirm} ...${props()} close=${close} />`);
+// textDialog asks for a line (or lines) of text, the same way; onSubmit gets it, and false from it keeps
+// the dialog.
+export const textDialog = (props) => showDialog((close) => html`<${TextDialog} ...${props()} close=${close} />`);
 
 // ---- tracks ----
 
@@ -200,12 +204,12 @@ function TrackEditor({ id, close }) {
     done(res, tr('已更新歌曲資訊'));
     close();
   });
-  const restore = () => confirmDialog({
+  const restore = () => confirmDialog(() => ({
     title: tr('恢復原標籤'), action: tr('恢復'),
     children: html`<p>${tr('把「{title}」的曲名、歌手、類型、作曲、作詞、編曲改回匯入時音檔標籤的值。別名不變。可在修改紀錄撤回。', { title: d.title })}</p>`,
     onConfirm: async () => done(await post(`/tracks/${id}/restore`), tr('已恢復原標籤')),
-  });
-  const destroy = () => confirmDialog({
+  }));
+  const destroy = () => confirmDialog(() => ({
     title: tr('永久刪除歌曲'), action: tr('永久刪除'), danger: true,
     children: html`<p>${tr('要永久刪除「{title}」嗎？', { title: d.title })}</p>
       <p class="hint">${tr('會一併刪除它在所有專輯的收錄、歌單項目、收藏、歌詞與播放記錄。{trashNote}。這個操作無法在 {siteName} 撤回。', { trashNote: trashNote(), siteName: siteName() })}</p>`,
@@ -215,7 +219,7 @@ function TrackEditor({ id, close }) {
       if (r === GONE) toast(tr('「{title}」已經不在曲庫裡（在別處刪除了），這次沒有刪除任何歌曲', { title: d.title }));
       else toast(tr('已永久刪除') + trashLeft(r));
     },
-  });
+  }));
   return html`<${Dialog} title=${tr('編輯歌曲資訊')} onClose=${close} actions=${d && html`
       <button class="btn text" onClick=${restore}>${tr('恢復原標籤')}</button>
       <button class="btn text danger-text" onClick=${destroy}>${tr('永久刪除…')}</button>
@@ -348,7 +352,7 @@ export function changeCover(album) {
 }
 
 export function restoreAlbum(album) {
-  confirmDialog({
+  confirmDialog(() => ({
     title: tr('恢復原標籤'), action: tr('恢復'),
     children: html`<p>${tr('把「{title}」恢復成匯入時音檔標籤的樣子：', { title: album.title })}</p>
       <ul class="plain-list"><li>${tr('專輯名稱、專輯歌手、日期，以及每首歌的曲名、歌手、碟號、曲序')}</li>
@@ -356,7 +360,7 @@ export function restoreAlbum(album) {
       <li>${tr('型號、版本與 MusicBrainz 資料清除；別名與封面不變')}</li></ul>
       <p class="hint">${tr('可在修改紀錄撤回。')}</p>`,
     onConfirm: async () => done(await post(`/albums/${album.id}/restore`), tr('已恢復原標籤')),
-  });
+  }));
 }
 
 export function removeFromAlbum(album, item) {
@@ -657,7 +661,7 @@ function VGMdbImport({ album, close }) {
   const read = (pasted) => {
     const a = parseVGMdb(pasted);
     if (!a) {
-      setError(new Error(tr('看不出是 VGMdb 的專輯頁。請在專輯頁全選後複製，再貼上整頁內容。')));
+      setError(new Said(() => tr('看不出是 VGMdb 的專輯頁。請在專輯頁全選後複製，再貼上整頁內容。')));
       return;
     }
     setError(null);
@@ -1108,11 +1112,11 @@ export function Splits() {
   const d = data.data;
   const list = d ? d[tab] : [];
   const decide = (items, message) => run(async () => done(await post('/artists/splits', { items }), message));
-  const all = () => confirmDialog({
+  const all = () => confirmDialog(() => ({
     title: tr('全部照建議拆分'), action: tr('全部拆分'),
     children: html`<p>${tr('把 {n} 個名稱都照建議拆成個別歌手。歌曲標籤的文字不會改；可在修改紀錄一次撤回。', { n: d.proposals.length })}</p>`,
     onConfirm: () => decide(d.proposals.map((p) => ({ name: p.name, parts: p.parts })), tr('已拆分 {n} 個名稱', { n: d.proposals.length })),
-  });
+  }));
   return html`<section>
     <${PageTitle} up=${up}>${tr('拆分歌手名稱')}<//>
     <p class="hint">${tr('標籤裡的歌手有時是幾位合寫在一起，例如「A & B」或「角色（CV：聲優）」。確認拆分後，每個名字各自成為一位歌手，有自己的頁面；之後匯入的歌曲也照這樣拆。歌曲標籤的文字不會改，可在修改紀錄撤回。')}</p>

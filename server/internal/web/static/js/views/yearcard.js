@@ -1,7 +1,7 @@
 import { useEffect, useState } from '../../vendor/hooks.module.js';
 import { coverURL, get } from '../api.js';
 import { drawDots } from '../dots.js';
-import { fmtDate, fmtNumber, tr } from '../i18n.js';
+import { Said, fmtDate, fmtNumber, sentences, tr, useLang } from '../i18n.js';
 import { siteName } from '../site.js';
 import { coloursOf } from '../tint.js';
 import { Dialog, ErrorBox, Icon, Spinner, html, showDialog } from '../ui.js';
@@ -21,8 +21,12 @@ const picture = (id) => new Promise((done) => {
   img.src = coverURL(id, 300);
 });
 
-const hours = (ms) => (ms < 3_600_000 ? [String(Math.round(ms / 60_000)), tr('分鐘')] : [fmtNumber(Math.round(ms / 3_600_000)), tr('小時')]);
-const inWords = (ms) => hours(ms).join(' ');
+// inWords is a time in whole minutes, or hours; hours, the same as its number and its unit, which the
+// picture writes apart. The unit goes by the number as it is written (review #340).
+const long = (ms) => ms >= 3_600_000;
+const number = (ms) => (long(ms) ? fmtNumber(Math.round(ms / 3_600_000)) : String(Math.round(ms / 60_000)));
+const inWords = (ms) => (long(ms) ? tr('{n} 小時##whole', { n: number(ms) }) : tr('{n} 分鐘', { n: number(ms) }));
+export const hours = (ms) => [number(ms), inWords(ms).replace(number(ms), '').trim()];
 const dayMs = 86_400_000;
 
 // facts is what the picture says, from the days of the year and what was heard longest in it.
@@ -177,10 +181,10 @@ async function make(year, q, today) {
   text(siteName(), EDGE, H - 66, left);
 
   const blob = await new Promise((done) => { canvas.toBlob(done, 'image/png'); });
-  if (!blob) throw new Error(tr('瀏覽器沒有畫出圖片，請再試一次。'));
+  if (!blob) throw new Said(() => tr('瀏覽器沒有畫出圖片，請再試一次。'));
   const said = [tr('{year} 年共聽了 {total}，{n} 天有聽。', { year, total: inWords(f.ms), n: f.days }), album && tr('最常聽的專輯：{name}。', { name: album.name }),
     artists.length && tr('最常聽的歌手：{artists}。', { artists: artists.map((a) => a.name).join(tr('、')) }), songs.length && tr('最常聽的歌：{songs}。', { songs: songs.map((s) => s.name).join(tr('、')) })];
-  return { file: new File([blob], `${year}.png`, { type: 'image/png' }), said: said.filter(Boolean).join('') };
+  return { file: new File([blob], `${year}.png`, { type: 'image/png' }), said: sentences(...said).join('') };
 }
 
 function colours(img) {
@@ -192,21 +196,23 @@ function colours(img) {
 }
 
 function YearCard({ year, q, today, onClose }) {
-  const [made, setMade] = useState({});
+  const [drawn, setDrawn] = useState({});
   const [again, setAgain] = useState(0);
+  const language = useLang(); // chosen anew, in another tab say: the picture is drawn anew (review #339)
   useEffect(() => {
     let gone = false, url = '';
-    setMade({});
+    setDrawn({});
     make(year, q, today).then((m) => {
       if (gone) return;
       url = URL.createObjectURL(m.file);
-      setMade({ ...m, url });
-    }, (error) => !gone && setMade({ error }));
+      setDrawn({ ...m, url, language });
+    }, (error) => !gone && setDrawn({ error, language }));
     return () => {
       gone = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [year, q, again]);
+  }, [year, q, again, language]);
+  const made = drawn.language === language ? drawn : {}; // never one that says it in another language
   const canShare = made.file && navigator.canShare && navigator.canShare({ files: [made.file] });
   const share = () => navigator.share({ files: [made.file] }).catch(() => {}); // closed without sharing, say
   return html`<${Dialog} title=${tr('{year} 年回顧圖卡', { year })} onClose=${onClose} actions=${html`

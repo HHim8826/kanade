@@ -100,23 +100,29 @@ async function show(choice) {
   lang.set({ code: l.code, tag: regional(l), choice, texts });
 }
 
-let chosen = false; // here, by hand
+// follow shows a language chosen before, or in another tab. Its file not to be had, it is asked for a
+// few times more, unless another is chosen meanwhile, here or there (review #336).
+let turn = 0;
+function follow(choice) {
+  const mine = ++turn;
+  const tryIt = (left) => show(choice).catch(() => {
+    if (left > 0) setTimeout(() => { if (mine === turn) tryIt(left - 1); }, 10_000);
+  });
+  return tryIt(4);
+}
 
 // startLang shows the language chosen before. Its file not there in five seconds, the page goes on
-// in the base and changes once the file has come; it is asked for a few times more.
+// in the base and changes once the file has come.
 export function startLang() {
   const choice = saved();
   lang.set({ choice });
-  const tryIt = (left) => show(choice).catch(() => {
-    if (left > 0) setTimeout(() => { if (!chosen) tryIt(left - 1); }, 10_000);
-  });
-  return Promise.race([tryIt(4), new Promise((r) => { setTimeout(r, 5000); })])
+  return Promise.race([follow(choice), new Promise((r) => { setTimeout(r, 5000); })])
     .then(() => { document.documentElement.lang = lang.get().code; }); // js/theme-init.js took it as loaded
 }
 
 // chooseLang shows a language and keeps the choice, or fails and leaves all as it was.
 export async function chooseLang(choice) {
-  chosen = true;
+  turn++;
   await show(choice);
   if (lang.get().choice !== choice) return; // another was chosen meanwhile
   try {
@@ -126,7 +132,7 @@ export async function chooseLang(choice) {
 
 // Chosen in another tab, it is shown here too.
 addEventListener('storage', (e) => {
-  if (e.key === KEY && e.newValue) show(e.newValue).catch(() => {});
+  if (e.key === KEY && e.newValue) follow(e.newValue);
 });
 
 // ---- saying them ----
@@ -162,6 +168,18 @@ export function tr(text, params) {
   }
   parts.push(s.slice(at));
   return rich ? parts : parts.join('');
+}
+
+// Said is an error a page may keep showing: it is said in the language shown when it is read, not in
+// the one it came about in (review #335). say says it: () => tr(…).
+export class Said extends Error {
+  constructor(say) {
+    super();
+    this.say = say;
+  }
+  get message() {
+    return this.say ? this.say() : ''; // read once as it is made, for its stack
+  }
 }
 
 // words is a table made as the page loads (an object, a list, or lists in them) whose texts are said
