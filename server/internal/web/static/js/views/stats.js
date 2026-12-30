@@ -50,7 +50,7 @@ export function fmtDur(ms) {
   if (ms < 60_000) return tr('{n} 秒', { n: Math.round(ms / 1000) });
   const min = Math.round(ms / 60_000);
   const h = Math.floor(min / 60), m = min % 60;
-  return h ? (m ? tr('{h} 小時 {m} 分', { h, m }) : tr('{n} 小時', { n: h })) : tr('{n} 分', { n: m });
+  return h ? (m ? tr('{h} 小時 {m} 分', { h, m }) : tr('{n} 小時', { n: h })) : tr('{n} 分##minutes', { n: m });
 }
 // Dates are calendar days (YYYY-MM-DD) of the time zone the server counted in; arithmetic on them
 // uses UTC so the browser's own zone never shifts them.
@@ -316,7 +316,7 @@ function niceMax(ms) {
   const steps = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 600, 720, 960, 1200, 1440].map((m) => m * 60_000);
   return steps.find((s) => s >= ms) || Math.ceil(ms / 3600000) * 3600000;
 }
-const axis = (ms) => (ms >= 3600000 ? tr('{n} 小時', { n: +(ms / 3600000).toFixed(1) }) : tr('{n} 分', { n: Math.round(ms / 60_000) }));
+const axis = (ms) => (ms >= 3600000 ? tr('{n} 小時', { n: +(ms / 3600000).toFixed(1) }) : tr('{n} 分##minutes', { n: Math.round(ms / 60_000) }));
 
 // Columns is a column chart of times: a column per item, its own tooltip on hover and focus, a
 // clean scale, a few x labels, and a table of the same numbers. The columns are a list of one tab

@@ -22,7 +22,7 @@ const results = words({
   failed: ['連結失敗：Discord 沒有回應，請稍後再試。', 'error'],
 });
 
-const statuses = words([['idle', '閒置'], ['online', '線上'], ['dnd', '請勿打擾']]);
+const statuses = words([['idle', '閒置##discord'], ['online', '線上'], ['dnd', '請勿打擾']]);
 
 // DiscordSettings is the settings page's; first is the page's read of it, shown until this one's.
 export function DiscordSettings({ first }) {

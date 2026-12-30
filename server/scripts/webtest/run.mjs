@@ -2947,6 +2947,14 @@ async function languages(page, token, browser) {
   await end();
   ok(refused, 'a OneDrive whose sign-in is refused says what to press');
 
+  // The time heard is in minutes: 分 is a point of a rating too, which other languages say apart.
+  const minutes = {};
+  for (const l of ['en', 'ja']) {
+    await page.evaluate((x) => localStorage.setItem('kanade.locale', x), l);
+    await at(page, 'me/stats');
+    minutes[l] = await until(() => document.querySelector('.period-card, .stats-section')) && await page.evaluate(() => document.querySelector('main').textContent.match(/\d+ ?(min|分|points?|点)/)?.[1]);
+  }
+  ok(minutes.en === 'min' && minutes.ja === '分', `the time heard is said in minutes: ${JSON.stringify(minutes)}`);
   for (const l of ['en', 'ja', 'zh-Hans']) {
     await page.setViewport({ width: 375, height: 700 });
     await at(page, 'settings?s=look');
