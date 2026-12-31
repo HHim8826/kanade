@@ -3,6 +3,7 @@ import { api, get, post } from '../api.js';
 import { fmtMoment, tr, words } from '../i18n.js';
 import { errorSaid } from '../reasons.js';
 import { go, href } from '../router.js';
+import { SelectBar, SelectToggle, useSelection } from '../selection.js';
 import { Dialog, Empty, ErrorBox, Icon, IconButton, PageTitle, Spinner, Tabs, fmtBytes, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
 import { GONE, gone } from './organize.js';
 
@@ -68,6 +69,53 @@ function ItemList({ sources, initialQ, rev }) {
       toast(e.message, 'error');
     }
   };
+  // Several items can be selected and downloaded together: of the list, or of a live search. started
+  // holds what was downloaded here, by the row's key, and failed why some were not.
+  const [started, setStarted] = useState({});
+  const [failed, setFailed] = useState({});
+  const [adding, setAdding] = useState(false);
+  const picks = useSelection([term, source, only].join('|'));
+  const livePicks = useSelection(live ? live.source.id + '|' + live.q : '');
+  const rows = list.map((it) => ({ key: 'i' + it.id, it, url: `/rss/items/${it.id}/download` }));
+  const liveRows = live ? live.items.map((it, i) => ({ key: liveKey(live, it, i), it, url: `/rss/sources/${live.source.id}/download`, body: { link: it.download } })) : [];
+  const stateOf = (row) => (started[row.key] ? 'queued' : row.it.download_state);
+  const canPick = (row) => row.it.download && !busyNow(stateOf(row));
+  const begin = async (row) => {
+    setFailed((f) => ({ ...f, [row.key]: null }));
+    const { id } = await post(row.url, row.body);
+    setStarted((v) => ({ ...v, [row.key]: id }));
+  };
+  // One after another: they are the same few sites'. What could not be added stays selected.
+  const beginAll = async (sel) => {
+    const chosen = sel.chosen();
+    setAdding(true);
+    let n = 0;
+    for (const row of chosen) {
+      try {
+        await begin(row);
+        n++;
+        sel.setMany([row.key], false);
+      } catch (e) {
+        setFailed((f) => ({ ...f, [row.key]: e }));
+      }
+    }
+    setAdding(false);
+    if (n === chosen.length) sel.stop();
+    if (n) toast(tr('已加入 {n} 個下載，取得檔案清單後可以一起確認', { n }), 'info', { label: tr('前往任務'), onClick: () => go('tasks') });
+    if (n < chosen.length) toast(tr('{n} 個沒有加入，原因在各條目下方', { n: chosen.length - n }), 'error');
+  };
+  const bar = (sel, of, more) => {
+    const open = of.filter(canPick);
+    return html`<${SelectBar} sel=${sel} kind="items" loaded=${open.map((x) => x.key)} items=${open} more=${more}>
+      <button class="btn filled" disabled=${adding} onClick=${() => beginAll(sel)}><${Icon} name="download" />${adding ? tr('加入中…') : tr('下載 {n} 個', { n: sel.count })}</button><//>`;
+  };
+  const showRows = (sel, of) => {
+    const open = of.filter(canPick).map((x) => x.key);
+    return html`<ul class="feed-items">${of.map((row) => html`<${ItemRow} key=${row.key} it=${row.it} state=${stateOf(row)} failed=${failed[row.key]} onDownload=${() => begin(row)}
+      selecting=${sel.on} selected=${sel.has(row.key)} onSelect=${canPick(row) ? (e) => sel.click(e, open, open.indexOf(row.key)) : null} />`)}</ul>`;
+  };
+  // Selecting in one list ends it in the other: one bar at the bottom.
+  const toggle = (sel, other, of) => html`<${SelectToggle} sel=${{ ...sel, start: () => { other.stop(); sel.start(); } }} disabled=${!of.some(canPick)} />`;
   const searchable = sources.filter((s) => s.searchable && (!source || s.id === source));
   const liveSeq = useRef(0);
   const searchSite = async (s) => {
@@ -88,6 +136,7 @@ function ItemList({ sources, initialQ, rev }) {
       <label class="select-field">${tr('來源')}<select value=${source} onChange=${(e) => setSource(Number(e.target.value))}>
         <option value="0">${tr('全部')}</option>${sources.map((s) => html`<option value=${s.id}>${s.name}</option>`)}</select></label>
       <label class="check-field"><input type="checkbox" checked=${only} onChange=${(e) => setOnly(e.target.checked)} />${tr('只看符合規則')}</label>
+      ${toggle(picks, livePicks, rows)}
     </div>
     ${term.trim() && searchable.length > 0 && html`<div class="actions">
       ${searchable.map((s) => html`<button class="btn tonal" disabled=${liveBusy} onClick=${() => searchSite(s)}><${Icon} name="search" />${tr('在「{name}」站內搜尋「{term}」', { name: s.name, term })}</button>`)}
@@ -95,16 +144,19 @@ function ItemList({ sources, initialQ, rev }) {
     ${liveBusy && html`<${Spinner} />`}
     ${live && html`<div class="card pad live-results">
       <div class="section-head"><h2 class="section-title">${tr('「{name}」站內搜尋「{q}」', { name: live.source.name, q: live.q })}</h2>
-        <${IconButton} icon="close" label=${tr('關閉搜尋結果')} onClick=${() => setLive(null)} /></div>
+        <span class="actions tight">${toggle(livePicks, picks, liveRows)}
+          <${IconButton} icon="close" label=${tr('關閉搜尋結果')} onClick=${() => setLive(null)} /></span></div>
       <p class="hint">${tr('即時向網站查詢，結果不會存起來；網站的 RSS 不一定有完整的歷史。')}</p>
-      ${live.items.length ? html`<ul class="feed-items">${live.items.map((it, i) => html`<${ItemRow} key=${liveKey(live, it, i)} it=${it} live=${live.source} />`)}</ul>`
+      ${live.items.length ? showRows(livePicks, liveRows)
         : html`<${Empty} icon="search">${tr('沒有結果')}<//>`}
     </div>`}
     ${first.loading && !first.data ? html`<${Spinner} />` : html`<${ErrorBox} error=${first.error} onRetry=${first.reload} />`}
     ${first.data && !list.length && html`<${Empty} icon="download">${term || only ? tr('沒有符合的條目') : tr('還沒有條目；來源第一次更新後會出現在這裡。')}<//>`}
-    <ul class="feed-items">${list.map((it) => html`<${ItemRow} key=${it.id} it=${it} />`)}</ul>
+    ${showRows(picks, rows)}
     ${first.data && list.length >= 50 && !(more.key === key && more.done) && html`<div class="actions center">
-      <button class="btn tonal" onClick=${loadMore}>${tr('載入更多')}</button></div>`}`;
+      <button class="btn tonal" onClick=${loadMore}>${tr('載入更多')}</button></div>`}
+    ${bar(picks, rows, list.length >= 50 && !(more.key === key && more.done))}
+    ${bar(livePicks, liveRows)}`;
 }
 
 // liveKey ties a live result's row (and the download it started) to that torrent, not to its place
@@ -117,16 +169,16 @@ const dlLook = words({
   seeding: ['已下載', ''], completed: ['已下載', ''], failed: ['下載失敗', 'warn'], canceled: ['下載已取消', ''],
 });
 const underWay = (state) => state && !dlLook[state];
+const busyNow = (state) => underWay(state) || state === 'seeding' || state === 'completed'; // nothing to download
 
-function ItemRow({ it, live }) {
+// ItemRow is one item, with what its download is doing (state). While items are selected a click on
+// it checks it (onSelect; null: it has nothing to download).
+function ItemRow({ it, state, failed, onDownload, selecting, selected, onSelect }) {
   const [busy, setBusy] = useState(false);
-  const [started, setStarted] = useState(0);
-  const state = started ? 'queued' : it.download_state;
   const download = async () => {
     setBusy(true);
     try {
-      const r = live ? await post(`/rss/sources/${live.id}/download`, { link: it.download }) : await post(`/rss/items/${it.id}/download`);
-      setStarted(r.id);
+      await onDownload();
       toast(state === 'failed' ? tr('已重新開始下載，已入庫的部分會保留') : tr('已加入下載，取得檔案清單後請選擇要下載的檔案'), 'info',
         { label: tr('前往任務'), onClick: () => go('tasks') });
     } catch (e) {
@@ -134,26 +186,28 @@ function ItemRow({ it, live }) {
     }
     setBusy(false);
   };
-  const busyNow = underWay(state) || state === 'seeding' || state === 'completed';
+  const going = busyNow(state);
   const error = errorSaid({ error: it.auto_error, error_is: it.error_is });
   const [label, tone] = underWay(state) ? [tr('下載中'), ''] : dlLook[state] || [];
-  return html`<li class="feed-item">
-    <div class="grow">
+  return html`<li class=${'feed-item' + (selecting ? ' selecting' : '') + (selecting && !onSelect ? ' off' : '')}>
+    ${selecting && html`<input type="checkbox" class="row-check" checked=${selected} disabled=${!onSelect} aria-label=${tr('選取「{title}」', { title: it.title })} onClick=${onSelect} />`}
+    <div class="grow" onClick=${selecting && onSelect ? onSelect : undefined}>
       <div class="title">${it.title}</div>
       <div class="sub">
         ${[it.source, it.size ? fmtBytes(it.size) : tr('大小未知'), it.seeders >= 0 ? tr('做種 {seeders}', { seeders: it.seeders }) : '', it.published_at ? clock(it.published_at) : ''].filter(Boolean).join(' · ')}
         ${it.match === 'included' && html` <span class="pill good">${tr('符合規則')}</span>`}
         ${it.match === 'excluded' && html` <span class="pill">${tr('已排除')}</span>`}
         ${label && html` <span class=${'pill ' + tone}>${label}</span>`}
-        ${!busyNow && it.auto_state === 'pending' && html` <span class="pill">${tr('等待自動下載')}</span>`}
-        ${!busyNow && it.auto_state === 'failed' && html` <span class="pill warn">${tr('自動下載失敗')}</span>`}
+        ${!going && it.auto_state === 'pending' && html` <span class="pill">${tr('等待自動下載')}</span>`}
+        ${!going && it.auto_state === 'failed' && html` <span class="pill warn">${tr('自動下載失敗')}</span>`}
         ${!it.download && html` <span class="pill warn">${tr('只有網頁，無法直接下載')}</span>`}
       </div>
-      ${!busyNow && it.auto_error && html`<div class="task-error">${it.auto_state === 'failed' ? tr('自動下載失敗，已停止重試：{error}', { error })
+      ${failed && html`<div class="task-error">${failed.message}</div>`}
+      ${!going && it.auto_error && html`<div class="task-error">${it.auto_state === 'failed' ? tr('自動下載失敗，已停止重試：{error}', { error })
         : it.auto_state === 'pending' ? tr('自動下載暫時失敗，稍後再試：{error}', { error }) : tr('自動下載：{error}', { error })}</div>`}
     </div>
     <div class="feed-actions">
-      ${it.download && !busyNow && html`<button class="btn tonal" disabled=${busy} onClick=${download}>
+      ${it.download && !going && !selecting && html`<button class="btn tonal" disabled=${busy} onClick=${download}>
         <${Icon} name="download" />${state === 'failed' ? tr('重試') : state === 'canceled' ? tr('重新下載') : tr('下載')}</button>`}
       ${state ? html`<a class="btn text" href=${href('tasks')}>${tr('任務')}</a>` : null}
       ${it.page && html`<a class="btn text" href=${it.page} target="_blank" rel="noopener noreferrer">${tr('網頁')}</a>`}

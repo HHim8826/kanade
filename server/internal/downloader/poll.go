@@ -280,7 +280,7 @@ func (s *Service) pollMetadata(ctx context.Context, r *row) {
 		}
 		err := errors.New("no file is suggested")
 		if len(pick) > 0 {
-			err = s.selectLocked(ctx, r.ID, pick)
+			err = s.selectLocked(ctx, r.ID, pick, nil)
 		}
 		if err != nil {
 			s.db.ExecContext(ctx, `UPDATE downloads SET error = ?, updated_at = ? WHERE id = ?`,

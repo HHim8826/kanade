@@ -171,7 +171,7 @@ DIR/
 | `POST /imports/{id}/discard` | 捨棄完成批次中沒存進曲庫的檔案（失敗、被略過的音檔），讓來源可以清理：`{"discarded": n}` |
 | `POST /downloads` | `{"uri": "magnet:..."}`／`{"uri": "https://.../x.torrent"}`／`{"uri": "https://.../album.zip"}`（直接下載），或以 `Content-Type: application/x-bittorrent` 直接送 .torrent；回傳 `{id, kind}`（`bt` 或 `http`） |
 | `GET /downloads`、`GET /downloads/{id}` | 下載清單；單一下載含檔案清單與預設勾選（`suggested`） |
-| `POST /downloads/{id}/select` | `{"files": [索引...]}`；省略則採預設勾選。總量超過暫存預算也接受，分批下載（審查 #28）；下載回應含 `round`、`rounds`、`left`（還沒輪到的檔案數）、`waiting_space`、`budget` |
+| `POST /downloads/{id}/select` | `{"files": [索引...], "grouping": {"mode": "tags"／"folders"／"collection", "title", "artist"}}`；省略 `files` 採預設勾選，省略 `grouping` 維持原本的分法。兩者一起生效：狀態不符（409）或索引不對時都不改。總量超過暫存預算也接受，分批下載（審查 #28）；下載回應含 `round`、`rounds`、`left`（還沒輪到的檔案數）、`waiting_space`、`budget` |
 | `POST /downloads/{id}/pause`、`/resume`、`/cancel` | 控制；`cancel` 也用於放棄失敗的下載（清除還沒匯入的檔案，已入庫的歌曲保留） |
 | `POST /downloads/{id}/retry` | 重新開始失敗的下載（審查 #49）：已匯入的批次保留，其餘照常分批；種子從資料夾找回或由原連結重新取得。同一個種子另有進行中的下載時拒絕。回應中的 `can_retry` 表示有檔案可重試 |
 | `POST /uploads` | `{"group", "path", "size", "sha256"}` 建立或續接上傳。大小或 SHA-256 和先前開始的不同時回 409 與 `"changed": true`；再送一次並加上 `"replace": true` 就從頭上傳新的（#348） |

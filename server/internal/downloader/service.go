@@ -821,12 +821,27 @@ func freeSpace(dir string) int64 {
 // the scheduler takes staging space round by round, so a selection larger than the budget is
 // accepted and downloads in rounds (review #28).
 func (s *Service) Select(ctx context.Context, id int64, indexes []int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.selectLocked(ctx, id, indexes)
+	return s.SelectGrouped(ctx, id, indexes, nil)
 }
 
-func (s *Service) selectLocked(ctx context.Context, id int64, indexes []int) error {
+// SelectGrouped is Select that also says how the songs go into albums (nil: as it stands). The two
+// are one change: a download that cannot be chosen for (another page has, the disk is nearly full)
+// keeps the grouping it had.
+func (s *Service) SelectGrouped(ctx context.Context, id int64, indexes []int, g *importer.Grouping) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.selectLocked(ctx, id, indexes, g)
+}
+
+func (s *Service) selectLocked(ctx context.Context, id int64, indexes []int, g *importer.Grouping) error {
+	var grouping any // NULL: as it stands
+	if g != nil {
+		raw, err := GroupingJSON(g)
+		if err != nil {
+			return err
+		}
+		grouping = raw
+	}
 	if s.lowDisk.Load() {
 		return ErrLowDisk
 	}
@@ -866,7 +881,8 @@ func (s *Service) selectLocked(ctx context.Context, id int64, indexes []int) err
 	}
 	files, _ := json.Marshal(r.files)
 	_, err = s.db.ExecContext(ctx, `UPDATE downloads SET files = ?, total_bytes = ?, done_bytes = 0, done_before = 0, round = 0,
-		round_bytes = 0, note = ?, state = ?, updated_at = ? WHERE id = ?`, string(files), selected, note, StateQueued, db.Now(), id)
+		round_bytes = 0, note = ?, state = ?, grouping = coalesce(?, grouping), updated_at = ? WHERE id = ?`,
+		string(files), selected, note, StateQueued, grouping, db.Now(), id)
 	s.poke()
 	return err
 }

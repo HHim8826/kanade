@@ -154,6 +154,7 @@ button.link { padding: 0; border: 0; background: none; color: var(--primary); fo
    line: which playlist is about to be deleted is read whole (review #347). */
 .dialog-body { overflow: auto; overflow-wrap: break-word; flex: 1; scrollbar-gutter: stable; padding: 4px 6px; margin: -4px -6px; }
 .dialog-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.dialog-actions > .grow.sub { flex-basis: 110px; } /* a line of its own where the buttons leave it less */
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; font-size: 13px; color: var(--on-surface-variant); }
 .field input:not([type=file]), .field textarea {
   font: inherit; font-size: 15px; color: var(--on-surface); padding: 12px; border-radius: var(--radius-s);
@@ -184,6 +185,24 @@ code { font-family: ui-monospace, monospace; font-size: .92em; }
 .files li label { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-top: 1px solid var(--outline-variant); font-size: 13px; cursor: pointer; }
 .files input { width: 18px; height: 18px; accent-color: var(--primary); flex: none; }
 .file-tools { display: flex; gap: 4px; margin: 8px 0; flex-wrap: wrap; }
+/* Choosing for several downloads at once: each a row, its files below it once opened. */
+.choose-list { list-style: none; margin: 0; padding: 0; }
+.choose-list > li { padding: 10px 0; border-top: 1px solid var(--outline-variant); }
+.choose-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; }
+.choose-name { flex: 1 1 280px; min-width: 0; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.choose-name .row-check { margin-inline: 4px; }
+.choose-name .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.choose-name :is(.title, .sub) { overflow-wrap: anywhere; }
+.choose-name .title, .choose-ask :is(.title, .sub) { white-space: normal; }
+.choose-ask { flex-wrap: wrap; justify-content: flex-end; }
+.choose-ask .track-text { flex: 1 1 130px; }
+.choose-how { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.choose-how .select-field, .choose-how select { min-width: 0; }
+@media (max-width: 599px) { .choose-how { flex: 1 1 100%; padding-left: 36px; } .choose-how .select-field, .choose-how select { flex: 1; } }
+.choose-list .task-error { margin: 4px 0 0 36px; }
+.choose-more { margin: 8px 0 0 36px; padding: 0; border: 0; min-width: 0; }
+.failed-list { margin: 4px 0 0; padding-left: 20px; }
+.failed-list li { margin-top: 4px; }
 
 /* ---- player bar ---- */
 .player-bar .now { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 56px; overflow: hidden; border: 0; background: none; text-align: left; cursor: pointer; padding: 0; }
@@ -337,7 +356,7 @@ kbd { display: inline-block; min-width: 1.9em; padding: 1px 7px; border: 1px sol
 .login-card .or { display: flex; align-items: center; gap: 12px; margin: 16px 0; color: var(--on-surface-variant); font-size: 13px; }
 .login-card .or::before, .login-card .or::after { content: ''; flex: 1; border-top: 1px solid var(--outline-variant); }
 .passkeys { margin-top: 8px; }
-.passkeys .row { padding: 6px 0; }
+.passkeys .row { padding-block: 6px; } /* the sides stay the row's own: a look paints the row */
 .passkeys .row > .icon { color: var(--on-surface-variant); }
 .passkeys .grow { display: flex; flex-direction: column; min-width: 0; }
 .brand { display: flex; align-items: center; gap: 12px; color: var(--primary); margin-bottom: 24px; }
@@ -426,6 +445,7 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
 .choice-list label.disabled { cursor: default; opacity: 0.55; }
 .choice-list label > span { display: flex; flex-direction: column; gap: 4px; }
 .choice-list input { margin-top: 2px; }
+@media (min-width: 840px) { .dialog.wide .grouping > .choice-list { display: grid; grid-template-columns: repeat(3, 1fr); } }
 .mb-head { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: var(--radius-m); background: var(--surface-container); }
 .diff-group { margin: 8px 0 12px; }
 .diff-label { font-size: 13px; font-weight: 600; padding: 4px 0; border-bottom: 1px solid var(--outline-variant); }
@@ -489,6 +509,9 @@ button.plain { border: 0; background: none; font: inherit; color: inherit; text-
 .feed-items { list-style: none; margin: 0; padding: 0; }
 .feed-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 4px; border-top: 1px solid var(--outline-variant); }
 .feed-item .title { overflow-wrap: anywhere; line-height: 1.4; }
+.feed-item.selecting { flex-wrap: nowrap; }
+.feed-item.selecting:not(.off) > .grow { cursor: pointer; user-select: none; }
+.feed-item .row-check { margin-inline: 4px; }
 .feed-item .pill { font-size: 12px; margin: 2px 0; }
 .feed-actions { display: flex; gap: 4px; flex: none; margin-left: auto; }
 .live-results { margin-bottom: 16px; }

@@ -235,3 +235,48 @@ func TestTaskHistoryReachesEveryRecord(t *testing.T) {
 		t.Fatalf("kept up to date: %d downloads, %d imports", len(upd.Downloads), len(upd.Imports))
 	}
 }
+
+// Choosing a download's files and how its songs go into albums is one change: refused, it leaves the
+// grouping as it was. By the tags is an answer too, and takes back a collection chosen before.
+func TestSelectWithGrouping(t *testing.T) {
+	s, h := newTestServer(t)
+	token := loginToken(t, s, h)
+	s.downloads = downloader.NewService(s.db, nil, s.importer, t.TempDir(), 2<<30, 0, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	add := func(state, grouping string) string {
+		t.Helper()
+		r, err := s.db.Exec(`INSERT INTO downloads (source, name, state, dir, files, grouping, created_at, updated_at) VALUES ('magnet:', 'x', ?, '', ?, ?, 0, 0)`,
+			state, `[{"index":1,"path":"x/01.flac","length":10,"suggested":true},{"index":2,"path":"x/PV.mkv","length":90}]`, grouping)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := r.LastInsertId()
+		return strconv.FormatInt(id, 10)
+	}
+	const collection = `{"mode":"collection","title":"Set","artist":""}`
+	for _, c := range []struct {
+		name, state, had string
+		body             map[string]any
+		code             int
+		want, grouping   string
+	}{
+		{"a folder an album", downloader.StateSelecting, "", map[string]any{"files": []int{1}, "grouping": map[string]any{"mode": "folders"}}, 204, downloader.StateQueued, `{"mode":"folders","title":"","artist":""}`},
+		{"by the tags", downloader.StateSelecting, collection, map[string]any{"files": []int{1}, "grouping": map[string]any{"mode": "tags"}}, 204, downloader.StateQueued, ""},
+		{"nothing said of it", downloader.StateSelecting, collection, map[string]any{}, 204, downloader.StateQueued, collection},
+		{"chosen on another page", downloader.StateDownloading, collection, map[string]any{"files": []int{1}, "grouping": map[string]any{"mode": "folders"}}, 409, downloader.StateDownloading, collection},
+		{"no such file", downloader.StateSelecting, "", map[string]any{"files": []int{7}, "grouping": map[string]any{"mode": "folders"}}, 400, downloader.StateSelecting, ""},
+		{"a collection without a name", downloader.StateSelecting, "", map[string]any{"files": []int{1}, "grouping": map[string]any{"mode": "collection"}}, 400, downloader.StateSelecting, ""},
+	} {
+		id := add(c.state, c.had)
+		if rec := do(t, h, "POST", "/api/v1/downloads/"+id+"/select", token, c.body); rec.Code != c.code {
+			t.Errorf("%s: %d %s", c.name, rec.Code, rec.Body)
+		}
+		var state, grouping string
+		var bytes int64
+		if err := s.db.QueryRow(`SELECT state, grouping, total_bytes FROM downloads WHERE id = ?`, id).Scan(&state, &grouping, &bytes); err != nil {
+			t.Fatal(err)
+		}
+		if state != c.want || grouping != c.grouping || (c.code == 204) != (bytes == 10) {
+			t.Errorf("%s: %s, %s, %d bytes", c.name, state, grouping, bytes)
+		}
+	}
+}

@@ -1623,6 +1623,167 @@ async function changedElsewhere(page, token) {
   await api('DELETE', '/playlists/' + long.id, undefined, token);
 }
 
+// Several downloads at once: added together, from links or a feed, and what of each is fetched and how
+// its songs go into albums chosen for all of them in one dialog. What is refused stays, with why.
+async function severalAtOnce(page, token) {
+  const db = new DatabaseSync(path.join(data, 'db.sqlite'));
+  db.exec('PRAGMA busy_timeout = 5000');
+  const files = (dir, folders) => JSON.stringify([...folders.flatMap((f) => [1, 2].map((n) => `${dir}/${f}/0${n} Song.flac`)), `${dir}/PV.mkv`]
+    .map((p, i) => ({ index: i + 1, path: p, length: 10 << 20, selected: false, suggested: !p.endsWith('.mkv') })));
+  const insert = db.prepare("INSERT INTO downloads (source, name, state, dir, files, created_at, updated_at) VALUES ('magnet:?xt=urn:btih:made-up', ?, ?, '', ?, 0, 0)");
+  const add = (name, state, folders) => Number(insert.run(name, state, folders ? files(name, folders) : '[]').lastInsertRowid);
+  const kept = (id) => { const d = db.prepare('SELECT state, grouping, files FROM downloads WHERE id = ?').get(id); return { state: d.state, mode: d.grouping && JSON.parse(d.grouping).mode, title: d.grouping && JSON.parse(d.grouping).title, files: JSON.parse(d.files).filter((f) => f.selected).length }; };
+  const [box, single, discs, other, late] = [add('Harbor Box', 'selecting', ['Episode 1', 'Episode 2', 'Episode 10']), add('Paper Lantern', 'selecting', ['FLAC']),
+    add('Two Discs', 'selecting', ['Album/CD1', 'Album/CD2']), add('Elsewhere', 'selecting', ['FLAC']), add('Late One', 'metadata')];
+  const rows = () => page.evaluate(() => [...document.querySelectorAll('.dialog .choose-list > li')].map((li) => ({ name: li.querySelector('.title').textContent, on: li.querySelector('.row-check')?.checked,
+    sub: li.querySelector('.sub')?.textContent, mode: li.querySelector('select')?.value, error: li.querySelector('.task-error')?.textContent })));
+  const row = (list, name) => list.find((x) => x.name === name) || {};
+  const press = (label, within = '.dialog') => page.evaluate((l, w) => { const b = [...document.querySelectorAll(`${w} button`)].find((x) => x.textContent.trim() === l || x.getAttribute('aria-label') === l); if (!b) throw new Error('no button ' + l); b.click(); }, label, within);
+  const go = () => page.$eval('.dialog .dialog-actions .btn.filled', (b) => ({ label: b.textContent, off: b.disabled }));
+  expected.push(/\/downloads\/\d+\/select/, /\/api\/v1\/downloads$/, /\/rss\/items\/\d+\/download/);
+
+  // On a phone, in the look whose page is masked: the dialog is over the navigation, its button in reach.
+  await look(page, 'violet', 'dark', 'neural');
+  await page.setViewport({ width: 390, height: 844 });
+  await at(page, 'tasks');
+  await press('一起確認', 'main');
+  await page.waitForFunction(() => document.querySelectorAll('.dialog .choose-list .row-check').length === 4);
+  await sleep(500);
+  await picture(page, 'several-phone');
+  const reach = await page.evaluate(() => { const r = document.querySelector('.dialog .dialog-actions .btn.filled').getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { on: !!e.closest('.dialog-actions'), wide: document.querySelector('.dialog-body').scrollWidth - document.querySelector('.dialog-body').clientWidth }; });
+  ok(reach.on && reach.wide <= 0, `the button of a dialog of the task page is in reach on a phone: ${JSON.stringify(reach)}`);
+  await page.keyboard.press('Escape');
+  await look(page, 'violet', 'light');
+  await page.setViewport({ width: 1280, height: 900 });
+  await at(page, 'tasks');
+  await press('一起確認', 'main');
+  await page.waitForFunction(() => document.querySelectorAll('.dialog .choose-list .row-check').length === 4);
+
+  // One way for all, another for one of them; each says what it comes to.
+  await page.evaluate(() => document.querySelectorAll('.dialog .choice-list input')[1].click());
+  await sleep(200);
+  const folders = await rows();
+  ok(folders.every((x) => x.on && x.mode === 'folders') && row(folders, 'Harbor Box').sub.includes('3 張專輯') && row(folders, 'Two Discs').sub.includes('1 張專輯') && row(folders, 'Harbor Box').sub.includes('6 個檔案'),
+    `one grouping for all of them: ${JSON.stringify(folders.map((x) => x.name + ': ' + x.sub))}`);
+  await page.select('.dialog select[aria-label*="Harbor Box"]', 'collection');
+  await press('「Harbor Box」的檔案');
+  await page.waitForSelector('.dialog .choose-more .files');
+  const field = '.dialog .choose-more .field input';
+  const type = async (v) => { await page.click(field, { clickCount: 3 }); await page.keyboard.press('Backspace'); await page.keyboard.type(v); await sleep(200); };
+  await type(' ');
+  const blank = { ...await go(), said: row(await rows(), 'Harbor Box').error };
+  await type('Harbor Stories');
+  await page.evaluate(() => document.querySelector('.dialog .choose-more .files li input').click());
+  await sleep(200);
+  const named = row(await rows(), 'Harbor Box');
+  ok(blank.off && /名稱/.test(blank.said) && named.sub.includes('Harbor Stories') && named.sub.includes('3 個分區') && named.sub.includes('5 個檔案') && !(await go()).off
+    && await page.evaluate(() => ![...document.querySelectorAll('.dialog .choice-list input')].some((i) => i.checked)), `one of them a collection: ${JSON.stringify({ blank, named })}`);
+
+  await page.evaluate(axeSrc);
+  const faults = await page.evaluate(async () => (await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] } })).violations.map((v) => `${v.id}: ${v.nodes[0].target.join(' ')}`));
+  ok(!faults.length, `axe-core on the dialog for several downloads${faults.map((x) => '\n       ' + x).join('')}`);
+
+  // One chosen for on another page leaves; one whose list comes meanwhile joins, as the others are.
+  await api('POST', `/downloads/${other}/select`, {}, token);
+  db.prepare("UPDATE downloads SET state = 'selecting', files = ? WHERE id = ?").run(files('Late One', ['A', 'B']), late);
+  await page.waitForFunction(() => { const t = [...document.querySelectorAll('.dialog .choose-list .title')].map((e) => e.textContent); return t.includes('Late One') && !t.includes('Elsewhere') && document.querySelectorAll('.dialog .choose-list .row-check').length === 4; }, { timeout: 8000 });
+  const joined = row(await rows(), 'Late One');
+  ok(joined.on && joined.mode === 'folders' && joined.sub.includes('2 張專輯'), `one whose file list came meanwhile joins: ${JSON.stringify(joined)}`);
+
+  // One refused stays with why, and what was chosen for it; the others go.
+  await page.evaluate(() => [...document.querySelectorAll('.dialog .choose-list > li')].find((li) => li.querySelector('.title').textContent === 'Two Discs').querySelector('.row-check').click());
+  let open = await answers(page, (req) => (req.url().endsWith(`/downloads/${single}/select`) ? [503, { error: 'the disk is nearly full; new downloads wait until space is freed' }] : null));
+  await press('下載 3 個');
+  await page.waitForFunction(() => document.querySelectorAll('.dialog .choose-list > li').length === 2 && document.querySelector('.dialog .choose-list .task-error'));
+  await open();
+  const left = await rows();
+  ok(row(left, 'Paper Lantern').error && row(left, 'Paper Lantern').on && !row(left, 'Two Discs').on && kept(single).state === 'selecting', `one refused stays, with why: ${JSON.stringify(left)}`);
+  const got = { box: kept(box), late: kept(late), discs: kept(discs), other: kept(other) };
+  ok(got.box.state === 'queued' && got.box.mode === 'collection' && got.box.title === 'Harbor Stories' && got.box.files === 5 && got.late.mode === 'folders' && got.late.files === 4 && got.discs.state === 'selecting' && got.other.mode === '',
+    `each as it was chosen: ${JSON.stringify(got)}`);
+  await press('全選');
+  await press('下載 2 個');
+  await page.waitForFunction(() => !document.querySelector('.dialog:not(.leaving *)'));
+  ok(kept(single).mode === 'folders' && kept(discs).state === 'queued', 'asked again, it goes, and the dialog closes');
+
+  // Links, one a line: what was not added stays in the field.
+  let uris = [];
+  open = await answers(page, (req) => {
+    if (req.method() !== 'POST' || !req.url().endsWith('/api/v1/downloads')) return null;
+    uris.push(JSON.parse(req.postData()).uri);
+    return uris.length === 2 ? [400, { error: 'made up: no such link' }] : [201, { id: 900 + uris.length, kind: 'bt' }];
+  });
+  await press('新增下載', 'main');
+  await page.waitForSelector('.dialog textarea');
+  await page.type('.dialog textarea', 'magnet:?xt=urn:btih:aaa&dn=One Name\nhttps://example.org/two.torrent\n\n  magnet:?xt=urn:btih:ccc \nmagnet:?xt=urn:btih:ccc');
+  await sleep(100);
+  const adds = await go();
+  await press(adds.label);
+  await page.waitForSelector('.dialog .failed-list');
+  const stays = await page.evaluate(() => ({ field: document.querySelector('.dialog textarea').value, said: document.querySelector('.dialog .error-box').textContent }));
+  ok(adds.label === '加入 3 個' && uris.join('|') === 'magnet:?xt=urn:btih:aaa&dn=One Name|https://example.org/two.torrent|magnet:?xt=urn:btih:ccc' && stays.field === 'https://example.org/two.torrent' && stays.said.includes('no such link'),
+    `links added together, the one refused stays: ${JSON.stringify({ adds, uris, stays })}`);
+  await press('加入');
+  await page.waitForFunction(() => !document.querySelector('.dialog:not(.leaving *)'));
+  await open();
+
+  // A feed's items, selected and downloaded together.
+  const source = Number(db.prepare("INSERT INTO rss_sources (name, url, enabled, created_at, updated_at) VALUES ('Made-up feed', 'https://feed.example.org/rss', 0, 0, 0)").run().lastInsertRowid);
+  const item = db.prepare('INSERT INTO rss_items (source_id, guid, title, download, first_seen_at) VALUES (?, ?, ?, ?, 0)');
+  for (const n of [1, 2, 3, 4]) item.run(source, 'g' + n, 'Single No. ' + n, n === 3 ? '' : `https://feed.example.org/${n}.torrent`);
+  let asked = 0;
+  open = await answers(page, (req) => (/\/rss\/items\/\d+\/download$/.test(req.url()) ? (++asked === 2 ? [503, { error: 'made up: the site does not answer' }] : [201, { id: 950 + asked }]) : null));
+  await at(page, 'feeds');
+  await press('選取', 'main');
+  await press('全選已載入的 3 個', 'main');
+  await press('下載 3 個', 'main');
+  await page.waitForSelector('.feed-item .task-error');
+  await page.waitForFunction(() => /已選 1 個/.test(document.querySelector('.select-bar')?.textContent || ''));
+  const feed = await page.evaluate(() => [...document.querySelectorAll('.feed-item')].map((li) => [li.querySelector('.title').textContent, li.querySelector('.row-check').checked, li.querySelector('.row-check').disabled, !!li.querySelector('.task-error')].join()));
+  ok(asked === 3 && feed.join('|') === 'Single No. 4,false,true,false|Single No. 3,false,true,false|Single No. 2,true,false,true|Single No. 1,false,true,false', `a feed's items downloaded together, the one refused still selected: ${feed.join(' | ')}`);
+  await press('下載 1 個', 'main');
+  await page.waitForFunction(() => !document.querySelector('.select-bar'));
+  await open();
+  db.exec('DELETE FROM rss_sources; DELETE FROM downloads');
+  db.close();
+}
+
+// What stands in a box a look paints (a row, a card, a button) stands inside it: its icons and
+// pictures neither past its edge nor at it, nor in a corner cut round.
+async function inside(page, style) {
+  const db = new DatabaseSync(path.join(data, 'db.sqlite'));
+  db.exec('PRAGMA busy_timeout = 5000');
+  db.prepare("INSERT OR IGNORE INTO passkeys (user_id, credential_id, public_key, name, created_at) SELECT id, x'01', x'01', 'Laptop', 0 FROM users").run();
+  db.close();
+  const bad = new Map();
+  for (const width of [390, 1280]) {
+    await page.setViewport({ width, height: 900 });
+    for (const r of ['', 'library/artists', 'library/tracks', 'me/playlists', 'me/history', 'organize', 'tasks', 'settings', 'settings?s=look', 'settings?s=playback', 'settings?s=linked', 'settings?s=account', 'settings?s=storage', 'settings?s=service']) {
+      await page.evaluate((h) => { location.hash = '#/' + h; }, r);
+      await sleep(700);
+      for (const x of await page.evaluate(() => {
+        const name = (e) => e.tagName.toLowerCase() + '.' + String(e.className.baseVal ?? e.className).trim().split(/\s+/).slice(0, 2).join('.');
+        const painted = (e) => { const c = getComputedStyle(e).backgroundColor; return e.matches('.row, .track') || !(c === 'transparent' || /^rgba\(.*, 0\)$|\/ 0\)$/.test(c)); };
+        const out = [];
+        for (const e of document.querySelectorAll('main :is(svg.icon, img, .avatar)')) {
+          const r = e.getBoundingClientRect();
+          let b = e.parentElement;
+          while (b && !b.matches('main') && !painted(b)) b = b.parentElement;
+          if (!b || b.matches('main') || !r.width) continue;
+          const q = b.getBoundingClientRect(), radius = Math.min(parseFloat(getComputedStyle(b).borderTopLeftRadius) || 0, q.height / 2, q.width / 2);
+          if (r.width >= q.width - 3 && r.height >= q.height - 3) continue; // it fills the box
+          const side = Math.min(r.left - q.left, q.right - r.right), end = Math.min(r.top - q.top, q.bottom - r.bottom);
+          const least = q.width < 60 || q.height < 32 ? 0 : 4;
+          const dx = radius - side - 2, dy = radius - end - 2;
+          if (side < least || end < -1 || (dx > 0 && dy > 0 && Math.hypot(dx, dy) > radius)) out.push(`${name(e)} in ${name(b)}: ${side.toFixed(1)}px from its side, ${end.toFixed(1)}px from its end`);
+        }
+        return out;
+      })) if (!bad.has(x)) bad.set(x, `${r || 'home'} at ${width}px`);
+    }
+  }
+  ok(!bad.size, `icons and pictures stand inside the boxes behind them (${style})` + [...bad].slice(0, 12).map(([x, w]) => `\n       ${x} on ${w}`).join(''));
+}
+
 // The flows of the UI review (2026-11-16): back to a page where it was left, a phone's album page
 // and player bar, a dialog with something typed in it, the menus, and a finished import.
 async function flows(page, token) {
@@ -1955,6 +2116,7 @@ async function still(page, token, width, style = 'classic') {
   await slow(0);
   ok(bad.length === 0, `${sweep.length} pages hold still, the first time and again (${width}px, ${style})` + bad.map((x) => '\n       ' + x).join(''));
   if (style !== 'classic') await titles(page, token);
+  if (style !== 'classic' || width === 400) await inside(page, style);
   if (style !== 'classic' || width === 400) await fits(page, token, style);
   await page.setViewport({ width: 1280, height: 900 });
 }
@@ -3235,6 +3397,7 @@ const parts = {
     await staleAndRemote(page, token, browser);
     await flows(page, token);
     await keyboard(page);
+    await severalAtOnce(page, token);
   },
   pages: async ({ page }, token) => {
     await divide(token);

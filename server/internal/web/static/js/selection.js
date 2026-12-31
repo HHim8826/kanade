@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from '../vendor/hooks.module.js';
 import { tr } from './i18n.js';
 import { IconButton, html } from './ui.js';
 
-// Selecting several albums or songs of a list to act on them at once (review #83). What is
+// Selecting several albums, songs or feed items of a list to act on them at once (review #83). What is
 // selected is kept by the items' stable keys (album, song or entry IDs), in the order chosen, so
 // loading more of the list keeps it; another scope (tab, filter, search, album) starts over. In
 // selection mode a click or tap checks an item instead of opening or playing it; Ctrl or ⌘ click
@@ -72,6 +72,10 @@ const said = {
   albums: {
     picked: (n) => tr('已選 {n} 張', { n }), all: (n) => tr('全選已載入的 {n} 張', { n }), away: (n) => tr('含 {n} 張未顯示，仍會處理', { n }),
     why: (n) => tr('其中 {n} 張在清單重新載入後沒有顯示，操作仍包含它們', { n }),
+  },
+  items: {
+    picked: (n) => tr('已選 {n} 個', { n }), all: (n) => tr('全選已載入的 {n} 個', { n }), away: (n) => tr('含 {n} 個未顯示，仍會處理', { n }),
+    why: (n) => tr('其中 {n} 個在清單重新載入後沒有顯示，操作仍包含它們', { n }),
   },
   tracks: {
     picked: (n) => tr('已選 {n} 首', { n }), all: (n) => tr('全選已載入的 {n} 首', { n }), away: (n) => tr('含 {n} 首未顯示，仍會處理', { n }),

@@ -1235,6 +1235,17 @@ Leo：「開兩個 sub agents 持續來找問題，然後你來優化這個專�
 
 測試：#350 的動態檢查改為按鍵前就開始觀察，機器忙的時候也不會漏看；其餘每一項都有測試（`TestTrashLeavesWhatCameMeanwhile`、`TestCopiesInOneSecond`、`TestRotateLeavesOthersInDrive`、`TestFileChangedSinceSent`、`TestHistoryFollowsMerges`、`TestHistoryReadsOnlyItsPage`、`TestDeletePlaylistAsShown`、`TestDeletePlaylistChangedSince`、`run.mjs` 的 `languages`、`pages`、`basics`，以及 `texts_test.sh`）。
 
+### v0.4.3（2026-12-31）：一次確認好幾個下載
+
+使用者回報：下載只能一個一個選檔與決定專輯分法；「登入中的裝置」的圖示超出底框。
+
+- 任務頁有兩個以上的下載在等選檔時，可以「一起確認」（`views/choosefiles.js` 的 `ChooseMany`）：上方一次決定全部的專輯分組，每一列可以另外選、改合集名稱、換檔案或不選，並先說會變成幾張專輯、幾個分區。對話框開著時才拿到檔案清單的會加進來；在別處選過的會離開；伺服器拒絕的留下並說明原因，其餘照常開始。
+- 「新增下載」可以每行貼一個連結、一次選多個 `.torrent`；沒加入的留在欄位裡並說明原因。RSS 條目與站內搜尋結果可以多選後一起下載（`selection.js`）。
+- `POST /downloads/{id}/select` 的選檔與分組改為同一筆修改（`SelectGrouped`）。以前先寫分組再檢查狀態，選檔被拒時分組已經改掉；選「依標籤」時也沒有送出，先前選過的合集會留著。
+- 登入中的裝置與 passkey 清單的左右內距被設成 0，新的兩種介面有底色，圖示就貼在邊上（最上、最下一列還落在圓角外）。改回每列自己的內距。其他頁面、選單與對話框用程式掃過三種介面，沒有別的圖示貼邊。
+- 任務頁的「新增下載」「選擇檔案」原本畫在頁面內容裡，Neural Expressive 的頁面有遮罩，手機的導覽列因此蓋住對話框的按鈕。改和其他對話框一樣畫在最上層。
+- 測試：`TestSelectWithGrouping`；`run.mjs` 的 `severalAtOnce`（`flows`）與 `inside`（`still-*`：圖示與圖片都在底框之內）；另以真的 aria2 和本機 web seed 走過一次：兩個 .torrent 一起加入、一個每資料夾一張、一個合集，匯入後的專輯與分區和對話框說的相同。
+
 ### 網頁端（2026-10-02，D8）
 
 - 頁面：首頁（最近加入）、搜尋、曲庫（專輯／歌手／歌曲）、專輯、歌手、正在播放與佇列、任務中心（下載：新增、選檔、暫停、繼續、取消；匯入：逐檔狀態、重試）、上傳音樂（檔案或資料夾）、設定（Drive 狀態與重新連線、登出）。

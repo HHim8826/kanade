@@ -3,7 +3,9 @@ import { api, get, post } from '../api.js';
 import { fmtMoment, sentences, tr, words } from '../i18n.js';
 import { errorSaid } from '../reasons.js';
 import { href } from '../router.js';
+import { createStore } from '../store.js';
 import { Dialog, Empty, ErrorBox, FilePick, Icon, IconButton, Spinner, fmtBytes, html, keepAnswer, keptAnswer, showDialog, toast } from '../ui.js';
+import { ChooseMany, SelectFiles } from './choosefiles.js';
 import { Field, confirmDialog, done } from './organize.js';
 import { MoveCard } from './moves.js';
 import { go } from '../router.js';
@@ -78,8 +80,6 @@ export function Tasks() {
     if (!older.downloads && !older.imports) keepAnswer('tasks', t);
     return t;
   }), 2000, [older], keptAnswer('tasks'));
-  const [adding, setAdding] = useState(false);
-  const [selecting, setSelecting] = useState(null);
   const [loadingMore, setLoadingMore] = useState('');
   const t = tasks.data;
   // What a kind shows: the kept-up-to-date tasks, then the older pages without the ones that came
@@ -114,6 +114,14 @@ export function Tasks() {
   const isOlder = (k, id) => older[k] && t && !t[k].some((x) => x.id === id);
   const downloads = list('downloads');
   const imports = list('imports');
+  // What the dialog that chooses for all of them follows.
+  const waiting = downloads.filter((d) => d.state === 'selecting');
+  const choices = useRef(null);
+  choices.current ||= createStore({ waiting: [], fetching: 0 });
+  useEffect(() => choices.current.set({ waiting, fetching: downloads.filter((d) => d.state === 'metadata').length }));
+  const add = () => showDialog((close) => html`<${AddDownload} onClose=${close} onAdded=${(n, direct) => { close(); tasks.reload(); toast(added(n, direct)); }} />`);
+  const choose = (d) => showDialog((close) => html`<${SelectFiles} id=${d.id} onClose=${close} onDone=${() => { close(); tasks.reload(); }} />`);
+  const chooseAll = () => showDialog((close) => html`<${ChooseMany} choices=${choices.current} onClose=${close} onChange=${tasks.reload} />`);
   const moves = t ? t.moves || [] : [];
   const clearable = t && (downloads.some((d) => d.clearable) || imports.some((b) => b.clearable) || hasMore('downloads') || hasMore('imports')
     || moves.some((m) => m.state === 'done' || m.state === 'canceled'));
@@ -138,7 +146,7 @@ export function Tasks() {
       <h1 class="page-title">${tr('任務')}</h1>
       <div class="actions">
         <a class="btn tonal" href=${href('feeds')}><${Icon} name="queue" />${tr('RSS 訂閱')}</a>
-        <button class="btn tonal" onClick=${() => setAdding(true)}><${Icon} name="download" />${tr('新增下載')}</button>
+        <button class="btn tonal" onClick=${add}><${Icon} name="download" />${tr('新增下載')}</button>
         <a class="btn tonal" href=${href('upload')}><${Icon} name="upload" />${tr('上傳音樂')}</a>
       </div>
     </div>
@@ -150,7 +158,13 @@ export function Tasks() {
       ${clearable && html`<div class="task-tools"><button class="btn text" onClick=${clearAll}><${Icon} name="delete" />${tr('清除已結束的記錄')}</button></div>`}
       ${movesFirst && moveList}
       <h2 class="section-title">${tr('下載##many')}</h2>
-      ${downloads.length ? downloads.map((d) => html`<${DownloadCard} key=${d.id} d=${d} onSelect=${() => setSelecting(d.id)}
+      ${waiting.length > 1 && html`<div class="card summary-card choose-ask">
+        <${Icon} name="download" />
+        <span class="grow track-text"><span class="title">${tr('{n} 個下載等你選擇檔案', { n: waiting.length })}</span>
+          <span class="sub">${tr('一次選好專輯分組，一起開始')}</span></span>
+        <button class="btn filled" onClick=${chooseAll}>${tr('一起確認')}</button>
+      </div>`}
+      ${downloads.length ? downloads.map((d) => html`<${DownloadCard} key=${d.id} d=${d} onSelect=${() => choose(d)}
           onChange=${isOlder('downloads', d.id) ? changedOlder('downloads', d.id) : tasks.reload} />`)
         : html`<${Empty} icon="download">${tr('沒有下載任務')}<//>`}
       ${more('downloads')}
@@ -161,8 +175,6 @@ export function Tasks() {
       ${more('imports')}
       ${!movesFirst && moveList}
     `}
-    ${adding && html`<${AddDownload} onClose=${() => setAdding(false)} onAdded=${(direct) => { setAdding(false); tasks.reload(); toast(added(direct)); }} />`}
-    ${selecting && html`<${SelectFiles} id=${selecting} onClose=${() => setSelecting(null)} onDone=${() => { setSelecting(null); tasks.reload(); }} />`}
   </section>`;
 }
 
@@ -225,142 +237,72 @@ const cancelPrompt = (d) => ({
   failed: tr('放棄這個下載？還沒匯入的檔案會被清除，已入庫的歌曲保留。'),
 }[d.state] || tr('取消這個下載？'));
 
-const added = (direct) => (direct ? tr('已加入，空間足夠時開始下載') : tr('已加入，正在取得檔案清單'));
+// added says what adding n downloads started, direct of them single files from the web.
+const added = (n, direct) => (n > 1 ? (direct === n ? tr('已加入 {n} 個下載，空間足夠時依序開始', { n }) : tr('已加入 {n} 個下載，取得檔案清單後可以一起確認', { n }))
+  : direct ? tr('已加入，空間足夠時開始下載') : tr('已加入，正在取得檔案清單'));
 
 // addDownload asks for a download from another page (the empty home page): what it starts is on the
 // tasks page, a tap away.
-export const addDownload = () => showDialog((close) => html`<${AddDownload} onClose=${close} onAdded=${(direct) => {
+export const addDownload = () => showDialog((close) => html`<${AddDownload} onClose=${close} onAdded=${(n, direct) => {
   close();
-  toast(added(direct), 'info', { label: tr('查看任務'), onClick: () => go('tasks') });
+  toast(added(n, direct), 'info', { label: tr('查看任務'), onClick: () => go('tasks') });
 }} />`);
 
+// AddDownload takes any number of links, one a line, and .torrent files, and adds them one after
+// another. What could not be added stays in it, with why; closing it stops at the one under way.
 function AddDownload({ onClose, onAdded }) {
-  const [uri, setUri] = useState('');
-  const [file, setFile] = useState(null);
+  const [text, setText] = useState('');
+  const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  const [failed, setFailed] = useState([]); // [name, error]
+  const gone = useRef(false);
+  useEffect(() => () => { gone.current = true; }, []);
+  const links = [...new Set(text.split('\n').map((l) => l.trim()).filter(Boolean))];
   const submit = async () => {
     setBusy(true);
-    setError(null);
-    try {
-      const r = file ? await api('POST', '/downloads', file, { contentType: 'application/x-bittorrent' })
-        : await post('/downloads', { uri: uri.trim() });
-      onAdded(r.kind === 'http');
-    } catch (e) {
-      setError(e);
-      setBusy(false);
+    setFailed([]);
+    let n = 0, direct = 0;
+    const bad = [];
+    for (const x of [...links, ...files]) {
+      if (gone.current) break;
+      try {
+        const r = typeof x === 'string' ? await post('/downloads', { uri: x }) : await api('POST', '/downloads', x, { contentType: 'application/x-bittorrent' });
+        n++;
+        if (r.kind === 'http') direct++;
+      } catch (e) {
+        bad.push([x, e]);
+      }
     }
+    if (gone.current) { // closed meanwhile: what came of those asked for is still said
+      if (n) toast(added(n, direct));
+      if (bad.length) toast(bad[0][1].message, 'error');
+      return;
+    }
+    if (!bad.length) return onAdded(n, direct);
+    setText(bad.map(([x]) => x).filter((x) => typeof x === 'string').join('\n'));
+    setFiles(bad.map(([x]) => x).filter((x) => typeof x !== 'string'));
+    setFailed(bad.map(([x, e]) => [typeof x === 'string' ? x : x.name, e]));
+    setBusy(false);
+    if (n) toast(added(n, direct));
   };
   return html`<${Dialog} title=${tr('新增下載')} onClose=${onClose} actions=${html`
     <button class="btn text" onClick=${onClose}>${tr('取消')}</button>
-    <button class="btn filled" disabled=${busy || (!uri.trim() && !file)} onClick=${submit}>${busy ? tr('加入中…') : tr('加入')}</button>`}>
-    <label class="field"><span>${tr('magnet 連結、.torrent 網址或檔案的網址')}</span>
-      <textarea rows="3" value=${uri} onInput=${(e) => setUri(e.target.value)} placeholder=${tr('magnet:?xt=urn:btih:…、https://nyaa.si/download/….torrent 或 https://example.com/album.zip')} disabled=${!!file}></textarea>
+    <button class="btn filled" disabled=${busy || !(links.length + files.length)} onClick=${submit}>${busy ? tr('加入中…')
+      : links.length + files.length > 1 ? tr('加入 {n} 個', { n: links.length + files.length }) : tr('加入')}</button>`}>
+    <label class="field"><span>${tr('magnet 連結、.torrent 網址或檔案的網址，每行一個')}</span>
+      <textarea rows="4" value=${text} onInput=${(e) => setText(e.target.value)} placeholder=${tr('magnet:?xt=urn:btih:…、https://nyaa.si/download/….torrent 或 https://example.com/album.zip')} disabled=${busy}></textarea>
     </label>
-    <div class="field"><span>${tr('或選擇 .torrent 檔')}</span>
+    <div class="field"><span>${tr('或選擇 .torrent 檔（可以選多個）')}</span>
       <span class="file-pick">
-        <${FilePick} label=${tr('選擇 .torrent 檔')} icon="upload" accept=".torrent,application/x-bittorrent" chosen=${file ? file.name : ''}
-          onPick=${(e) => { setFile(e.target.files[0] || null); e.target.value = ''; }} />
-        ${file && html`<${IconButton} icon="close" label=${tr('不用這個檔案')} onClick=${() => setFile(null)} />`}
+        <${FilePick} label=${tr('選擇 .torrent 檔')} icon="upload" accept=".torrent,application/x-bittorrent" multiple disabled=${busy}
+          chosen=${files.length > 1 ? tr('已選 {n} 個檔案', { n: files.length }) : files.length ? files[0].name : ''}
+          onPick=${(e) => { setFiles([...e.target.files]); e.target.value = ''; }} />
+        ${files.length > 0 && html`<${IconButton} icon="close" label=${tr('不用選的檔案')} disabled=${busy} onClick=${() => setFiles([])} />`}
       </span>
     </div>
+    ${failed.length > 0 && html`<div class="error-box" role="alert"><div class="grow"><div>${tr('這 {n} 個沒有加入：', { n: failed.length })}</div>
+      <ul class="failed-list">${failed.map(([name, e]) => html`<li key=${name}><span class="path">${name.length > 90 ? name.slice(0, 90) + '…' : name}</span>${tr('：')}${e.message}</li>`)}</ul></div></div>`}
     <p class="hint">${tr('magnet 和 .torrent 加入後會先取得檔案清單，選好要下載的檔案才開始下載。HTTP／HTTPS 網址如果直接是音檔或 .zip（伺服器要提供檔案大小），會整個下載後匯入；網頁的網址不行，要用檔案本身的下載連結。')}</p>
-    <${ErrorBox} error=${error} />
-  <//>`;
-}
-
-// audio is what the importer takes as songs (for the collection's preview).
-const audioExt = /\.(flac|mp3|m4a|aac|ogg|oga|opus|wav|aif|aiff|ape|tak|wv|tta|alac)$/i;
-
-// sectionsOf previews a collection's sections, as the server lays them out (CollectionLayout): the
-// folders right below the folder all chosen files share, songs loose at that level first.
-function sectionsOf(paths) {
-  const audio = paths.filter((p) => audioExt.test(p));
-  const first = audio.length && audio[0].includes('/') ? audio[0].split('/')[0] + '/' : '';
-  const top = first && audio.every((p) => p.startsWith(first)) ? first : '';
-  const count = new Map();
-  for (const p of audio) {
-    const rest = p.slice(top.length);
-    const s = rest.includes('/') ? rest.split('/')[0] : '';
-    count.set(s, (count.get(s) || 0) + 1);
-  }
-  return [...count.entries()].sort((a, b) => (a[0] === '' ? -1 : b[0] === '' ? 1 : a[0].localeCompare(b[0], undefined, { numeric: true })));
-}
-
-// Grouping chooses how a download's songs go into albums (review #82).
-function Grouping({ value, onChange, paths }) {
-  const sections = value.mode === 'collection' ? sectionsOf(paths) : [];
-  const opts = [
-    ['tags', tr('依標籤（預設）'), tr('每首歌依自己的專輯標籤分組；合集裡的原始專輯會各自成為一張。')],
-    ['folders', tr('每個資料夾一張專輯'), tr('每個放音檔的資料夾成為一張專輯，不論標籤寫什麼。')],
-    ['collection', tr('整份合集一張專輯'), tr('整份下載成為一張專輯，裡面的資料夾（例如 Episode 1、Episode 2）成為分區，保留各首歌的歌手與順序。')],
-  ];
-  return html`<div class="grouping">
-    <div class="sub">${tr('專輯分組')}</div>
-    <div class="choice-list" role="radiogroup" aria-label=${tr('專輯分組')}>${opts.map(([k, label, sub]) => html`<label key=${k} class=${value.mode === k ? 'on' : ''}>
-      <input type="radio" checked=${value.mode === k} onChange=${() => onChange({ ...value, mode: k })} />
-      <span><b>${label}</b><span class="sub">${sub}</span></span></label>`)}</div>
-    ${value.mode === 'collection' && html`<div class="form-grid">
-      <${Field} label=${tr('合集名稱')} value=${value.title} onInput=${(v) => onChange({ ...value, title: v })} />
-      <${Field} label=${tr('專輯歌手')} value=${value.artist} onInput=${(v) => onChange({ ...value, artist: v })} placeholder="Various Artists" />
-    </div>
-    <p class="hint">${sentences(sections.length ? tr('分區：{sections}', { sections: sections.map(([n, c]) => tr('{name} {n} 首', { name: n || tr('（最上層）'), n: c })).join(tr('、')) }) : tr('選取的檔案中沒有音檔。'),
-      tr('分批下載時，每一批都會加入同一張合集的對應分區。'))}</p>`}
-  </div>`;
-}
-
-function SelectFiles({ id, onClose, onDone }) {
-  const [d, setD] = useState(null);
-  const [chosen, setChosen] = useState(new Set());
-  const [error, setError] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [grouping, setGrouping] = useState({ mode: 'tags', title: '', artist: '' });
-  useEffect(() => {
-    get('/downloads/' + id).then((v) => {
-      setD(v);
-      setChosen(new Set(v.files.filter((f) => f.suggested).map((f) => f.index)));
-      setGrouping((g) => ({ ...g, title: v.name }));
-    }, setError);
-  }, [id]);
-  const toggle = (i) => setChosen((s) => {
-    const n = new Set(s);
-    n.has(i) ? n.delete(i) : n.add(i);
-    return n;
-  });
-  const total = d ? d.files.filter((f) => chosen.has(f.index)).reduce((a, f) => a + f.length, 0) : 0;
-  const submit = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await post(`/downloads/${id}/select`, { files: [...chosen], grouping: grouping.mode === 'tags' ? undefined : grouping });
-      toast(tr('開始下載'));
-      onDone();
-    } catch (e) {
-      setError(e);
-      setBusy(false);
-    }
-  };
-  const rounds = d && d.budget && total > d.budget;
-  return html`<${Dialog} title=${tr('選擇要下載的檔案')} wide onClose=${onClose} actions=${html`
-    <span class="grow sub">${tr('已選 {size} 個，{total}{budget}', { size: chosen.size, total: fmtBytes(total), budget: rounds ? tr('，超過暫存空間 {budget}，會分批下載', { budget: fmtBytes(d.budget) }) : '' })}</span>
-    <button class="btn text" onClick=${onClose}>${tr('取消')}</button>
-    <button class="btn filled" disabled=${busy || !chosen.size || (grouping.mode === 'collection' && !grouping.title.trim())} onClick=${submit}>${busy ? tr('處理中…') : tr('下載')}</button>`}>
-    ${!d && !error && html`<${Spinner} />`}
-    ${d && html`<div class="sub">${d.name}</div>
-      ${rounds && html`<p class="hint">${tr('選取的總量超過伺服器的暫存空間，會自動分批：每批下載、匯入曲庫、清掉後再下載下一批，同一個資料夾的 CUE、LOG、封面會跟著它的音檔。不用減少選取。')}</p>`}
-      <${Grouping} value=${grouping} onChange=${setGrouping} paths=${d.files.filter((f) => chosen.has(f.index)).map((f) => f.path)} />
-      <div class="file-tools">
-        <button class="btn text" onClick=${() => setChosen(new Set(d.files.filter((f) => f.suggested).map((f) => f.index)))}>${tr('建議項目')}</button>
-        <button class="btn text" onClick=${() => setChosen(new Set(d.files.map((f) => f.index)))}>${tr('全選')}</button>
-        <button class="btn text" onClick=${() => setChosen(new Set())}>${tr('全不選')}</button>
-      </div>
-      <ul class="files">
-        ${d.files.map((f) => html`<li key=${f.index}><label>
-          <input type="checkbox" checked=${chosen.has(f.index)} onChange=${() => toggle(f.index)} />
-          <span class="grow path">${f.name || f.path}</span><span class="sub">${fmtBytes(f.length)}</span>
-        </label></li>`)}
-      </ul>`}
-    <${ErrorBox} error=${error} />
   <//>`;
 }
 
