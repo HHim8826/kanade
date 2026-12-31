@@ -17,7 +17,7 @@ const ago = (ms) => {
   if (s < 86400) return tr('{n} 小時前', { n: Math.round(s / 3600) });
   return tr('{n} 天前', { n: Math.round(s / 86400) });
 };
-const clock = (ms) => fmtMoment(ms, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const clock = (ms) => fmtMoment(ms, { ...(new Date(ms).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }), month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 export function Feeds({ tab = 'items', q = '' }) {
   const [rev, setRev] = useState(0);
@@ -193,7 +193,7 @@ function ItemRow({ it, state, failed, onDownload, selecting, selected, onSelect 
     <div class="grow" onClick=${selecting && onSelect ? onSelect : undefined}>
       <div class="title">${it.title}</div>
       <div class="sub">
-        ${[it.source, it.size ? fmtBytes(it.size) : tr('大小未知'), it.seeders >= 0 ? tr('做種 {seeders}', { seeders: it.seeders }) : '', it.published_at ? clock(it.published_at) : ''].filter(Boolean).join(' · ')}
+        ${[it.source, it.size ? fmtBytes(it.size) : '', it.seeders >= 0 ? tr('做種 {seeders}', { seeders: it.seeders }) : '', it.published_at ? clock(it.published_at) : ''].filter(Boolean).join(' · ')}
         ${it.match === 'included' && html` <span class="pill good">${tr('符合規則')}</span>`}
         ${it.match === 'excluded' && html` <span class="pill">${tr('已排除')}</span>`}
         ${label && html` <span class=${'pill ' + tone}>${label}</span>`}

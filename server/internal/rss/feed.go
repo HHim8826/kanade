@@ -11,9 +11,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/text/encoding/htmlindex"
 )
@@ -39,24 +37,25 @@ type Entry struct {
 type enclosure struct {
 	URL    string `xml:"url,attr"`
 	Type   string `xml:"type,attr"`
-	Length int64  `xml:"length,attr"`
+	Length string `xml:"length,attr"`
+}
+
+// xmlText is an element that may come more than once under one name, from several namespaces.
+type xmlText struct {
+	XMLName xml.Name
+	Text    string `xml:",chardata"`
 }
 
 type xmlItem struct {
-	Title      string      `xml:"title"`
-	Link       string      `xml:"link"`
-	GUID       string      `xml:"guid"`
-	PubDate    string      `xml:"pubDate"`
-	DCDate     string      `xml:"http://purl.org/dc/elements/1.1/ date"`
-	Enclosures []enclosure `xml:"enclosure"`
-	// Nyaa (https://nyaa.si/xmlns/nyaa) and the ezRSS torrent namespace used by many trackers.
-	NyaaHash      string `xml:"https://nyaa.si/xmlns/nyaa infoHash"`
-	NyaaSize      string `xml:"https://nyaa.si/xmlns/nyaa size"`
-	NyaaSeeders   string `xml:"https://nyaa.si/xmlns/nyaa seeders"`
-	TorrentHash   string `xml:"http://xmlns.ezrss.it/0.1/ infoHash"`
-	TorrentMagnet string `xml:"http://xmlns.ezrss.it/0.1/ magnetURI"`
-	TorrentLength int64  `xml:"http://xmlns.ezrss.it/0.1/ contentLength"`
-	TorrentSeeds  string `xml:"http://xmlns.ezrss.it/0.1/ seeds"`
+	Titles       []xmlText   `xml:"title"`
+	Links        []xmlText   `xml:"link"`
+	GUID         string      `xml:"guid"`
+	PubDate      string      `xml:"pubDate"`
+	DCDate       string      `xml:"http://purl.org/dc/elements/1.1/ date"`
+	Descriptions []xmlText   `xml:"description"`
+	Encoded      string      `xml:"http://purl.org/rss/1.0/modules/content/ encoded"`
+	Enclosures   []enclosure `xml:"enclosure"`
+	More         []xmlExtra  `xml:",any"` // what sites add in namespaces of their own (extra.go)
 }
 
 type xmlEntry struct {
@@ -66,10 +65,13 @@ type xmlEntry struct {
 		Href   string `xml:"href,attr"`
 		Rel    string `xml:"rel,attr"`
 		Type   string `xml:"type,attr"`
-		Length int64  `xml:"length,attr"`
+		Length string `xml:"length,attr"`
 	} `xml:"link"`
-	Updated   string `xml:"updated"`
-	Published string `xml:"published"`
+	Updated   string     `xml:"updated"`
+	Published string     `xml:"published"`
+	Summary   string     `xml:"summary"`
+	Content   string     `xml:"content"`
+	More      []xmlExtra `xml:",any"`
 }
 
 type xmlFeed struct {
@@ -123,61 +125,61 @@ func Parse(r io.Reader) ([]Entry, error) {
 	return out, nil
 }
 
-func fromItem(it xmlItem) Entry {
-	e := Entry{Title: clean(it.Title), Seeders: -1}
-	link := strings.TrimSpace(it.Link)
-	guid := strings.TrimSpace(it.GUID)
-	for _, enc := range it.Enclosures {
-		u := strings.TrimSpace(enc.URL)
-		if e.Download == "" && (strings.Contains(enc.Type, "bittorrent") || isTorrent(u) || isMagnet(u)) {
-			e.Download = u
-			if enc.Length > 0 {
-				e.Size = enc.Length
+// own is the item's own element of those under one name: the feed's, not a media:title or atom:link.
+func own(list []xmlText) string {
+	var other string
+	for _, x := range list {
+		switch x.XMLName.Space {
+		case "", "http://purl.org/rss/1.0/":
+			if t := strings.TrimSpace(x.Text); t != "" {
+				return t
 			}
+		}
+		other = first(other, x.Text)
+	}
+	return other
+}
+
+func fromItem(it xmlItem) Entry {
+	e := Entry{Title: cleanTitle(own(it.Titles)), Seeders: -1}
+	link, guid := own(it.Links), strings.TrimSpace(it.GUID)
+	var x extra
+	x.read(it.More)
+	about := it.Encoded
+	for _, d := range it.Descriptions {
+		about += " " + d.Text
+	}
+	for _, enc := range it.Enclosures {
+		u := fixLink(enc.URL)
+		if e.Download == "" && (strings.Contains(enc.Type, "bittorrent") || isTorrent(u) || isMagnet(u) || !isMedia(enc.Type) && fetches(u)) {
+			e.Download, e.Size = u, contentSize(enc.Length)
 		}
 	}
 	if e.Download == "" && (isTorrent(link) || isMagnet(link)) {
 		e.Download = link
 	}
-	if e.Download == "" && isMagnet(it.TorrentMagnet) {
-		e.Download = strings.TrimSpace(it.TorrentMagnet)
-	}
+	e.InfoHash = first(normHash(x.hash), magnetHash(e.Download))
+	e.finish(x, link, guid, about)
 	switch {
 	case isWeb(guid) && guid != e.Download:
 		e.Page = guid
-	case isWeb(link) && link != e.Download:
+	case isWeb(link) && (link != e.Download || !isTorrent(link)):
 		e.Page = link
 	}
-	e.InfoHash = normHash(first(it.NyaaHash, it.TorrentHash))
-	if e.InfoHash == "" {
-		e.InfoHash = magnetHash(e.Download)
-	}
-	if e.Download == "" && e.InfoHash != "" { // a hash alone is enough for a magnet link
-		e.Download = "magnet:?xt=urn:btih:" + e.InfoHash + "&dn=" + url.QueryEscape(e.Title)
-	}
-	if n := parseSize(it.NyaaSize); n > 0 {
-		e.Size = n
-	} else if it.TorrentLength > 0 {
-		e.Size = it.TorrentLength
-	}
-	if n, err := strconv.Atoi(strings.TrimSpace(first(it.NyaaSeeders, it.TorrentSeeds))); err == nil {
-		e.Seeders = n
-	}
-	e.Published = parseTime(first(it.PubDate, it.DCDate))
+	e.Published = first64(parseTime(first(it.PubDate, it.DCDate)), parseTime(x.date))
 	e.GUID = first(guid, link, e.Download, e.Title+"|"+strings.TrimSpace(it.PubDate))
 	return e
 }
 
 func fromAtom(a xmlEntry) Entry {
-	e := Entry{Title: clean(a.Title), Seeders: -1}
+	e := Entry{Title: cleanTitle(a.Title), Seeders: -1}
+	var x extra
+	x.read(a.More)
 	for _, l := range a.Links {
 		h := strings.TrimSpace(l.Href)
 		switch {
 		case e.Download == "" && (l.Rel == "enclosure" || strings.Contains(l.Type, "bittorrent")) && (isTorrent(h) || isMagnet(h) || strings.Contains(l.Type, "bittorrent")):
-			e.Download = h
-			if l.Length > 0 {
-				e.Size = l.Length
-			}
+			e.Download, e.Size = fixLink(h), contentSize(l.Length)
 		case e.Page == "" && (l.Rel == "" || l.Rel == "alternate") && isWeb(h):
 			if isTorrent(h) || isMagnet(h) {
 				if e.Download == "" {
@@ -188,9 +190,11 @@ func fromAtom(a xmlEntry) Entry {
 			}
 		}
 	}
-	e.InfoHash = magnetHash(e.Download)
-	e.Published = parseTime(first(a.Published, a.Updated))
-	e.GUID = first(strings.TrimSpace(a.ID), e.Page, e.Download, e.Title)
+	id := strings.TrimSpace(a.ID)
+	e.InfoHash = first(normHash(x.hash), magnetHash(e.Download))
+	e.finish(x, e.Page, id, a.Summary+" "+a.Content)
+	e.Published = first64(parseTime(first(a.Published, a.Updated)), parseTime(x.date))
+	e.GUID = first(id, e.Page, e.Download, e.Title)
 	return e
 }
 
@@ -209,15 +213,52 @@ func isWeb(s string) bool { return strings.HasPrefix(s, "https://") || strings.H
 
 func isMagnet(s string) bool { return strings.HasPrefix(strings.TrimSpace(s), "magnet:?") }
 
+// isTorrent reports whether a link is to a .torrent file: by its name, or as Nyaa's /view/1/torrent.
 func isTorrent(s string) bool {
 	u, err := url.Parse(strings.TrimSpace(s))
-	return err == nil && isWeb(s) && strings.HasSuffix(strings.ToLower(u.Path), ".torrent")
+	if err != nil || !isWeb(s) {
+		return false
+	}
+	p := strings.ToLower(u.Path)
+	return strings.HasSuffix(p, ".torrent") || strings.HasSuffix(p, "/torrent")
+}
+
+// fetches reports whether a link looks like one that gives a file rather than a page: a tracker's
+// download.php?id=1, /torrents/download/1 or torrents.php?action=download.
+func fetches(s string) bool {
+	u, err := url.Parse(strings.TrimSpace(s))
+	if err != nil || !isWeb(s) {
+		return false
+	}
+	for _, part := range strings.Split(strings.ToLower(u.Path), "/") {
+		switch part {
+		case "download", "download.php", "downloadtorrent", "dl", "dl.php":
+			return true
+		}
+	}
+	return strings.EqualFold(u.Query().Get("action"), "download") || strings.EqualFold(u.Query().Get("do"), "download")
+}
+
+func isMedia(t string) bool {
+	return strings.HasPrefix(t, "audio/") || strings.HasPrefix(t, "video/") || strings.HasPrefix(t, "image/")
+}
+
+// fixLink is a link as a request can use it: some sites put the title into it as it is, with a "%" or
+// a "#" of its own.
+func fixLink(s string) string {
+	s = strings.TrimSpace(s)
+	if !isWeb(s) {
+		return s
+	}
+	return strings.ReplaceAll(strayPercent.ReplaceAllString(s, "%25$1"), "#", "%23")
 }
 
 var (
 	hexHash    = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 	base32Hash = regexp.MustCompile(`^[A-Za-z2-7]{32}$`)
-	btihParam  = regexp.MustCompile(`(?i)urn:btih:([0-9a-z]+)`)
+	// a "%" that starts no code: at the end, or before what is no two hex digits
+	strayPercent = regexp.MustCompile(`%($|[^0-9A-Fa-f]|[0-9A-Fa-f]$|[0-9A-Fa-f][^0-9A-Fa-f])`)
+	btihParam    = regexp.MustCompile(`(?i)urn:btih:([0-9a-z]+)`)
 )
 
 // normHash turns a hex or base32 info hash into lowercase hex.
@@ -242,35 +283,4 @@ func magnetHash(link string) string {
 		return normHash(m[1])
 	}
 	return ""
-}
-
-var sizeRe = regexp.MustCompile(`(?i)^\s*([0-9]+(?:\.[0-9]+)?)\s*([KMGT]?)(I?)B\s*$`)
-
-// parseSize reads "155.3 MiB", "3.1 GiB" or "700 MB".
-func parseSize(s string) int64 {
-	m := sizeRe.FindStringSubmatch(s)
-	if m == nil {
-		return 0
-	}
-	v, _ := strconv.ParseFloat(m[1], 64)
-	base := 1000.0
-	if m[3] != "" {
-		base = 1024
-	}
-	exp := strings.Index("KMGT", strings.ToUpper(m[2])) + 1
-	for i := 0; i < exp; i++ {
-		v *= base
-	}
-	return int64(v)
-}
-
-func parseTime(s string) int64 {
-	s = strings.TrimSpace(s)
-	for _, layout := range []string{time.RFC1123Z, time.RFC1123, time.RFC3339, "Mon, 2 Jan 2006 15:04:05 -0700", "Mon, 2 Jan 2006 15:04:05 MST",
-		"2006-01-02T15:04:05Z0700", "2006-01-02 15:04:05"} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t.UnixMilli()
-		}
-	}
-	return 0
 }

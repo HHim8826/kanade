@@ -38,11 +38,11 @@ func TestParseNyaa(t *testing.T) {
 
 func TestParseOtherFeeds(t *testing.T) {
 	atom := `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Album  [FLAC]</title><id>urn:x:1</id>
-		<link rel="alternate" href="https://site.example/post/1"/><link rel="enclosure" type="application/x-bittorrent" href="https://site.example/1.torrent" length="1234"/>
+		<link rel="alternate" href="https://site.example/post/1"/><link rel="enclosure" type="application/x-bittorrent" href="https://site.example/1.torrent" length="123456789"/>
 		<updated>2026-01-02T03:04:05Z</updated></entry></feed>`
 	list, err := Parse(strings.NewReader(atom))
 	if err != nil || len(list) != 1 || list[0].Download != "https://site.example/1.torrent" || list[0].Page != "https://site.example/post/1" ||
-		list[0].Title != "Album [FLAC]" || list[0].Size != 1234 || list[0].Published == 0 {
+		list[0].Title != "Album [FLAC]" || list[0].Size != 123456789 || list[0].Published == 0 {
 		t.Fatalf("atom %+v %v", list, err)
 	}
 
@@ -51,7 +51,7 @@ func TestParseOtherFeeds(t *testing.T) {
 		"<item><title>\x83A\x83\x8B\x83o\x83\x80</title><link>magnet:?xt=urn:btih:UCWTGOWSDG6EQAZJWN3RCSLOD5FLNHOU&amp;dn=x</link></item>" +
 		"<item><title>page only</title><link>https://blog.example/post</link></item>" +
 		"<item><title>hash only</title><guid>g3</guid><torrent:infoHash>A03B25BB691951C4F8C2F00A58E9D0E883415185</torrent:infoHash>" +
-		"<torrent:contentLength>99</torrent:contentLength></item></channel></rss>"
+		"<torrent:contentLength>99000000</torrent:contentLength></item></channel></rss>"
 	list, err = Parse(strings.NewReader(rss))
 	if err != nil || len(list) != 3 {
 		t.Fatalf("rss %+v %v", list, err)
@@ -62,7 +62,7 @@ func TestParseOtherFeeds(t *testing.T) {
 	if list[1].Download != "" || list[1].Page != "https://blog.example/post" {
 		t.Fatalf("page-only item %+v", list[1])
 	}
-	if !strings.HasPrefix(list[2].Download, "magnet:?xt=urn:btih:a03b25bb") || list[2].Size != 99 {
+	if !strings.HasPrefix(list[2].Download, "magnet:?xt=urn:btih:a03b25bb") || list[2].Size != 99000000 {
 		t.Fatalf("hash-only item %+v", list[2])
 	}
 	if _, err := Parse(strings.NewReader("<html><body>login</body></html>")); err == nil {
@@ -236,7 +236,7 @@ func TestPollBaselineAndAutoDownload(t *testing.T) {
 		t.Fatalf("new items %+v %v", r, dl.added)
 	}
 	items, _ := s.Items(ctx, ItemQuery{Source: src.ID})
-	if len(items) != 5 || items[0].Title != "Unrelated" {
+	if len(items) != 5 || items[0].Title != "New Album FLAC" || items[4].Title != "Older Album MP3" { // as the feed has them
 		t.Fatalf("items %+v", items)
 	}
 	byTitle := map[string]Item{}

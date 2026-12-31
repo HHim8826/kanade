@@ -182,7 +182,7 @@ DIR/
 | `POST /downloads/{id}/clear`、`POST /imports/{id}/clear`、`POST /tasks/clear` | 從任務中心移除已結束的記錄（單筆、全部）：只標記 `cleared_at`，曲庫、檔案與匯入紀錄不動；還在進行、做種、有檔案可重試或沒存進曲庫的不能移除（409，審查 #54） |
 | `GET`／`POST /rss/sources`、`PATCH`／`DELETE /rss/sources/{id}` | RSS 來源（密碼與 Cookie 只回報是否已設定；`auth_origins`：其他也要收到帳密與 Cookie 的網站，每行一個；`search_url`：站內搜尋的網址，`{keyword}` 是關鍵字的位置，空白時用 `search_found`，也就是從 RSS 網址認出的；`searchable`：兩者有其一） |
 | `POST /rss/sources/{id}/refresh`、`GET /rss/sources/{id}/search?q=` | 立即更新；站內搜尋（不入庫） |
-| `GET /rss/items?source&q&only=included&before`、`POST /rss/items/{id}/download`、`POST /rss/sources/{id}/download` | 條目（含是否符合規則、關聯下載的 `download_id` 與 `download_state`、只在完成時為真的 `downloaded`、自動下載的 `auto_state`：`pending`／`done`／`failed` 與 `auto_error`）；從條目或站內搜尋結果開始下載，失敗的下載改為重試，進行中的不重複開始 |
+| `GET /rss/items?source&q&only=included&before`（依發佈時間，新的在前；`before` 是上一頁最後一筆的 `id`；`size`、`seeders` 在這個來源沒有時取其他來源同一個種子的）、`POST /rss/items/{id}/download`、`POST /rss/sources/{id}/download` | 條目（含是否符合規則、關聯下載的 `download_id` 與 `download_state`、只在完成時為真的 `downloaded`、自動下載的 `auto_state`：`pending`／`done`／`failed` 與 `auto_error`）；從條目或站內搜尋結果開始下載，失敗的下載改為重試，進行中的不重複開始 |
 | `GET /home` | 首頁資料：繼續播放、最近播放、最近加入、未聽完的廣播劇、任務摘要、待整理（D9） |
 | `POST /plays` | 回報播放：`session`、`asset_id`、`album_id`、`position_ms`、`listened_ms`、`finished`、`seq`（同一次播放遞增）、`at`（用戶端時間，毫秒） |
 | `GET /assets/{id}/resume`、`GET /albums/random` | 續播位置；隨機一張音樂專輯 |
