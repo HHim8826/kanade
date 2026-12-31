@@ -221,7 +221,7 @@ DIR/
 | `POST /storage/{id}/connect` | OneDrive 登入：`{}` 回傳 `{"url", "redirect_uri", "paste"}`（回呼 `GET /oauth/onedrive/callback`，公開但只接受本服務為這個位置產生、10 分鐘內的 state）；`{"url"}` 貼上瀏覽器最後停住的網址完成登入 |
 | `GET /storage/{id}/folders?parent=`、`POST /storage/{id}/folders` | OneDrive 的資料夾：`{"here", "folders"}`；`{"parent", "name"}` 新增（只有存放位置可以） |
 | `POST /account/password` | `{"current", "password"}` 改自己的密碼：結束所有登入、保留 passkey（#76） |
-| `GET /sessions`、`DELETE /sessions/{id}`、`POST /sessions/end-others` | 自己的登入（裝置、最後使用）；結束一個；結束其他全部 |
+| `GET /sessions`、`DELETE /sessions/{id}`、`POST /sessions/end-others` | 自己的登入（裝置、最後使用）；結束一個；結束其他全部。登入 90 天沒有使用才失效：帶著它的請求每小時最多延長一次，瀏覽器的 cookie 跟著重發（只開著的 `/players/{pid}/events` 連線不算使用） |
 | `GET /site`、`PUT /site`、`PUT`／`DELETE /site/icon` | 站名與圖示：`{"name","default","icon"}`（icon 是上傳圖示的版本，空字串為內建圖示）；改名送 `{"name"}`（空字串恢復預設）；圖示以請求本文上傳 PNG、JPEG 或 WebP。錯誤回 400 與 `reason`：`name`、`format`、`small`、`large` |
 | `GET /settings`、`PUT /settings/resources`、`/settings/downloads`、`/settings/drive` | 服務設定：播放快取與暫存容量、磁碟保留空間；下載與上傳限速、同時下載數、每個種子的連線數、是否做種與分享率、時數；收件匣自動匯入、檢查間隔、資料夾靜置時間。儲存時檢查並立即套用 |
 | `POST /cache/trim` | 清空播放快取與省流檔（播放中的檔案、省流的目前與下一首保留） |

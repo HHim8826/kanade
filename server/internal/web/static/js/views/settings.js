@@ -568,7 +568,7 @@ function Logins({ first, onLogout }) {
   const list = data.data || [];
   const others = list.filter((v) => !v.current).length;
   return html`<div class="card pad">
-    <${Tip} className="tip-line" tip=${tr('登入 90 天後自動登出。最後活動時間每小時更新一次。')}><span class="title">${tr('登入中的裝置')}</span><//>
+    <${Tip} className="tip-line" tip=${tr('90 天沒有使用就自動登出。最後活動時間每小時更新一次。')}><span class="title">${tr('登入中的裝置')}</span><//>
     <${ErrorBox} error=${data.error} onRetry=${data.reload} />
     ${list.length > 0 && html`<ul class="list passkeys">${list.map((v) => html`<li key=${v.id} class="row">
       <${Icon} name=${v.current ? 'check' : 'devices'} />

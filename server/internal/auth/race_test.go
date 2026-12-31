@@ -51,7 +51,8 @@ func answer(t *testing.T, s *Service, dev *webauthntest.Authenticator) (cd, ad, 
 	return dev.Get(rp.ID, rp.Origin, s.LoginChallenge())
 }
 
-func TestSessionsEndAfterTheirLifetime(t *testing.T) {
+// A login lasts from its last use, not from when it was made: a device in use stays logged in.
+func TestSessionsEndWhenUnused(t *testing.T) {
 	ctx := context.Background()
 	s := newService(t)
 	s.CreateUser(ctx, "admin", password, false)
@@ -59,19 +60,50 @@ func TestSessionsEndAfterTheirLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Used a minute ago, made just past the lifetime: still over.
 	now := time.Now().UnixMilli()
-	s.db.Exec(`UPDATE sessions SET created_at = ?, last_used_at = ?`, now-SessionLifetime.Milliseconds()-1000, now-60000)
+	life := SessionLifetime.Milliseconds()
+	set := func(made, used int64) {
+		t.Helper()
+		if _, err := s.db.Exec(`UPDATE sessions SET created_at = ?, last_used_at = ?`, made, used); err != nil {
+			t.Fatal(err)
+		}
+	}
+	used := func() (at int64) {
+		s.db.QueryRow(`SELECT last_used_at FROM sessions`).Scan(&at)
+		return at
+	}
+	// Made long ago and used a minute ago: it works, and there is nothing to renew yet.
+	set(now-3*life, now-60_000)
+	if u, err := s.Authenticate(ctx, token); err != nil || u.Renewed || u.User == 0 || u.Session == 0 || used() != now-60_000 {
+		t.Fatalf("a login in use: %+v %v", u, err)
+	}
+	if list, err := s.Sessions(ctx, 1, token); err != nil || len(list) != 1 || !list[0].Current {
+		t.Fatalf("the login in use is not listed: %+v %v", list, err)
+	}
+	// Used just before its end: a connection left open is no use of it, a request is.
+	set(now-3*life, now-life+60_000)
+	if err := s.Valid(ctx, token); err != nil || used() != now-life+60_000 {
+		t.Fatalf("a connection left open: %v", err)
+	}
+	if u, err := s.Authenticate(ctx, token); err != nil || !u.Renewed || used() < now {
+		t.Fatalf("a login used a minute before its end: %+v %v", u, err)
+	}
+	if u, err := s.Authenticate(ctx, token); err != nil || u.Renewed {
+		t.Fatalf("renewed twice: %+v %v", u, err)
+	}
+	// Not used for its lifetime: over, for good.
+	set(now-3*life, now-life-1000)
+	if list, _ := s.Sessions(ctx, 1, token); len(list) != 0 {
+		t.Fatalf("an ended login is listed: %+v", list)
+	}
 	if _, err := s.Authenticate(ctx, token); !errors.Is(err, ErrNoSession) {
-		t.Fatalf("an expired login still works: %v", err)
+		t.Fatalf("an unused login still works: %v", err)
+	}
+	if err := s.Valid(ctx, token); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("an ended login is valid: %v", err)
 	}
 	if n := sessions(t, s); n != 0 {
-		t.Fatalf("expired login kept: %d", n)
-	}
-	token, _ = s.Login(ctx, "admin", password, "", "1.1.1.1")
-	s.db.Exec(`UPDATE sessions SET created_at = ?`, now-SessionLifetime.Milliseconds()+60000)
-	if _, err := s.Authenticate(ctx, token); err != nil {
-		t.Fatalf("a login a minute before its end: %v", err)
+		t.Fatalf("ended login kept: %d", n)
 	}
 }
 

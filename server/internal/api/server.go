@@ -586,14 +586,24 @@ func sessionToken(r *http.Request) (token string, fromCookie bool) {
 	return "", false
 }
 
+// authenticate finds the login a request is made with. Use renews a login, and the browser's cookie
+// with it: a device in use is never logged out for its age.
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (auth.Use, error) {
+	token, fromCookie := sessionToken(r)
+	u, err := s.auth.Authenticate(r.Context(), token)
+	if err == nil && u.Renewed && fromCookie {
+		s.setCookies(w, token)
+	}
+	return u, err
+}
+
 func (s *Server) authed(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, fromCookie := sessionToken(r)
-		if fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get(csrfHeader) != "kanade" {
+		if _, fromCookie := sessionToken(r); fromCookie && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get(csrfHeader) != "kanade" {
 			writeError(w, http.StatusForbidden, errors.New("missing "+csrfHeader+" header"))
 			return
 		}
-		uid, sid, err := s.auth.SessionOf(r.Context(), token)
+		u, err := s.authenticate(w, r)
 		if errors.Is(err, auth.ErrNoSession) {
 			writeError(w, http.StatusUnauthorized, err)
 			return
@@ -602,7 +612,7 @@ func (s *Server) authed(next http.HandlerFunc) http.Handler {
 			s.internal(w, r, err)
 			return
 		}
-		next(w, r.WithContext(context.WithValue(context.WithValue(r.Context(), userKey, uid), sessionKey, sid)))
+		next(w, r.WithContext(context.WithValue(context.WithValue(r.Context(), userKey, u.User), sessionKey, u.Session)))
 	})
 }
 
@@ -765,13 +775,18 @@ func (s *Server) loggedIn(w http.ResponseWriter, token string, cookie bool) {
 		writeJSON(w, http.StatusOK, map[string]string{"token": token})
 		return
 	}
+	s.setCookies(w, token)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// setCookies gives the browser its login and marks it as known, each for its full time from now.
+func (s *Server) setCookies(w http.ResponseWriter, token string) {
 	secure := strings.HasPrefix(s.cfg.PublicURL, "https://")
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", MaxAge: int(auth.SessionLifetime / time.Second),
 		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
 	now := time.Now().Unix()
 	http.SetCookie(w, &http.Cookie{Name: knownCookie, Value: fmt.Sprintf("%d.%s", now, s.knownSig(now)), Path: "/api/v1/",
 		MaxAge: int(knownLifetime / time.Second), HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // knownCookie marks a browser that logged in here (review #182): its logins are not held to the
@@ -810,7 +825,9 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// clearCookie takes the login from the browser, also when this very request renewed it.
 func (s *Server) clearCookie(w http.ResponseWriter) {
+	w.Header().Del("Set-Cookie")
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
 		Secure: strings.HasPrefix(s.cfg.PublicURL, "https://"), SameSite: http.SameSiteStrictMode})
 }

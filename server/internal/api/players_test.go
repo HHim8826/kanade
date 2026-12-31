@@ -193,7 +193,7 @@ func TestPlayerEventsEndWithTheLogin(t *testing.T) {
 	desk := openEvents(t, srv.URL, tok, "tab-desk-01", "deskdevice01")
 	desk.wait("hello")
 	desk.wait("players")
-	for i, end := range []string{`DELETE FROM sessions WHERE id = ?`, `UPDATE sessions SET created_at = 0 WHERE id = ?`} {
+	for i, end := range []string{`DELETE FROM sessions WHERE id = ?`, `UPDATE sessions SET last_used_at = 0 WHERE id = ?`} {
 		rec := do(t, h, "POST", "/api/v1/login", "", map[string]string{"username": "admin", "password": "correct horse battery"})
 		var lr struct{ Token string }
 		json.Unmarshal(rec.Body.Bytes(), &lr)

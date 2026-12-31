@@ -109,3 +109,69 @@ func TestSpoofedAddressesAreOneClient(t *testing.T) {
 		}
 	}
 }
+
+// A browser in use stays logged in: when a request renews the login, the browser is given its cookie
+// for as long again. Logging out takes it, also in the request that renewed it.
+func TestCookieIsRenewedWithTheLogin(t *testing.T) {
+	s, h := newTestServer(t)
+	if err := s.auth.CreateUser(context.Background(), "admin", "correct horse battery", false); err != nil {
+		t.Fatal(err)
+	}
+	token, err := s.auth.Login(context.Background(), "admin", "correct horse battery", "web", "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path string, cookie bool) (int, []*http.Cookie) {
+		t.Helper()
+		req := httptest.NewRequest(method, "https://music.example"+path, nil)
+		req.Header.Set("X-Requested-With", "kanade")
+		if cookie {
+			req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+		} else {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code, rec.Result().Cookies()
+	}
+	unused := func(d time.Duration) {
+		t.Helper()
+		if _, err := s.db.Exec(`UPDATE sessions SET created_at = 0, last_used_at = ?`, time.Now().Add(-d).UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	renewed := func(c []*http.Cookie) bool {
+		return len(c) == 2 && c[0].Name == sessionCookie && c[0].Value == token && c[0].MaxAge == int(auth.SessionLifetime/time.Second) &&
+			c[0].HttpOnly && c[0].Secure && c[0].SameSite == http.SameSiteStrictMode && c[1].Name == knownCookie
+	}
+	if code, c := send("GET", "/api/v1/sessions", true); code != http.StatusOK || len(c) != 0 {
+		t.Fatalf("just logged in: %d %v", code, c)
+	}
+	unused(auth.SessionLifetime - time.Minute)
+	if code, c := send("GET", "/api/v1/sessions", true); code != http.StatusOK || !renewed(c) {
+		t.Fatalf("a request renews the login: %d %v", code, c)
+	}
+	if code, c := send("GET", "/api/v1/sessions", true); code != http.StatusOK || len(c) != 0 {
+		t.Fatalf("the next one: %d %v", code, c)
+	}
+	// A song playing is use too: there is no such song here, which is told only to who is logged in.
+	unused(2 * time.Hour)
+	if code, c := send("GET", "/api/v1/stream/1", true); code == http.StatusUnauthorized || !renewed(c) {
+		t.Fatalf("a song played renews the login: %d %v", code, c)
+	}
+	unused(2 * time.Hour)
+	if code, c := send("GET", "/api/v1/sessions", false); code != http.StatusOK || len(c) != 0 {
+		t.Fatalf("an app has no cookie: %d %v", code, c)
+	}
+	unused(auth.SessionLifetime + time.Minute)
+	if code, c := send("GET", "/api/v1/sessions", true); code != http.StatusUnauthorized || len(c) != 0 {
+		t.Fatalf("unused for its lifetime: %d %v", code, c)
+	}
+	if token, err = s.auth.Login(context.Background(), "admin", "correct horse battery", "web", "192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+	unused(2 * time.Hour)
+	if code, c := send("POST", "/api/v1/logout", true); code != http.StatusNoContent || len(c) != 1 || c[0].Name != sessionCookie || c[0].Value != "" || c[0].MaxAge >= 0 {
+		t.Fatalf("logging out: %d %v", code, c)
+	}
+}

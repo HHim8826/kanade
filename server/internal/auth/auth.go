@@ -41,9 +41,11 @@ const (
 	// (bcrypt takes the CPU; more wait their turn).
 	maxAllFailures = 30
 	maxChecks      = 4
-	// SessionLifetime is how long a login lasts from when it was made, however often it is used;
-	// the web client's cookie lasts as long.
+	// SessionLifetime is how long a login lasts after it was last used; the web client's cookie lasts
+	// as long, and is given anew when the login is renewed.
 	SessionLifetime = 90 * 24 * time.Hour
+	// renewEvery is how often use renews a login: not a write on every request.
+	renewEvery = time.Hour
 )
 
 // hashCost is how much work a password's hash is to make and to check. In a test binary it is the
@@ -259,7 +261,7 @@ var (
 func (s *Service) Sessions(ctx context.Context, userID int64, token string) ([]Session, error) {
 	sum := sha256.Sum256([]byte(token))
 	rows, err := s.db.QueryContext(ctx, `SELECT id, name, created_at, last_used_at, token_hash = ? FROM sessions
-		WHERE user_id = ? AND created_at > ? ORDER BY last_used_at DESC, id DESC`, sum[:], userID, db.Now()-SessionLifetime.Milliseconds())
+		WHERE user_id = ? AND last_used_at > ? ORDER BY last_used_at DESC, id DESC`, sum[:], userID, db.Now()-SessionLifetime.Milliseconds())
 	if err != nil {
 		return nil, err
 	}
@@ -450,36 +452,53 @@ func newSession(ctx context.Context, tx *sql.Tx, id int64, deviceName string) (s
 	return token, nil
 }
 
-// Authenticate resolves a login token to a user ID. A login ends SessionLifetime after it was made.
-func (s *Service) Authenticate(ctx context.Context, token string) (int64, error) {
-	user, _, err := s.SessionOf(ctx, token)
-	return user, err
+// Use is what a login token stands for, for a request made with it.
+type Use struct {
+	User, Session int64
+	Renewed       bool // it lasts SessionLifetime from now: a cookie that carries it is to be given anew
 }
 
-// SessionOf resolves a login token to its user and the login's ID.
-func (s *Service) SessionOf(ctx context.Context, token string) (user, session int64, err error) {
+// Authenticate resolves a login token to its user and login, for a request made with it, and renews
+// the login: one ends SessionLifetime after it was last used.
+func (s *Service) Authenticate(ctx context.Context, token string) (Use, error) {
+	u, lastUsed, err := s.session(ctx, token)
+	if err != nil {
+		return Use{}, err
+	}
+	if now := db.Now(); now-lastUsed > renewEvery.Milliseconds() {
+		_, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_used_at = ? WHERE id = ?`, now, u.Session)
+		u.Renewed = err == nil // else the next request tries again
+	}
+	return u, nil
+}
+
+// Valid says whether a login still stands (nil, or ErrNoSession), without counting as use of it: a
+// connection left open renews nothing, as it could not give the cookie anew.
+func (s *Service) Valid(ctx context.Context, token string) error {
+	_, _, err := s.session(ctx, token)
+	return err
+}
+
+// session finds the login with token and when it was last used; one that ended is removed.
+func (s *Service) session(ctx context.Context, token string) (u Use, lastUsed int64, err error) {
 	if token == "" {
-		return 0, 0, ErrNoSession
+		return Use{}, 0, ErrNoSession
 	}
 	sum := sha256.Sum256([]byte(token))
-	var userID, sessionID, created, lastUsed int64
-	err = s.db.QueryRowContext(ctx, `SELECT id, user_id, created_at, last_used_at FROM sessions WHERE token_hash = ?`, sum[:]).
-		Scan(&sessionID, &userID, &created, &lastUsed)
+	err = s.db.QueryRowContext(ctx, `SELECT id, user_id, last_used_at FROM sessions WHERE token_hash = ?`, sum[:]).
+		Scan(&u.Session, &u.User, &lastUsed)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, ErrNoSession
+		return Use{}, 0, ErrNoSession
 	}
 	if err != nil {
-		return 0, 0, err
+		return Use{}, 0, err
 	}
-	now := db.Now()
-	if now-created >= SessionLifetime.Milliseconds() {
-		s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, sessionID)
-		return 0, 0, ErrNoSession
+	if ended := db.Now() - SessionLifetime.Milliseconds(); lastUsed <= ended {
+		// Unless a request renewed it meanwhile.
+		s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id = ? AND last_used_at <= ?`, u.Session, ended)
+		return Use{}, 0, ErrNoSession
 	}
-	if now-lastUsed > int64(time.Hour/time.Millisecond) { // avoid a write on every request
-		s.db.ExecContext(ctx, `UPDATE sessions SET last_used_at = ? WHERE id = ?`, now, sessionID)
-	}
-	return userID, sessionID, nil
+	return u, lastUsed, nil
 }
 
 func (s *Service) Logout(ctx context.Context, token string) error {

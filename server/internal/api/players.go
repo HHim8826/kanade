@@ -90,7 +90,7 @@ func (s *Server) playerEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-ping.C:
-			if _, _, err := s.auth.SessionOf(ctx, token); errors.Is(err, auth.ErrNoSession) {
+			if err := s.auth.Valid(ctx, token); errors.Is(err, auth.ErrNoSession) {
 				return
 			}
 			if _, err := io.WriteString(w, ": ping\n\n"); err != nil || rc.Flush() != nil {
