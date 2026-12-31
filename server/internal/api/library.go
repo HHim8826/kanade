@@ -216,7 +216,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		// By the header, or the web client's cookie (an <audio> element sends it).
-		if _, err := s.authenticate(w, r); err != nil {
+		var err error
+		if w, _, err = s.authenticate(w, r); err != nil {
 			writeError(w, http.StatusUnauthorized, err)
 			return
 		}

@@ -1718,6 +1718,21 @@ async function severalAtOnce(page, token) {
   await page.waitForFunction(() => !document.querySelector('.dialog:not(.leaving *)'));
   ok(kept(single).mode === 'folders' && kept(discs).state === 'queued', 'asked again, it goes, and the dialog closes');
 
+  // Canceled while they are sent, the others wait as they did.
+  const waiting = ['First', 'Second', 'Third'].map((n) => add(n, 'selecting', ['FLAC']));
+  let sent = 0;
+  open = await answers(page, (req) => (/\/downloads\/\d+\/select$/.test(req.url()) ? (sent++, [200, {}, 500]) : null));
+  await at(page, 'tasks');
+  await press('一起確認', 'main');
+  await page.waitForFunction(() => document.querySelectorAll('.dialog .choose-list .row-check').length === 3);
+  await press('下載 3 個');
+  await sleep(150);
+  await press('取消');
+  await sleep(1500);
+  await open();
+  ok(sent === 1, `canceled while several are sent: ${sent} of 3 sent`);
+  for (const id of waiting) db.prepare('DELETE FROM downloads WHERE id = ?').run(id);
+
   // Links, one a line: what was not added stays in the field.
   let uris = [];
   open = await answers(page, (req) => {
@@ -1756,6 +1771,37 @@ async function severalAtOnce(page, token) {
   await press('下載 1 個', 'main');
   await page.waitForFunction(() => !document.querySelector('.select-bar'));
   await open();
+
+  // What is selected while others are added stays selected.
+  for (const n of [5, 6, 7]) item.run(source, 'g' + n, 'Single No. ' + n, `https://feed.example.org/${n}.torrent`);
+  asked = 0;
+  open = await answers(page, (req) => (/\/rss\/items\/\d+\/download$/.test(req.url()) ? [201, { id: 960 + ++asked }, 400] : null));
+  await at(page, 'feeds');
+  await press('選取', 'main');
+  const check = (title) => page.evaluate((t) => [...document.querySelectorAll('.feed-item')].find((li) => li.querySelector('.title').textContent === t).querySelector('.row-check').click(), title);
+  await check('Single No. 5');
+  await check('Single No. 6');
+  await sleep(100);
+  await press('下載 2 個', 'main');
+  await sleep(100);
+  await check('Single No. 7');
+  await page.waitForFunction(() => [...document.querySelectorAll('.toast, [role=status]')].some((e) => /已加入 2 個下載/.test(e.textContent)), { timeout: 8000 });
+  await sleep(200);
+  const meanwhile = await page.evaluate(() => ({ bar: document.querySelector('.select-bar')?.textContent || '', on: [...document.querySelectorAll('.feed-item')].filter((li) => li.querySelector('.row-check')?.checked).map((li) => li.querySelector('.title').textContent) }));
+  ok(asked === 2 && /已選 1 個/.test(meanwhile.bar) && meanwhile.on.join() === 'Single No. 7', `selected while others are added: ${JSON.stringify({ asked, ...meanwhile })}`);
+  await open();
+
+  // The next page goes on after an item that is gone by then.
+  const dated = db.prepare('INSERT INTO rss_items (source_id, guid, title, download, published_at, first_seen_at) VALUES (?, ?, ?, ?, ?, ?)');
+  for (let n = 1; n <= 60; n++) dated.run(source, 'd' + n, 'Dated No. ' + n, '', n * 1000, Date.now());
+  await at(page, 'feeds');
+  await page.waitForFunction(() => document.querySelectorAll('.feed-item').length === 50);
+  db.prepare("DELETE FROM rss_items WHERE guid = 'd11'").run(); // the last one shown
+  await press('載入更多', 'main');
+  await page.waitForFunction(() => document.querySelectorAll('.feed-item').length > 50, { timeout: 5000 }).catch(() => {});
+  const paged = await page.evaluate(() => [...document.querySelectorAll('.feed-item .title')].map((e) => e.textContent));
+  ok(paged[49] === 'Dated No. 11' && paged[50] === 'Dated No. 10' && paged.length === 67, `the page after an item that is gone: ${paged.length}, ${paged.slice(49, 51).join(', ')}`);
+  db.prepare("DELETE FROM rss_items WHERE guid LIKE 'd%'").run();
 
   // A site is searched by what its address calls the words, or at the address set for it.
   db.prepare("UPDATE rss_sources SET url = 'https://feed.example.org/rss.xml?keyword=' WHERE id = ?").run(source);

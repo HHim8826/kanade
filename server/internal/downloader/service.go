@@ -28,6 +28,7 @@ import (
 	"github.com/HHim8826/kanade/server/internal/db"
 	"github.com/HHim8826/kanade/server/internal/importer"
 	"github.com/HHim8826/kanade/server/internal/library"
+	"github.com/HHim8826/kanade/server/internal/netguard"
 	"github.com/HHim8826/kanade/server/internal/reason"
 	"github.com/HHim8826/kanade/server/internal/settings"
 	"github.com/HHim8826/kanade/server/internal/staging"
@@ -560,7 +561,7 @@ func fetchTorrent(ctx context.Context, uri string) ([]byte, error) {
 	}
 	resp, err := web.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetching the torrent: %w", err)
+		return nil, fmt.Errorf("fetching the torrent: %w", netguard.SiteOnly(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

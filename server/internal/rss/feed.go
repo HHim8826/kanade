@@ -149,25 +149,26 @@ func fromItem(it xmlItem) Entry {
 	for _, d := range it.Descriptions {
 		about += " " + d.Text
 	}
+	var enclosed string // the download as the feed has it: an item without an id is known by that
 	for _, enc := range it.Enclosures {
 		u := fixLink(enc.URL)
 		if e.Download == "" && (strings.Contains(enc.Type, "bittorrent") || isTorrent(u) || isMagnet(u) || !isMedia(enc.Type) && fetches(u)) {
-			e.Download, e.Size = u, contentSize(enc.Length)
+			e.Download, e.Size, enclosed = u, contentSize(enc.Length), enc.URL
 		}
 	}
-	if e.Download == "" && (isTorrent(link) || isMagnet(link)) {
-		e.Download = link
+	if l := fixLink(link); e.Download == "" && (isTorrent(l) || isMagnet(l)) {
+		e.Download = l
 	}
 	e.InfoHash = first(normHash(x.hash), magnetHash(e.Download))
 	e.finish(x, link, guid, about)
 	switch {
 	case isWeb(guid) && guid != e.Download:
 		e.Page = guid
-	case isWeb(link) && (link != e.Download || !isTorrent(link)):
+	case isWeb(link) && (fixLink(link) != e.Download || !isTorrent(e.Download)):
 		e.Page = link
 	}
 	e.Published = first64(parseTime(first(it.PubDate, it.DCDate)), parseTime(x.date))
-	e.GUID = first(guid, link, e.Download, e.Title+"|"+strings.TrimSpace(it.PubDate))
+	e.GUID = first(guid, link, enclosed, e.Download, e.Title+"|"+strings.TrimSpace(it.PubDate))
 	return e
 }
 
@@ -176,10 +177,10 @@ func fromAtom(a xmlEntry) Entry {
 	var x extra
 	x.read(a.More)
 	for _, l := range a.Links {
-		h := strings.TrimSpace(l.Href)
+		h := fixLink(l.Href)
 		switch {
 		case e.Download == "" && (l.Rel == "enclosure" || strings.Contains(l.Type, "bittorrent")) && (isTorrent(h) || isMagnet(h) || strings.Contains(l.Type, "bittorrent")):
-			e.Download, e.Size = fixLink(h), contentSize(l.Length)
+			e.Download, e.Size = h, contentSize(l.Length)
 		case e.Page == "" && (l.Rel == "" || l.Rel == "alternate") && isWeb(h):
 			if isTorrent(h) || isMagnet(h) {
 				if e.Download == "" {
@@ -213,14 +214,15 @@ func isWeb(s string) bool { return strings.HasPrefix(s, "https://") || strings.H
 
 func isMagnet(s string) bool { return strings.HasPrefix(strings.TrimSpace(s), "magnet:?") }
 
-// isTorrent reports whether a link is to a .torrent file: by its name, or as Nyaa's /view/1/torrent.
+// isTorrent reports whether a link is to a .torrent file: by its name, or as Nyaa's /view/1/torrent (a
+// page about torrents, /tag/torrent, is none).
 func isTorrent(s string) bool {
 	u, err := url.Parse(strings.TrimSpace(s))
 	if err != nil || !isWeb(s) {
 		return false
 	}
 	p := strings.ToLower(u.Path)
-	return strings.HasSuffix(p, ".torrent") || strings.HasSuffix(p, "/torrent")
+	return strings.HasSuffix(p, ".torrent") || numbered.MatchString(p)
 }
 
 // fetches reports whether a link looks like one that gives a file rather than a page: a tracker's
@@ -243,22 +245,34 @@ func isMedia(t string) bool {
 	return strings.HasPrefix(t, "audio/") || strings.HasPrefix(t, "video/") || strings.HasPrefix(t, "image/")
 }
 
-// fixLink is a link as a request can use it: some sites put the title into it as it is, with a "%" or
-// a "#" of its own.
+// fixLink is a link as a request can use it: some sites put the title into it as it is, with a "%" that
+// starts no code, or a "#" in the middle of the name or before more of the address.
 func fixLink(s string) string {
 	s = strings.TrimSpace(s)
-	if !isWeb(s) {
+	if !isWeb(s) || !strings.ContainsAny(s, "%#") {
 		return s
 	}
-	return strings.ReplaceAll(strayPercent.ReplaceAllString(s, "%25$1"), "#", "%23")
+	hex := func(i int) bool { return i < len(s) && strings.IndexByte("0123456789abcdefABCDEF", s[i]) >= 0 }
+	more := max(strings.LastIndex(strings.ToLower(s), ".torrent"), strings.LastIndexByte(s, '&'))
+	var b strings.Builder
+	for i := range len(s) {
+		switch {
+		case s[i] == '%' && !(hex(i+1) && hex(i+2)):
+			b.WriteString("%25")
+		case s[i] == '#' && i < more:
+			b.WriteString("%23")
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
 }
 
 var (
 	hexHash    = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 	base32Hash = regexp.MustCompile(`^[A-Za-z2-7]{32}$`)
-	// a "%" that starts no code: at the end, or before what is no two hex digits
-	strayPercent = regexp.MustCompile(`%($|[^0-9A-Fa-f]|[0-9A-Fa-f]$|[0-9A-Fa-f][^0-9A-Fa-f])`)
-	btihParam    = regexp.MustCompile(`(?i)urn:btih:([0-9a-z]+)`)
+	numbered   = regexp.MustCompile(`/[0-9]+/torrent$`)
+	btihParam  = regexp.MustCompile(`(?i)urn:btih:([0-9a-z]+)`)
 )
 
 // normHash turns a hex or base32 info hash into lowercase hex.

@@ -132,3 +132,21 @@ func TestProxyItselfNotFetched(t *testing.T) {
 		t.Errorf("reached: %s", resp.Status)
 	}
 }
+
+func TestSiteOnly(t *testing.T) {
+	inner := errors.New("connection refused")
+	for in, want := range map[string]string{
+		"https://dl.example.org/rss?passkey=x":     `Get "https://dl.example.org": connection refused`,
+		"http://me:word@dl.example.org:8080/a@b/c": `Get "http://dl.example.org:8080": connection refused`,
+		"https://dl.example.org?key=x":             `Get "https://dl.example.org": connection refused`,
+		"key=x":                                    `Get "": connection refused`,
+	} {
+		err := SiteOnly(&url.Error{Op: "Get", URL: in, Err: inner})
+		if err.Error() != want || !errors.Is(err, inner) {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+	if err := SiteOnly(inner); err != inner {
+		t.Errorf("another error: %v", err)
+	}
+}

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -173,5 +174,51 @@ func TestCookieIsRenewedWithTheLogin(t *testing.T) {
 	unused(2 * time.Hour)
 	if code, c := send("POST", "/api/v1/logout", true); code != http.StatusNoContent || len(c) != 1 || c[0].Name != sessionCookie || c[0].Value != "" || c[0].MaxAge >= 0 {
 		t.Fatalf("logging out: %d %v", code, c)
+	}
+}
+
+// An answer that took long does not bring back the login the browser had when it asked: it logged out
+// and in again meanwhile.
+func TestLateAnswerKeepsTheNewLogin(t *testing.T) {
+	s, h := newTestServer(t)
+	if err := s.auth.CreateUser(context.Background(), "admin", "correct horse battery", false); err != nil {
+		t.Fatal(err)
+	}
+	login := func() string {
+		t.Helper()
+		token, err := s.auth.Login(context.Background(), "admin", "correct horse battery", "web", "192.0.2.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	send := func(token, path string, body io.Reader) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "https://music.example"+path, body)
+		req.Header.Set("X-Requested-With", "kanade")
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, ended := range []bool{true, false} {
+		token := login()
+		if _, err := s.db.Exec(`UPDATE sessions SET last_used_at = ?`, time.Now().Add(-2*time.Hour).UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		slow, body := io.Pipe()
+		late := make(chan *httptest.ResponseRecorder)
+		go func() { late <- send(token, "/api/v1/account/password", slow) }()
+		io.WriteString(body, `{"current":"not it",`) // read only once the request is let in
+		if ended {
+			if rec := send(token, "/api/v1/logout", nil); rec.Code != http.StatusNoContent {
+				t.Fatal(rec.Code)
+			}
+			login()
+		}
+		io.WriteString(body, `"password":"another one entirely"}`)
+		body.Close()
+		if c := (<-late).Result().Cookies(); ended != (len(c) == 0) {
+			t.Errorf("logged out meanwhile %v: the late answer's cookies %v", ended, c)
+		}
 	}
 }

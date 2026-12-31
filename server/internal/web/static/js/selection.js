@@ -31,6 +31,8 @@ export function useSelection(scope) {
     chosen: () => [...s.keys].map((k) => seen.current.get(k)).filter((it) => it !== undefined),
     start: () => update(() => ({ on: true })),
     stop: () => setS({ on: false, keys: new Set(), last: -1 }),
+    // done ends the selecting when nothing is selected any more, as it is by then.
+    done: () => setS((v) => (v.keys.size ? v : { on: false, keys: new Set(), last: -1 })),
     clear: () => update(() => ({ keys: new Set(), last: -1 })),
     setMany: (keys, on = true) => update((v) => {
       const next = new Set(v.keys);

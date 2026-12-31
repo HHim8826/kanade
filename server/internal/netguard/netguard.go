@@ -153,3 +153,24 @@ func hostPort(u *url.URL) string {
 func Client(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: Transport()}
 }
+
+// SiteOnly is a request's error with the site alone of the address it says: the rest may hold a key (a
+// tracker's passkey), and errors go to the log and onto the screen.
+func SiteOnly(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	said := *ue
+	scheme, rest, ok := strings.Cut(ue.URL, "://")
+	if !ok {
+		said.URL = "" // a link without a site, or none at all
+		return &said
+	}
+	host := rest
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		host = rest[:i]
+	}
+	said.URL = scheme + "://" + host[strings.LastIndexByte(host, '@')+1:]
+	return &said
+}

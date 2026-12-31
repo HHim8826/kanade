@@ -168,6 +168,7 @@ export function ChooseMany({ choices, onClose, onChange }) {
     setBusy(true);
     let started = 0, refused = 0;
     for (const { id } of picked) {
+      if (gone.current) break; // canceled: the others wait as they did
       const r = rows[id];
       put(id, { error: null });
       try {

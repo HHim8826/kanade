@@ -139,7 +139,8 @@ func (s *Server) rssItems(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	source, _ := strconv.ParseInt(q.Get("source"), 10, 64)
 	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-	list, err := s.rss.Items(r.Context(), rss.ItemQuery{Source: source, Q: q.Get("q"), Only: q.Get("only"), Limit: limit, Before: before})
+	at, _ := strconv.ParseInt(q.Get("before_at"), 10, 64)
+	list, err := s.rss.Items(r.Context(), rss.ItemQuery{Source: source, Q: q.Get("q"), Only: q.Get("only"), Limit: limit, Before: before, BeforeAt: at})
 	if err != nil {
 		s.internal(w, r, err)
 		return

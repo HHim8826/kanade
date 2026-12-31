@@ -83,10 +83,10 @@ func (e *Entry) finish(x extra, link, guid, about string) {
 	if e.InfoHash == "" {
 		e.InfoHash = first(magnetHash(e.Download), magnetHash(x.magnet))
 	}
-	if e.InfoHash == "" { // the magnet beside the same link in the description; others there may be of other torrents
+	if e.InfoHash == "" { // the magnet beside this very download in the description; others there may be of other torrents
 		hash, same, more := "", false, false
 		for _, l := range links {
-			same = same || l == e.Download || l == link
+			same = same || fixLink(l) == e.Download
 			if h := magnetHash(l); h != "" {
 				more = more || hash != "" && hash != h
 				hash = h
@@ -96,13 +96,14 @@ func (e *Entry) finish(x extra, link, guid, about string) {
 			e.InfoHash = hash
 		}
 	}
-	if e.InfoHash == "" && !isWeb(guid) { // SubsPlease's ids are the hashes
+	if e.Download == "" && fetches(link) {
+		e.Download = fixLink(link)
+	}
+	if e.InfoHash == "" && e.Download != "" && !isWeb(guid) { // SubsPlease's ids are the hashes; an article's may only look like one
 		e.InfoHash = normHash(guid)
 	}
 	switch {
 	case e.Download != "":
-	case fetches(link):
-		e.Download = link
 	case e.InfoHash != "": // a hash alone is enough for a magnet link
 		e.Download = "magnet:?xt=urn:btih:" + e.InfoHash + "&dn=" + url.QueryEscape(e.Title)
 	}

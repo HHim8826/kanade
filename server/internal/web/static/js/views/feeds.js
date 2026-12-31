@@ -62,8 +62,9 @@ function ItemList({ sources, initialQ, rev }) {
   const pages = more.key === key ? more.pages : [];
   const list = [...(first.data || []), ...pages.flat()];
   const loadMore = async () => {
+    const last = list[list.length - 1];
     try {
-      const next = await get(params(`&before=${list[list.length - 1].id}`));
+      const next = await get(params(`&before=${last.id}&before_at=${last.at}`));
       setMore({ key, pages: [...pages, next], done: next.length < 50 });
     } catch (e) {
       toast(e.message, 'error');
@@ -85,7 +86,8 @@ function ItemList({ sources, initialQ, rev }) {
     const { id } = await post(row.url, row.body);
     setStarted((v) => ({ ...v, [row.key]: id }));
   };
-  // One after another: they are the same few sites'. What could not be added stays selected.
+  // One after another: they are the same few sites'. What could not be added stays selected, and so does
+  // what was selected meanwhile.
   const beginAll = async (sel) => {
     const chosen = sel.chosen();
     setAdding(true);
@@ -100,7 +102,7 @@ function ItemList({ sources, initialQ, rev }) {
       }
     }
     setAdding(false);
-    if (n === chosen.length) sel.stop();
+    sel.done();
     if (n) toast(tr('已加入 {n} 個下載，取得檔案清單後可以一起確認', { n }), 'info', { label: tr('前往任務'), onClick: () => go('tasks') });
     if (n < chosen.length) toast(tr('{n} 個沒有加入，原因在各條目下方', { n: chosen.length - n }), 'error');
   };

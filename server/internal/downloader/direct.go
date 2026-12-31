@@ -65,7 +65,7 @@ func probe(ctx context.Context, uri string) ([]byte, *direct, error) {
 	}
 	resp, err := web.Do(req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("fetching the link: %w", err)
+		return nil, nil, fmt.Errorf("fetching the link: %w", netguard.SiteOnly(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

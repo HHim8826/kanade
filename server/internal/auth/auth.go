@@ -466,8 +466,12 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Use, error) {
 		return Use{}, err
 	}
 	if now := db.Now(); now-lastUsed > renewEvery.Milliseconds() {
-		_, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_used_at = ? WHERE id = ?`, now, u.Session)
-		u.Renewed = err == nil // else the next request tries again
+		if r, err := s.db.ExecContext(ctx, `UPDATE sessions SET last_used_at = ? WHERE id = ?`, now, u.Session); err == nil { // else the next request tries again
+			if n, _ := r.RowsAffected(); n == 0 { // ended meanwhile
+				return Use{}, ErrNoSession
+			}
+			u.Renewed = true
+		}
 	}
 	return u, nil
 }

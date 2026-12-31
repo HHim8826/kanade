@@ -444,8 +444,16 @@ func (s *Service) Poll(ctx context.Context, id int64) (*PollResult, error) {
 		if err != nil {
 			return nil, err
 		}
+		here := map[string]bool{} // the ids in the feed now
+		for _, e := range entries {
+			here[e.GUID] = true
+		}
 		for i := len(entries) - 1; i >= 0; i-- { // the oldest first, so that a later id is a later item
 			e := entries[i]
+			if err := adopt(ctx, tx, id, e, here); err != nil {
+				tx.Rollback()
+				return nil, err
+			}
 			pending := ""
 			if cur.AutoDownload && !baseline && e.Download != "" && Match(cur.Include, cur.Exclude, e.Title) == "included" {
 				pending = "pending"
@@ -460,12 +468,16 @@ func (s *Service) Poll(ctx context.Context, id int64) (*PollResult, error) {
 			}
 			if n, _ := r.RowsAffected(); n > 0 {
 				res.New++
-			} else { // a known item: its live numbers change, and what was not known of it is filled in
-				tx.ExecContext(ctx, `UPDATE rss_items SET seeders = CASE WHEN ?3 >= 0 THEN ?3 ELSE seeders END, size = CASE WHEN ?4 > 0 THEN ?4 ELSE size END,
-					info_hash = CASE info_hash WHEN '' THEN ?5 ELSE info_hash END, download = CASE download WHEN '' THEN ?6 ELSE download END,
-					published_at = CASE published_at WHEN 0 THEN ?7 ELSE published_at END
-					WHERE source_id = ?1 AND guid = ?2 AND (?3 >= 0 AND seeders != ?3 OR ?4 > 0 AND size != ?4 OR info_hash = '' AND ?5 != ''
-						OR download = '' AND ?6 != '' OR published_at = 0 AND ?7 != 0)`, id, e.GUID, e.Seeders, e.Size, e.InfoHash, e.Download, e.Published)
+			} else if _, err := tx.ExecContext(ctx, `UPDATE rss_items SET seeders = CASE WHEN ?3 >= 0 THEN ?3 ELSE seeders END,
+				size = CASE WHEN ?4 > 0 THEN ?4 ELSE size END, info_hash = CASE WHEN ?5 != '' OR ?6 != '' THEN ?5 ELSE info_hash END,
+				download = CASE WHEN ?6 != '' THEN ?6 ELSE download END, published_at = CASE WHEN ?7 > 0 THEN ?7 ELSE published_at END
+				WHERE source_id = ?1 AND guid = ?2 AND (?3 >= 0 AND seeders != ?3 OR ?4 > 0 AND size != ?4 OR (?5 != '' OR ?6 != '') AND info_hash != ?5
+					OR ?6 != '' AND download != ?6 OR ?7 > 0 AND published_at != ?7)`,
+				id, e.GUID, e.Seeders, e.Size, e.InfoHash, e.Download, e.Published); err != nil {
+				// A known item is what the feed says of it now: its seeders, a link that was moved, a time
+				// or hash read better than before. What the feed does not say stays.
+				tx.Rollback()
+				return nil, err
 			}
 		}
 		// Keep the newest items, every item a download came from, and what waits for auto-download.
@@ -489,6 +501,38 @@ func (s *Service) Poll(ctx context.Context, id int64) (*PollResult, error) {
 		etag, lm, src.updatedAt, now, now, next, id)
 	s.runPending(ctx, cur, res)
 	return res, nil
+}
+
+// adopt keeps an item the one it was when its id is another now (a feed without ids of its own read
+// from elsewhere, or a site that changed them): it is known by its title and download, and is no new
+// one to download. here are the feed's ids: an item still in it under its own is not taken for another.
+func adopt(ctx context.Context, tx *sql.Tx, source int64, e Entry, here map[string]bool) error {
+	if e.Download == "" {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, guid FROM rss_items WHERE source_id = ?1 AND download = ?3 AND title = ?4
+		AND NOT EXISTS (SELECT 1 FROM rss_items WHERE source_id = ?1 AND guid = ?2) ORDER BY id`, source, e.GUID, e.Download, e.Title)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var known int64
+	for rows.Next() {
+		var id int64
+		var guid string
+		if err := rows.Scan(&id, &guid); err != nil {
+			return err
+		}
+		if !here[guid] {
+			known = id
+		}
+	}
+	if err := rows.Err(); err != nil || known == 0 {
+		return err
+	}
+	rows.Close()
+	_, err = tx.ExecContext(ctx, `UPDATE rss_items SET guid = ? WHERE id = ?`, e.GUID, known)
+	return err
 }
 
 const autoMaxTries = 8
@@ -562,7 +606,7 @@ func (s *Service) runPending(ctx context.Context, src *Source, res *PollResult) 
 func (s *Service) fetch(ctx context.Context, src *Source, rawURL string, conditional bool) (entries []Entry, etag, lm string, notModified bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, "", "", false, err
+		return nil, "", "", false, netguard.SiteOnly(err)
 	}
 	req = s.authorize(req, src)
 	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.5")
@@ -576,7 +620,7 @@ func (s *Service) fetch(ctx context.Context, src *Source, rawURL string, conditi
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return nil, "", "", false, err
+		return nil, "", "", false, netguard.SiteOnly(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotModified {
@@ -646,6 +690,7 @@ type Item struct {
 	Source   string `json:"source"`
 	Entry
 	FirstSeen  int64  `json:"first_seen_at,omitempty"`
+	At         int64  `json:"at,omitempty"`          // when it is of, by which the list is ordered (itemAt)
 	Match      string `json:"match"`                 // included | excluded | ""
 	DownloadID int64  `json:"download_id,omitempty"` // the download started from it, or of the same torrent
 	// DownloadState is that download's state; Downloaded only when it finished (seeding or
@@ -659,10 +704,10 @@ type Item struct {
 
 // Not every feed says how large a torrent is or how many seed it: then what another feed says of the
 // same torrent is taken.
-const itemSQL = `SELECT i.id, i.source_id, s.name, i.guid, i.title, i.page, i.download, i.info_hash,
+var itemSQL = `SELECT i.id, i.source_id, s.name, i.guid, i.title, i.page, i.download, i.info_hash,
 	CASE WHEN i.size > 0 OR i.info_hash = '' THEN i.size ELSE (SELECT max(o.size) FROM rss_items o WHERE o.info_hash = i.info_hash) END,
 	CASE WHEN i.seeders >= 0 OR i.info_hash = '' THEN i.seeders ELSE (SELECT max(o.seeders) FROM rss_items o WHERE o.info_hash = i.info_hash) END,
-	i.published_at, i.first_seen_at, s.include_rules, s.exclude_rules, coalesce(i.download_id, 0), i.auto_state, i.auto_error
+	i.published_at, i.first_seen_at, ` + itemAt("i") + `, s.include_rules, s.exclude_rules, coalesce(i.download_id, 0), i.auto_state, i.auto_error
 	FROM rss_items i JOIN rss_sources s ON s.id = i.source_id`
 
 // itemAt is when an item is of: published, or first seen when the feed does not say or says a time to come.
@@ -678,7 +723,7 @@ func (s *Service) scanItems(ctx context.Context, rows *sql.Rows, keep func(*Item
 		var it Item
 		var include, exclude string
 		if err := rows.Scan(&it.ID, &it.SourceID, &it.Source, &it.GUID, &it.Title, &it.Page, &it.Download, &it.InfoHash, &it.Size,
-			&it.Seeders, &it.Published, &it.FirstSeen, &include, &exclude, &it.DownloadID, &it.AutoState, &it.AutoError); err != nil {
+			&it.Seeders, &it.Published, &it.FirstSeen, &it.At, &include, &exclude, &it.DownloadID, &it.AutoState, &it.AutoError); err != nil {
 			return nil, err
 		}
 		it.Is = reason.For(it.AutoError)
@@ -731,13 +776,15 @@ func (s *Service) item(ctx context.Context, id int64) (*Item, error) {
 }
 
 // ItemQuery filters stored items: by source, by words in the title (normalized like the
-// library search), only those the rules include; newest first, a page from the item Before on.
+// library search), only those the rules include; newest first, a page from the item Before on, which
+// was of the time BeforeAt (that item may be gone by now; 0 looks its time up).
 type ItemQuery struct {
 	Source int64
 	Q      string
 	Only   string // "included" to see only rule matches
 	Limit  int
-	Before int64
+
+	Before, BeforeAt int64
 }
 
 func (s *Service) Items(ctx context.Context, q ItemQuery) ([]Item, error) {
@@ -749,7 +796,14 @@ func (s *Service) Items(ctx context.Context, q ItemQuery) ([]Item, error) {
 		where, args = append(where, "i.source_id = ?"), append(args, q.Source)
 	}
 	if q.Before > 0 {
-		where, args = append(where, `(`+itemAt("i")+`, i.id) < (SELECT `+itemAt("b")+`, b.id FROM rss_items b WHERE b.id = ?)`), append(args, q.Before)
+		if q.BeforeAt == 0 {
+			if err := s.db.QueryRowContext(ctx, `SELECT `+itemAt("i")+` FROM rss_items i WHERE i.id = ?`, q.Before).Scan(&q.BeforeAt); errors.Is(err, sql.ErrNoRows) {
+				return []Item{}, nil
+			} else if err != nil {
+				return nil, err
+			}
+		}
+		where, args = append(where, `(`+itemAt("i")+`, i.id) < (?, ?)`), append(args, q.BeforeAt, q.Before)
 	}
 	rows, err := s.db.QueryContext(ctx, itemSQL+` WHERE `+strings.Join(where, " AND ")+` ORDER BY `+itemAt("i")+` DESC, i.id DESC`, args...)
 	if err != nil {
@@ -849,11 +903,11 @@ func (s *Service) startDownload(ctx context.Context, src *Source, it *Item, auto
 	case isWeb(link):
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 		if err != nil {
-			return 0, err
+			return 0, netguard.SiteOnly(err)
 		}
 		resp, err := s.http.Do(s.authorize(req, src))
 		if err != nil {
-			return 0, err
+			return 0, netguard.SiteOnly(err)
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {

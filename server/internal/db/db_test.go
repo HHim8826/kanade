@@ -316,3 +316,36 @@ func TestFromTemplate(t *testing.T) {
 		t.Fatalf("mode %v %v", st, err)
 	}
 }
+
+// Logins that had ended 90 days after they were made stay ended now that use renews them, and those
+// still good or renewed since are kept.
+func TestEndedLoginsStayEnded(t *testing.T) {
+	ctx := context.Background()
+	p := filepath.Join(t.TempDir(), "db.sqlite")
+	d, err := OpenVersion(ctx, p, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ExecContext(ctx, `INSERT INTO users (id, username, password_hash, created_at) VALUES (1, 'admin', 'x', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	const day = 24 * 3600 * 1000
+	for i, c := range []struct {
+		name       string
+		made, used int64 // days ago
+	}{{"ended", 100, 20}, {"in use", 89, 0}, {"renewed since", 100, 5}, {"unused", 200, 199}} {
+		if _, err := d.ExecContext(ctx, `INSERT INTO sessions (user_id, token_hash, name, created_at, last_used_at) VALUES (1, ?, ?, ?, ?)`,
+			[]byte{byte(i)}, c.name, Now()-c.made*day, Now()-c.used*day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.Close()
+	if d, err = Open(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var kept string
+	if err := d.QueryRowContext(ctx, `SELECT group_concat(name, ', ' ORDER BY id) FROM sessions`).Scan(&kept); err != nil || kept != "in use, renewed since" {
+		t.Errorf("kept %q %v", kept, err)
+	}
+}

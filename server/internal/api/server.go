@@ -587,15 +587,40 @@ func sessionToken(r *http.Request) (token string, fromCookie bool) {
 }
 
 // authenticate finds the login a request is made with. Use renews a login, and the browser's cookie
-// with it: a device in use is never logged out for its age.
-func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (auth.Use, error) {
+// with it, which the answer given through the writer returned carries: a device in use is never
+// logged out for its age.
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, auth.Use, error) {
 	token, fromCookie := sessionToken(r)
 	u, err := s.auth.Authenticate(r.Context(), token)
 	if err == nil && u.Renewed && fromCookie {
-		s.setCookies(w, token)
+		plain := w
+		w = &cookieWriter{ResponseWriter: plain, give: sync.OnceFunc(func() {
+			if s.auth.Valid(r.Context(), token) == nil {
+				s.setCookies(plain, token)
+			}
+		})}
 	}
-	return u, err
+	return w, u, err
 }
+
+// cookieWriter gives the browser its cookie anew as the answer begins, if the login still stands then:
+// an answer can take long (an upload, a site's search), and the browser log out and in again meanwhile.
+type cookieWriter struct {
+	http.ResponseWriter
+	give func()
+}
+
+func (w *cookieWriter) WriteHeader(code int) {
+	w.give()
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *cookieWriter) Write(b []byte) (int, error) {
+	w.give()
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *cookieWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (s *Server) authed(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -603,7 +628,7 @@ func (s *Server) authed(next http.HandlerFunc) http.Handler {
 			writeError(w, http.StatusForbidden, errors.New("missing "+csrfHeader+" header"))
 			return
 		}
-		u, err := s.authenticate(w, r)
+		w, u, err := s.authenticate(w, r)
 		if errors.Is(err, auth.ErrNoSession) {
 			writeError(w, http.StatusUnauthorized, err)
 			return
@@ -825,9 +850,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// clearCookie takes the login from the browser, also when this very request renewed it.
 func (s *Server) clearCookie(w http.ResponseWriter) {
-	w.Header().Del("Set-Cookie")
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
 		Secure: strings.HasPrefix(s.cfg.PublicURL, "https://"), SameSite: http.SameSiteStrictMode})
 }
