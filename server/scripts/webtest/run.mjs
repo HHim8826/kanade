@@ -1304,25 +1304,37 @@ async function staleAndRemote(page, token, browser) {
   await at(page, '');
 }
 
-// A page left open offers a new release when it is looked at again, and only a new one; a backup
-// place the server refuses is not shown as chosen.
+// A page offers a release newer than its own when it starts (a tab the browser brought back from what it
+// kept), though the network was not there at first, and when its stream is back after the server's
+// restart; one put off is not offered again, the next one is. A backup place the server refuses is not
+// shown as chosen.
 async function leftOpen(page) {
-  const lookAgain = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await at(page, 'library/albums');
-  await lookAgain();
   await sleep(1000);
   ok(!(await page.$('.update-bar')), 'the release the page runs is not offered');
-  await at(page, 'library/albums'); // a page loaded anew asks again at once
-  await page.evaluate(() => {
-    const real = window.fetch;
-    window.fetch = (u, o) => (String(u).endsWith('/app/version') ? Promise.resolve(new Response('v/000000000000')) : real(u, o));
+  const fake = await page.evaluateOnNewDocument(() => {
+    const real = window.fetch, Stream = window.EventSource;
+    window.release = { now: 'v/000000000000', asked: 0 };
+    window.fetch = (u, o) => (!String(u).endsWith('/app/version') ? real(u, o)
+      : ++window.release.asked === 1 ? Promise.reject(new TypeError('not on the network yet')) : Promise.resolve(new Response(window.release.now)));
+    window.EventSource = class extends Stream { constructor(...a) { super(...a); window.release.stream = this; } };
   });
-  await lookAgain();
-  await page.waitForSelector('.update-bar', { timeout: 5000 }).catch(() => {});
-  ok((await texts(page, '.update-bar span')).some((t) => t.includes('Kanade 已更新')), 'a new release is offered');
+  await at(page, 'library/albums');
+  await page.waitForSelector('.update-bar', { timeout: 9000 }).catch(() => {});
+  ok((await texts(page, '.update-bar span')).some((t) => t.includes('Kanade 已更新')), 'a new release is offered to a page as it starts, at the second try');
   await page.evaluate(axeSrc);
   const v = await page.evaluate(async () => (await axe.run('.update-bar', { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((x) => x.id));
   ok(v.length === 0, 'the offer passes axe-core ' + v.join(','));
+  const backAgain = async (now) => { // the stream says hello, as after a restart
+    await sleep(2100); // asked at most every 2 seconds
+    const before = await page.evaluate((n) => { const { asked } = window.release; window.release.now = n; window.release.stream.dispatchEvent(new MessageEvent('hello', { data: JSON.stringify({ now: Date.now() }) })); return asked; }, now);
+    await sleep(500);
+    return page.evaluate((n) => [window.release.asked > n, !!document.querySelector('.update-bar')].join(), before);
+  };
+  await page.evaluate(() => [...document.querySelectorAll('.update-bar button')].find((b) => b.textContent === '稍後').click());
+  const offers = [await backAgain('v/000000000000'), await backAgain('v/111111111111')];
+  ok(offers.join(' ') === 'true,false true,true', `put off, the same release is not offered again, the next one is as soon as the stream is back: ${offers.join(' ')}`);
+  await page.removeScriptToEvaluateOnNewDocument(fake.identifier);
 
   await at(page, 'settings?s=storage');
   const backupTo = () => page.evaluate(() => {
@@ -1743,6 +1755,33 @@ async function severalAtOnce(page, token) {
   ok(asked === 3 && feed.join('|') === 'Single No. 4,false,true,false|Single No. 3,false,true,false|Single No. 2,true,false,true|Single No. 1,false,true,false', `a feed's items downloaded together, the one refused still selected: ${feed.join(' | ')}`);
   await press('下載 1 個', 'main');
   await page.waitForFunction(() => !document.querySelector('.select-bar'));
+  await open();
+
+  // A site is searched by what its address calls the words, or at the address set for it.
+  db.prepare("UPDATE rss_sources SET url = 'https://feed.example.org/rss.xml?keyword=' WHERE id = ?").run(source);
+  db.prepare("INSERT INTO rss_sources (name, url, enabled, created_at, updated_at) VALUES ('Other feed', 'https://other.example.org/rss', 0, 0, 0)").run();
+  await at(page, 'feeds?tab=sources');
+  const card = (name) => page.evaluate((n) => [...document.querySelectorAll('.source-list .task')].find((t) => t.textContent.includes(n)).textContent.includes('可站內搜尋'), name);
+  const cards = [await card('Made-up feed'), await card('Other feed')];
+  await page.evaluate(() => [...document.querySelectorAll('.source-list .task')].find((t) => t.textContent.includes('Other feed')).querySelector('[aria-label="更多"]').click());
+  await page.waitForSelector('.menu [role=menuitem]');
+  await page.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent.includes('編輯')).click());
+  await page.waitForSelector('#source-form');
+  const where = await page.evaluateHandle(() => [...document.querySelectorAll('#source-form .field')].find((l) => l.textContent.includes('站內搜尋網址')).querySelector('input'));
+  await where.type('https://other.example.org/find/{keyword}/rss');
+  await press('儲存');
+  await page.waitForFunction(() => !document.querySelector('#source-form'));
+  await page.waitForFunction(() => [...document.querySelectorAll('.source-list .task')].every((t) => t.textContent.includes('可站內搜尋')), { timeout: 5000 }).catch(() => {});
+  cards.push(await card('Other feed'), db.prepare("SELECT search_url FROM rss_sources WHERE name = 'Other feed'").get().search_url);
+  ok(cards.join() === 'true,false,true,https://other.example.org/find/{keyword}/rss', `a source with ?keyword= can be searched, another once it is told where: ${cards.join()}`);
+  const terms = [];
+  open = await answers(page, (req) => { const m = /\/rss\/sources\/\d+\/search\?q=(.*)$/.exec(req.url()); return m && (terms.push(decodeURIComponent(m[1])), [200, [{ title: 'Found ' + terms.length, guid: 'f' + terms.length, download: 'magnet:?xt=urn:btih:' + String(terms.length).repeat(40), source: 'x', size: 0, seeders: -1 }]]); });
+  await at(page, 'feeds?q=' + encodeURIComponent('夜 song'));
+  for (const name of ['Made-up feed', 'Other feed']) {
+    await press(`在「${name}」站內搜尋「夜 song」`, 'main');
+    await page.waitForFunction((n) => document.querySelector('.live-results .section-title')?.textContent.includes(n), {}, name);
+  }
+  ok(terms.join() === '夜 song,夜 song', `both are asked for the words: ${terms.join()}`);
   await open();
   db.exec('DELETE FROM rss_sources; DELETE FROM downloads');
   db.close();

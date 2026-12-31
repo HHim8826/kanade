@@ -437,6 +437,7 @@ var reasons = []struct {
 	{"feed_site", []string{"{url} is not a site address like https://dl.example.org"}},
 	{"feed_no_link", []string{"this item has no torrent or magnet link; open its page instead"}},
 	{"feed_no_search", []string{"this source has no search"}},
+	{"feed_search_url", []string{"the search address must have {mark} where the words go"}},
 	{"feed_big", []string{"the feed is larger than {n} MB"}},
 	{"feed_canceled", []string{"its download was canceled"}},
 	{"check_running", []string{"a full check is already running"}},

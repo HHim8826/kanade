@@ -5,6 +5,7 @@ import { connected, device, deviceName, tab } from './presence.js';
 import { go } from './router.js';
 import { createStore } from './store.js';
 import { toast } from './ui.js';
+import { checkUpdate } from './update.js';
 
 // The account's other devices (review #138). Each tab keeps an event stream open: down it come the
 // devices as they change, the commands other tabs send this one, and the answers to its own. A
@@ -73,6 +74,7 @@ function connect() {
     offset = JSON.parse(e.data).now - Date.now();
     wait = 1000;
     devices.set({ connected: true });
+    checkUpdate(); // back after a restart, which an update does
     connected();
   });
   es.addEventListener('players', (e) => devices.set({ list: JSON.parse(e.data), at: Date.now() }));

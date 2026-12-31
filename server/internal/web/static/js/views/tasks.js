@@ -4,7 +4,7 @@ import { fmtMoment, sentences, tr, words } from '../i18n.js';
 import { errorSaid } from '../reasons.js';
 import { href } from '../router.js';
 import { createStore } from '../store.js';
-import { Dialog, Empty, ErrorBox, FilePick, Icon, IconButton, Spinner, fmtBytes, html, keepAnswer, keptAnswer, showDialog, toast } from '../ui.js';
+import { Dialog, Empty, ErrorBox, FilePick, FormField, Icon, IconButton, Spinner, fmtBytes, html, keepAnswer, keptAnswer, showDialog, toast } from '../ui.js';
 import { ChooseMany, SelectFiles } from './choosefiles.js';
 import { Field, confirmDialog, done } from './organize.js';
 import { MoveCard } from './moves.js';
@@ -160,8 +160,7 @@ export function Tasks() {
       <h2 class="section-title">${tr('下載##many')}</h2>
       ${waiting.length > 1 && html`<div class="card summary-card choose-ask">
         <${Icon} name="download" />
-        <span class="grow track-text"><span class="title">${tr('{n} 個下載等你選擇檔案', { n: waiting.length })}</span>
-          <span class="sub">${tr('一次選好專輯分組，一起開始')}</span></span>
+        <span class="grow track-text"><span class="title">${tr('{n} 個下載等你選擇檔案', { n: waiting.length })}</span></span>
         <button class="btn filled" onClick=${chooseAll}>${tr('一起確認')}</button>
       </div>`}
       ${downloads.length ? downloads.map((d) => html`<${DownloadCard} key=${d.id} d=${d} onSelect=${() => choose(d)}
@@ -217,7 +216,7 @@ function DownloadCard({ d, onSelect, onChange }) {
     ${(d.state === 'downloading' || d.state === 'paused' || d.state === 'queued' || d.state === 'importing') && html`<${Progress} value=${progress} />`}
     ${(d.rounds > 1 || d.left > 0) && !['selecting', 'metadata'].includes(d.state) && html`<div class="sub">
       ${tr('分批下載：{round}{left}', { round: d.state === 'importing' ? tr('第 {round} 批已下載，匯入並清掉後再下載下一批', { round: d.round }) : d.round > 0 ? tr('第 {round} 批', { round: d.round }) : tr('尚未開始'), left: d.left > 0 && d.state !== 'importing' ? tr('，還有 {left} 個檔案等下一批', { left: d.left }) : '' })}</div>`}
-    ${d.waiting_space && html`<div class="sub">${tr('等待暫存空間：其他下載、上傳或匯入釋出空間後自動開始。')}</div>`}
+    ${d.waiting_space && html`<div class="sub">${tr('等待暫存空間，空出來就會自動開始')}</div>`}
     ${d.error && html`<div class="task-error">${errorSaid(d)}</div>`}
   </article>`;
 }
@@ -289,9 +288,8 @@ function AddDownload({ onClose, onAdded }) {
     <button class="btn text" onClick=${onClose}>${tr('取消')}</button>
     <button class="btn filled" disabled=${busy || !(links.length + files.length)} onClick=${submit}>${busy ? tr('加入中…')
       : links.length + files.length > 1 ? tr('加入 {n} 個', { n: links.length + files.length }) : tr('加入')}</button>`}>
-    <label class="field"><span>${tr('magnet 連結、.torrent 網址或檔案的網址，每行一個')}</span>
-      <textarea rows="4" value=${text} onInput=${(e) => setText(e.target.value)} placeholder=${tr('magnet:?xt=urn:btih:…、https://nyaa.si/download/….torrent 或 https://example.com/album.zip')} disabled=${busy}></textarea>
-    </label>
+    <${FormField} label=${tr('magnet 連結、.torrent 網址或檔案的網址，每行一個')} tip=${tr('種子會先列出檔案讓你選；音檔與 .zip 的直接網址會整個下載。網頁的網址不行。')}>${(id) => html`
+      <textarea id=${id} rows="4" value=${text} onInput=${(e) => setText(e.target.value)} placeholder=${tr('magnet:?xt=urn:btih:…、https://nyaa.si/download/….torrent 或 https://example.com/album.zip')} disabled=${busy}></textarea>`}<//>
     <div class="field"><span>${tr('或選擇 .torrent 檔（可以選多個）')}</span>
       <span class="file-pick">
         <${FilePick} label=${tr('選擇 .torrent 檔')} icon="upload" accept=".torrent,application/x-bittorrent" multiple disabled=${busy}
@@ -302,7 +300,6 @@ function AddDownload({ onClose, onAdded }) {
     </div>
     ${failed.length > 0 && html`<div class="error-box" role="alert"><div class="grow"><div>${tr('這 {n} 個沒有加入：', { n: failed.length })}</div>
       <ul class="failed-list">${failed.map(([name, e]) => html`<li key=${name}><span class="path">${name.length > 90 ? name.slice(0, 90) + '…' : name}</span>${tr('：')}${e.message}</li>`)}</ul></div></div>`}
-    <p class="hint">${tr('magnet 和 .torrent 加入後會先取得檔案清單，選好要下載的檔案才開始下載。HTTP／HTTPS 網址如果直接是音檔或 .zip（伺服器要提供檔案大小），會整個下載後匯入；網頁的網址不行，要用檔案本身的下載連結。')}</p>
   <//>`;
 }
 
@@ -413,9 +410,9 @@ function MakeCollection({ d, close }) {
   return html`<${Dialog} title=${tr('整理成合集')} wide onClose=${close} actions=${html`
       <button class="btn text" onClick=${close}>${tr('取消')}</button>
       <button class="btn filled" disabled=${busy || !p || !songs.length} onClick=${submit}>${busy ? tr('整理中…') : tr('整理')}</button>`}>
-    <p class="hint">${tr('把「{name}」已存進曲庫的歌整理成一張專輯，裡面的資料夾成為分區（例如 Episode 1、Episode 2），各首歌保留自己的歌手；音檔不會重新下載或上傳。之後的批次也會歸入這張合集。', { name: d.name })}</p>
     <div class="form-grid">
-      <${Field} label=${tr('合集名稱')} value=${title} onInput=${setTitle} />
+      <${FormField} label=${tr('合集名稱')} tip=${tr('已入庫的歌成為一張專輯，資料夾是分區，不會重新下載。之後的批次也會歸入。')}>${(id) => html`
+        <input id=${id} value=${title} onInput=${(e) => setTitle(e.target.value)} />`}<//>
       <${Field} label=${tr('專輯歌手')} value=${artist} onInput=${setArtist} />
     </div>
     <${ErrorBox} error=${error} />

@@ -211,6 +211,7 @@ const reasons = {
   feed_site: (p) => tr('{url} 不是網站位址，請寫成 https://dl.example.org 這樣', p),
   feed_no_link: () => tr('這一項沒有種子或磁力連結，請開啟它的頁面'),
   feed_no_search: () => tr('這個訂閱不能搜尋'),
+  feed_search_url: (p) => tr('搜尋網址裡要用 {mark} 標出關鍵字的位置', p),
   feed_big: (p) => tr('訂閱內容超過 {n} MB', p),
   feed_canceled: () => tr('它的下載被取消了'),
   check_running: () => tr('完整對帳已經在進行'),

@@ -204,6 +204,15 @@ export function Labeled({ label, tip, note, className = '', children }) {
     children}${note && html`<span class="hint tight">${note}</span>`}${t.tip}</label>`;
 }
 
+// FormField is a labelled field of a form with a tip that shows when its label is pointed at or its ⓘ
+// pressed, not while the field is typed in: it would cover the next one. children: the control, as a
+// function of the id it is to have.
+export function FormField({ label, tip, className = '', children }) {
+  const id = useId();
+  return html`<div class=${'field' + (className ? ' ' + className : '')}>
+    <${Tip} className="tip-line" tip=${tip}><label for=${id}>${label}</label><//>${children(id)}</div>`;
+}
+
 // ActionRow is a row like a switch's with something else at its end (a button).
 export function ActionRow({ label, sub, note, children }) {
   const t = useTip(sub);

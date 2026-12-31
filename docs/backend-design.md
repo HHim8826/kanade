@@ -75,7 +75,7 @@ DIR/
 | `uploads` | 客戶端分塊上傳（B4） |
 | `lrclib` | LRCLIB 線上歌詞：搜尋、排序、快取、忙碌時重試 |
 | `webauthn` | passkey 註冊與登入 |
-| `web` | 內嵌的網頁端（`static/`，Preact＋htm，不需建置），於 `/app/` 提供；首頁 HTML 與 manifest 依站名與圖示產生；`/app/version` 是現在的版本，開著的頁面回到前景時比對，不同就提示重新載入 |
+| `web` | 內嵌的網頁端（`static/`，Preact＋htm，不需建置），於 `/app/` 提供；首頁 HTML 與 manifest 依站名與圖示產生；`/app/version` 是現在的版本，頁面在開啟、回到前景、事件串流重新連上（伺服器重啟之後）時比對，不同就提示重新載入 |
 | `api` | HTTP 路由、驗證中介層、頁面 |
 
 ## 資料模型（計畫書 §4 三層）
@@ -105,7 +105,7 @@ DIR/
 | `edit_groups`、`edits` | 修改紀錄：每個操作一組，逐欄記舊值與新值，供撤回。做了什麼記成 `code` 與 `params`（D17，遷移 62；更早的沒有），`summary` 是繁體中文的同一句話 |
 | `sidecars` | 與專輯一起保存的 CUE、LOG：檔案位置、SHA-256、所屬專輯 |
 | `import_sources` | 轉換或分軌的來源檔（SHA-256＋大小）與由它產生的音檔，用於再次匯入時略過 |
-| `rss_sources`、`rss_items` | RSS 來源（網址、間隔、規則、自動下載、認證、輪詢狀態）與條目（GUID、下載連結、info hash、大小、做種數、對應的下載） |
+| `rss_sources`、`rss_items` | RSS 來源（網址、站內搜尋網址、間隔、規則、自動下載、認證、輪詢狀態）與條目（GUID、下載連結、info hash、大小、做種數、對應的下載） |
 | `passkeys`、`oauth_states` | passkey（公開金鑰、名稱、最後使用）；OAuth 授權進行中的 state，與開始時的語言（`locale`，D17） |
 | `uploads` | 客戶端上傳：群組、路徑、大小、已收到的位元組、SHA-256、狀態 |
 | `file_trash` | 移到垃圾桶（Drive、OneDrive 的回收筒，或資料夾與 bucket 的 `.kanade-trash`）的檔案，供撤回時找回；還沒移成功的在背景重試。記下它原本的大小、SHA-256 與最後確認的時間：移動時原位置已是別的檔案就不動它（#322），bucket 上連複製與刪除都帶條件（#341） |
@@ -180,7 +180,7 @@ DIR/
 | `GET /uploads`、`DELETE /uploads/groups/{group}` | 未完成的上傳群組；取消一個群組（正在匯入時 409） |
 | `GET /tasks?history=N` | 任務中心：所有進行中、等待使用者、失敗或還有檔案沒存進曲庫的下載與匯入，加上最近 N 筆（預設 50）已結束的；`more_downloads`／`more_imports` 表示還有更早的（審查 #58） |
 | `POST /downloads/{id}/clear`、`POST /imports/{id}/clear`、`POST /tasks/clear` | 從任務中心移除已結束的記錄（單筆、全部）：只標記 `cleared_at`，曲庫、檔案與匯入紀錄不動；還在進行、做種、有檔案可重試或沒存進曲庫的不能移除（409，審查 #54） |
-| `GET`／`POST /rss/sources`、`PATCH`／`DELETE /rss/sources/{id}` | RSS 來源（密碼與 Cookie 只回報是否已設定；`auth_origins`：其他也要收到帳密與 Cookie 的網站，每行一個） |
+| `GET`／`POST /rss/sources`、`PATCH`／`DELETE /rss/sources/{id}` | RSS 來源（密碼與 Cookie 只回報是否已設定；`auth_origins`：其他也要收到帳密與 Cookie 的網站，每行一個；`search_url`：站內搜尋的網址，`{keyword}` 是關鍵字的位置，空白時用 `search_found`，也就是從 RSS 網址認出的；`searchable`：兩者有其一） |
 | `POST /rss/sources/{id}/refresh`、`GET /rss/sources/{id}/search?q=` | 立即更新；站內搜尋（不入庫） |
 | `GET /rss/items?source&q&only=included&before`、`POST /rss/items/{id}/download`、`POST /rss/sources/{id}/download` | 條目（含是否符合規則、關聯下載的 `download_id` 與 `download_state`、只在完成時為真的 `downloaded`、自動下載的 `auto_state`：`pending`／`done`／`failed` 與 `auto_error`）；從條目或站內搜尋結果開始下載，失敗的下載改為重試，進行中的不重複開始 |
 | `GET /home` | 首頁資料：繼續播放、最近播放、最近加入、未聽完的廣播劇、任務摘要、待整理（D9） |

@@ -1,6 +1,7 @@
 package rss
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -107,8 +108,10 @@ type Source struct {
 	AuthOrigins  string `json:"auth_origins"` // other sites that get the login and cookie, one per line
 	HasPassword  bool   `json:"has_password"`
 	HasCookie    bool   `json:"has_cookie"`
-	Searchable   bool   `json:"searchable"` // the URL takes a q= search term
-	Baseline     bool   `json:"baseline"`   // the next fetch only records what is there
+	SearchURL    string `json:"search_url"`   // where its site is searched, as the user set it: {keyword} stands for the words
+	SearchFound  string `json:"search_found"` // the same as its own address tells it
+	Searchable   bool   `json:"searchable"`   // one of the two is there
+	Baseline     bool   `json:"baseline"`     // the next fetch only records what is there
 	NextPollAt   int64  `json:"next_poll_at"`
 	LastPollAt   int64  `json:"last_poll_at"`
 	LastOKAt     int64  `json:"last_ok_at"`
@@ -123,21 +126,20 @@ type Source struct {
 }
 
 const sourceCols = `id, name, url, interval_min, enabled, auto_download, include_rules, exclude_rules, auth_user, auth_origins, auth_pass, cookie,
-	etag, last_modified, baseline, next_poll_at, last_poll_at, last_ok_at, failures, last_error, updated_at,
+	search_url, etag, last_modified, baseline, next_poll_at, last_poll_at, last_ok_at, failures, last_error, updated_at,
 	(SELECT count(*) FROM rss_items i WHERE i.source_id = rss_sources.id)`
 
 func scanSource(sc interface{ Scan(...any) error }) (*Source, error) {
 	var s Source
 	err := sc.Scan(&s.ID, &s.Name, &s.URL, &s.IntervalMin, &s.Enabled, &s.AutoDownload, &s.Include, &s.Exclude, &s.AuthUser,
-		&s.AuthOrigins, &s.pass, &s.cookie, &s.etag, &s.lm, &s.Baseline, &s.NextPollAt, &s.LastPollAt, &s.LastOKAt, &s.Failures, &s.LastError, &s.updatedAt, &s.Items)
+		&s.AuthOrigins, &s.pass, &s.cookie, &s.SearchURL, &s.etag, &s.lm, &s.Baseline, &s.NextPollAt, &s.LastPollAt, &s.LastOKAt, &s.Failures, &s.LastError, &s.updatedAt, &s.Items)
 	if err != nil {
 		return nil, err
 	}
 	s.HasPassword, s.HasCookie = s.pass != "", s.cookie != ""
 	s.Is = reason.For(s.LastError)
-	if u, err := url.Parse(s.URL); err == nil {
-		s.Searchable = u.Query().Has("q")
-	}
+	s.SearchFound = foundSearch(s.URL)
+	s.Searchable = s.SearchURL != "" || s.SearchFound != ""
 	return &s, nil
 }
 
@@ -173,6 +175,7 @@ func (s *Service) Source(ctx context.Context, id int64) (*Source, error) { retur
 type SourceInput struct {
 	Name         *string `json:"name"`
 	URL          *string `json:"url"`
+	SearchURL    *string `json:"search_url"`
 	IntervalMin  *int    `json:"interval_min"`
 	Enabled      *bool   `json:"enabled"`
 	AutoDownload *bool   `json:"auto_download"`
@@ -223,6 +226,13 @@ func (in SourceInput) apply(src *Source) error {
 			src.etag, src.lm = "", ""
 		}
 		src.URL = u
+	}
+	if in.SearchURL != nil {
+		u, err := checkSearch(*in.SearchURL)
+		if err != nil {
+			return err
+		}
+		src.SearchURL = u
 	}
 	if in.IntervalMin != nil {
 		src.IntervalMin = *in.IntervalMin
@@ -289,9 +299,9 @@ func (s *Service) Create(ctx context.Context, in SourceInput) (*Source, error) {
 	}
 	now := db.Now()
 	r, err := s.db.ExecContext(ctx, `INSERT INTO rss_sources (name, url, interval_min, enabled, auto_download, include_rules, exclude_rules,
-		auth_user, auth_origins, auth_pass, cookie, baseline, next_poll_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+		auth_user, auth_origins, auth_pass, cookie, search_url, baseline, next_poll_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
 		src.Name, src.URL, src.IntervalMin, src.Enabled, src.AutoDownload, src.Include, src.Exclude, src.AuthUser, src.AuthOrigins, src.pass, src.cookie,
-		now, now, now)
+		src.SearchURL, now, now, now)
 	if err != nil {
 		return nil, err
 	}
@@ -319,10 +329,10 @@ func (s *Service) Update(ctx context.Context, id int64, in SourceInput) (*Source
 		next = db.Now()
 	}
 	_, err = s.db.ExecContext(ctx, `UPDATE rss_sources SET name = ?, url = ?, interval_min = ?, enabled = ?, auto_download = ?,
-		include_rules = ?, exclude_rules = ?, auth_user = ?, auth_origins = ?, auth_pass = ?, cookie = ?, etag = ?, last_modified = ?, baseline = ?,
+		include_rules = ?, exclude_rules = ?, auth_user = ?, auth_origins = ?, auth_pass = ?, cookie = ?, search_url = ?, etag = ?, last_modified = ?, baseline = ?,
 		next_poll_at = ?, updated_at = max(?, updated_at + 1) WHERE id = ?`,
 		src.Name, src.URL, src.IntervalMin, src.Enabled, src.AutoDownload, src.Include, src.Exclude, src.AuthUser, src.AuthOrigins, src.pass, src.cookie,
-		src.etag, src.lm, src.Baseline, next, db.Now(), id)
+		src.SearchURL, src.etag, src.lm, src.Baseline, next, db.Now(), id)
 	if err != nil {
 		return nil, err
 	}
@@ -743,21 +753,18 @@ func (s *Service) Items(ctx context.Context, q ItemQuery) ([]Item, error) {
 	return out, nil
 }
 
-// Search asks a source that takes a q= term for this term, live; nothing is stored (plan §3: the
-// site's search, not a promise of complete history).
+// Search asks a source's site for this term, live, at the address set for that or, without one, at the
+// feed's own; nothing is stored (plan §3: the site's search, not a promise of complete history). The
+// login and cookie go with it as with a fetch: to the feed's site and those listed.
 func (s *Service) Search(ctx context.Context, id int64, term string) ([]Item, error) {
 	src, err := s.source(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	u, err := url.Parse(src.URL)
-	if err != nil || !u.Query().Has("q") {
+	if !src.Searchable {
 		return nil, invalid("this source has no search")
 	}
-	v := u.Query()
-	v.Set("q", strings.TrimSpace(term))
-	u.RawQuery = v.Encode()
-	entries, _, _, _, err := s.fetch(ctx, src, u.String(), false)
+	entries, _, _, _, err := s.fetch(ctx, src, searchAddress(cmp.Or(src.SearchURL, src.SearchFound), term), false)
 	if err != nil {
 		return nil, err
 	}

@@ -4,7 +4,7 @@ import { fmtMoment, tr, words } from '../i18n.js';
 import { errorSaid } from '../reasons.js';
 import { go, href } from '../router.js';
 import { SelectBar, SelectToggle, useSelection } from '../selection.js';
-import { Dialog, Empty, ErrorBox, Icon, IconButton, PageTitle, Spinner, Tabs, fmtBytes, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
+import { Dialog, Empty, ErrorBox, FormField, Icon, IconButton, PageTitle, Spinner, Tabs, Tip, fmtBytes, html, openMenu, showDialog, toast, useLoad } from '../ui.js';
 import { GONE, gone } from './organize.js';
 
 // RSS sources of torrents (P2-5): items from the feeds, rules, automatic download.
@@ -143,10 +143,9 @@ function ItemList({ sources, initialQ, rev }) {
     </div>`}
     ${liveBusy && html`<${Spinner} />`}
     ${live && html`<div class="card pad live-results">
-      <div class="section-head"><h2 class="section-title">${tr('「{name}」站內搜尋「{q}」', { name: live.source.name, q: live.q })}</h2>
+      <div class="section-head"><${Tip} as="h2" className="section-title" tip=${tr('結果不會存起來；網站的 RSS 不一定有完整的歷史。')}>${tr('「{name}」站內搜尋「{q}」', { name: live.source.name, q: live.q })}<//>
         <span class="actions tight">${toggle(livePicks, picks, liveRows)}
           <${IconButton} icon="close" label=${tr('關閉搜尋結果')} onClick=${() => setLive(null)} /></span></div>
-      <p class="hint">${tr('即時向網站查詢，結果不會存起來；網站的 RSS 不一定有完整的歷史。')}</p>
       ${live.items.length ? showRows(livePicks, liveRows)
         : html`<${Empty} icon="search">${tr('沒有結果')}<//>`}
     </div>`}
@@ -250,11 +249,11 @@ function SourceList({ sources, reload }) {
         <div class="sub path">${s.url}</div>
         <div class="sub">
           ${s.last_error ? html`<span class="state-failed">${tr('更新失敗 {failures} 次：{last_error}', { failures: s.failures, last_error: errorSaid({ error: s.last_error, error_is: s.error_is }) })}</span>` : tr('上次更新：{ago}', { ago: ago(s.last_ok_at) })}
-          ${tr('· {items} 個條目 · 每 {interval_min} 分鐘{next_poll_at}', { items: s.items, interval_min: s.interval_min, next_poll_at: s.enabled && s.next_poll_at ? tr(' · 下次 {next_poll_at}', { next_poll_at: clock(s.next_poll_at) }) : '' })}
+          ${tr('· {items} 個條目 · 每 {interval_min} 分鐘{next_poll_at}', { items: s.items, interval_min: s.interval_min, next_poll_at: s.enabled && s.next_poll_at ? tr(' · 下次 {next_poll_at}', { next_poll_at: clock(s.next_poll_at) }) : '' })}${s.searchable ? tr(' · 可站內搜尋') : ''}
         </div>
         ${(s.include || s.exclude) && html`<div class="sub rules">${s.include && html`<span>${tr('包含：{split}', { split: s.include.split('\n').join(tr('｜')) })}</span>`}
           ${s.exclude && html`<span>${tr('排除：{split}', { split: s.exclude.split('\n').join(tr('｜')) })}</span>`}</div>`}
-        ${s.auto_download && s.baseline && html`<div class="sub">${tr('下一次更新只記錄目前的條目，之後出現的新條目才會自動下載。')}</div>`}
+        ${s.auto_download && s.baseline && html`<div class="sub">${tr('下次更新只記錄目前的條目，不下載')}</div>`}
       </div>
       <div class="task-actions">
         <${IconButton} icon="refresh" label=${tr('立即更新')} onClick=${() => refresh(s)} />
@@ -277,7 +276,7 @@ const nyaaFilters = words([['0', '不篩選'], ['1', '排除 remake'], ['2', '�
 
 function SourceDialog({ src, close, reload }) {
   const [f, setF] = useState(() => ({
-    name: src ? src.name : '', url: src ? src.url : '', interval: String(src ? src.interval_min : 30), enabled: src ? src.enabled : true,
+    name: src ? src.name : '', url: src ? src.url : '', search: src ? src.search_url : '', interval: String(src ? src.interval_min : 30), enabled: src ? src.enabled : true,
     include: src ? src.include : '', exclude: src ? src.exclude : '', auto: src ? src.auto_download : false,
     user: src ? src.auth_user : '', pass: '', cookie: '', clearAuth: false, clearCookie: false, origins: src ? src.auth_origins || '' : '',
   }));
@@ -292,7 +291,7 @@ function SourceDialog({ src, close, reload }) {
   const save = async (e) => {
     e.preventDefault();
     if (f.auto && !f.include.trim()) return toast(tr('自動下載需要至少一條包含規則'), 'error');
-    const body = { name: f.name, url: f.url, interval_min: Number(f.interval), enabled: f.enabled, include: f.include, exclude: f.exclude,
+    const body = { name: f.name, url: f.url, search_url: f.search, interval_min: Number(f.interval), enabled: f.enabled, include: f.include, exclude: f.exclude,
       auto_download: f.auto, auth_user: f.user, auth_origins: f.origins, clear_auth: f.clearAuth, clear_cookie: f.clearCookie };
     if (f.pass) body.auth_pass = f.pass;
     if (f.cookie) body.cookie = f.cookie;
@@ -329,12 +328,14 @@ function SourceDialog({ src, close, reload }) {
         <label class="field">${tr('名稱')}<input value=${f.name} required maxlength="200" onInput=${set('name')} /></label>
         <label class="field">${tr('更新間隔（分鐘，至少 10）')}<input type="number" min="10" max="1440" value=${f.interval} onInput=${set('interval')} /></label>
         <label class="field span">${tr('RSS 網址')}<input value=${f.url} required placeholder="https://…" onInput=${set('url')} /></label>
-        <label class="field">${tr('包含規則')}<textarea rows="3" value=${f.include} placeholder=${tr('要有的詞，每行一條')} onInput=${set('include')}></textarea></label>
+        <${FormField} label=${tr('站內搜尋網址（選填）')} className="span" tip=${tr('RSS 網址裡有 q、keyword、search 這類參數時不用填。其他網站用 {mark} 標出關鍵字的位置。', { mark: '{keyword}' })}>${(id) => html`
+          <input id=${id} value=${f.search} placeholder=${(src && src.url === f.url && src.search_found) || 'https://example.org/search/{keyword}/rss'} onInput=${set('search')} />`}<//>
+        <${FormField} label=${tr('包含規則')} tip=${tr('同一行的詞都要出現，符合任一行就算。不分大小寫、全半形與假名。排除規則優先。')}>${(id) => html`
+          <textarea id=${id} rows="3" value=${f.include} placeholder=${tr('要有的詞，每行一條')} onInput=${set('include')}></textarea>`}<//>
         <label class="field">${tr('排除規則')}<textarea rows="3" value=${f.exclude} placeholder=${tr('要排除的詞，每行一條')} onInput=${set('exclude')}></textarea></label>
-        <p class="hint span tight">${tr('每行一條；同一行的詞都出現才算符合，任一行符合即可。不分大小寫、全半形與平假名／片假名。排除規則優先。')}</p>
         <label class="check-field span"><input type="checkbox" checked=${f.enabled} onChange=${set('enabled')} />${tr('定時更新')}</label>
-        <label class="check-field span"><input type="checkbox" checked=${f.auto} onChange=${set('auto')} />${tr('自動下載符合包含規則的新條目')}</label>
-        <p class="hint span tight">${tr('預設關閉。開啟後只下載「之後才出現」的條目（開啟時的下一次更新只記錄目前的內容），並自動採用預設勾選的檔案；空間不足時會停在選檔並說明原因。每次更新最多自動下載 5 個。')}</p>
+        <${Tip} className="span tip-line" tip=${tr('只下載開啟之後才出現的條目，每次更新最多 5 個。空間不足時會停在選檔。')}>
+          <label class="check-field"><input type="checkbox" checked=${f.auto} onChange=${set('auto')} />${tr('自動下載符合包含規則的新條目')}</label><//>
       </div>
       <details class="auth">
         <summary>${tr('認證（私人站台用，選填）')}</summary>
@@ -345,8 +346,8 @@ function SourceDialog({ src, close, reload }) {
           ${src && (src.has_password || src.auth_user) && html`<label class="check-field"><input type="checkbox" checked=${f.clearAuth} onChange=${set('clearAuth')} />${tr('清除帳號密碼')}</label>`}
           ${src && src.has_cookie && html`<label class="check-field"><input type="checkbox" checked=${f.clearCookie} onChange=${set('clearCookie')} />${tr('清除 Cookie')}</label>`}
         </div>
-        <label class="field">${tr('也送到這些網站（選填）')}<textarea rows="2" value=${f.origins} placeholder="https://dl.example.org" onInput=${set('origins')}></textarea></label>
-        <p class="hint tight">${tr('只存在伺服器的資料庫裡，用來取得 RSS 與 .torrent 檔。帳密與 Cookie 只會送到 RSS 網址的同一個網站（相同協定、主機與連接埠，轉址也一樣）；.torrent 放在其他網站（例如 CDN）而需要登入時，把那個網站加在上面，每行一個。')}</p>
+        <${FormField} label=${tr('也送到這些網站（選填）')} tip=${tr('帳密與 Cookie 只送到 RSS 的網站。.torrent 放在別的網站而需要登入時，把那個網站加在這裡，每行一個。')}>${(id) => html`
+          <textarea id=${id} rows="2" value=${f.origins} placeholder="https://dl.example.org" onInput=${set('origins')}></textarea>`}<//>
       </details>
     </form>
   <//>`;

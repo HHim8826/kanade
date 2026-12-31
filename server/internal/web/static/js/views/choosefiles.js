@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
 import { get, post } from '../api.js';
-import { sentences, tr } from '../i18n.js';
+import { tr } from '../i18n.js';
 import { useStore } from '../store.js';
-import { Dialog, ErrorBox, Icon, Spinner, fmtBytes, html, toast } from '../ui.js';
+import { Dialog, ErrorBox, Icon, Spinner, Tip, fmtBytes, html, toast } from '../ui.js';
 import { Field } from './organize.js';
 
 // What of a download is fetched, and how its songs go into albums (review #82): of one (SelectFiles),
@@ -41,17 +41,17 @@ function foldersOf(paths) {
 }
 
 const groupings = () => [
-  ['tags', tr('依標籤（預設）'), tr('每首歌依自己的專輯標籤分組；合集裡的原始專輯會各自成為一張。')],
-  ['folders', tr('每個資料夾一張專輯'), tr('每個放音檔的資料夾成為一張專輯，不論標籤寫什麼。')],
-  ['collection', tr('整份合集一張專輯'), tr('整份下載成為一張專輯，裡面的資料夾（例如 Episode 1、Episode 2）成為分區，保留各首歌的歌手與順序。')],
+  ['tags', tr('依標籤（預設）'), tr('照每首歌的專輯標籤分。')],
+  ['folders', tr('每個資料夾一張專輯'), tr('一個資料夾一張專輯，不看標籤。')],
+  ['collection', tr('整份合集一張專輯'), tr('全部成為一張專輯，資料夾是分區。')],
 ];
 
 // Modes are the ways to group; mode is the one chosen ('' when several downloads differ).
 const Modes = ({ mode, onPick, disabled, label = tr('專輯分組') }) => html`<div class="grouping">
-  <div class="sub">${label}</div>
-  <div class="choice-list" role="radiogroup" aria-label=${label}>${groupings().map(([k, name, sub]) => html`<label key=${k} class=${mode === k ? 'on' : ''}>
+  <${Tip} className="sub tip-line" tip=${groupings().map(([k, name, about]) => html`<span key=${k} class="tip-item"><b>${name}</b> ${about}</span>`)}>${label}<//>
+  <div class="choice-list" role="radiogroup" aria-label=${label}>${groupings().map(([k, name]) => html`<label key=${k} class=${mode === k ? 'on' : ''}>
     <input type="radio" checked=${mode === k} disabled=${disabled} onChange=${() => onPick(k)} />
-    <span><b>${name}</b><span class="sub">${sub}</span></span></label>`)}</div>
+    <b>${name}</b></label>`)}</div>
 </div>`;
 
 // Collection names a collection, and says its sections.
@@ -61,8 +61,7 @@ function Collection({ value, onChange, paths }) {
       <${Field} label=${tr('合集名稱')} value=${value.title} onInput=${(v) => onChange({ ...value, title: v })} />
       <${Field} label=${tr('專輯歌手')} value=${value.artist} onInput=${(v) => onChange({ ...value, artist: v })} placeholder="Various Artists" />
     </div>
-    <p class="hint">${sentences(sections.length ? tr('分區：{sections}。', { sections: sections.map(([n, c]) => tr('{name}（{n} 首）', { name: n || tr('（最上層）'), n: c })).join(tr('、')) }) : tr('選取的檔案中沒有音檔。'),
-      tr('分批下載時，每一批都會加入同一張合集的對應分區。'))}</p>`;
+    <p class="hint">${sections.length ? tr('分區：{sections}', { sections: sections.map(([n, c]) => tr('{name}（{n} 首）', { name: n || tr('（最上層）'), n: c })).join(tr('、')) }) : tr('選取的檔案中沒有音檔。')}</p>`;
 }
 
 function Files({ d, chosen, onChange }) {
@@ -124,7 +123,7 @@ export function SelectFiles({ id, onClose, onDone }) {
     <button class="btn filled" disabled=${busy || !chosen.size || nameless(grouping)} onClick=${submit}>${busy ? tr('處理中…') : tr('下載')}</button>`}>
     ${!d && !error && html`<${Spinner} />`}
     ${d && html`<div class="sub">${d.name}</div>
-      ${rounds && html`<p class="hint">${tr('選取的總量超過伺服器的暫存空間，會自動分批：每批下載、匯入曲庫、清掉後再下載下一批，同一個資料夾的 CUE、LOG、封面會跟著它的音檔。不用減少選取。')}</p>`}
+      ${rounds && html`<${Tip} className="hint tip-line" tip=${tr('超過伺服器的暫存空間：每批匯入後再下載下一批，不用減少選取。')}>${tr('會自動分批下載')}<//>`}
       <${Modes} mode=${grouping.mode} onPick=${(mode) => setGrouping({ ...grouping, mode })} />
       ${grouping.mode === 'collection' && html`<${Collection} value=${grouping} onChange=${setGrouping} paths=${pathsOf(d, chosen)} />`}
       <${Files} d=${d} chosen=${chosen} onChange=${setChosen} />`}
@@ -200,7 +199,7 @@ export function ChooseMany({ choices, onClose, onChange }) {
       ? html`<${ChooseRow} r=${rows[d.id]} busy=${busy} wrong=${wrong(rows[d.id])} put=${(change) => put(d.id, change)} />`
       : html`<div class="title">${d.name || d.source}</div>${rows[d.id] && rows[d.id].failed
         ? html`<${ErrorBox} error=${rows[d.id].failed} onRetry=${() => { put(d.id, { failed: null }); read(d.id); }} />` : html`<div class="sub">${tr('載入中…')}</div>`}`}</li>`)}</ul>
-    ${fetching > 0 && html`<p class="hint">${tr('還有 {n} 個正在取得檔案清單，好了會加進來。', { n: fetching })}</p>`}
+    ${fetching > 0 && html`<p class="hint">${tr('還有 {n} 個正在取得檔案清單', { n: fetching })}</p>`}
   <//>`;
 }
 

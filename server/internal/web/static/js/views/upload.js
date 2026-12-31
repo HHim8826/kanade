@@ -3,7 +3,7 @@ import { ApiError, api, get, post } from '../api.js';
 import { Said, fmtMoment, tr } from '../i18n.js';
 import { go } from '../router.js';
 import { createStore, useStore } from '../store.js';
-import { ErrorBox, FilePick, Icon, PageTitle, fmtBytes, html, toast, useLoad } from '../ui.js';
+import { ErrorBox, FilePick, Icon, PageTitle, Tip, fmtBytes, html, toast, useLoad } from '../ui.js';
 import { confirmDialog } from './organize.js';
 import { uuid } from '../uuid.js';
 
@@ -142,8 +142,7 @@ function Unfinished({ rev, sending, onChange }) {
       onChange();
     },
   }));
-  return html`<h2 class="section-title">${tr('未完成的上傳')}</h2>
-    <p class="hint">${tr('重新選擇同樣的檔案或資料夾並按「開始上傳」，會從中斷的地方繼續。一週沒有動靜的上傳會自動清除。')}</p>
+  return html`<${Tip} as="h2" className="section-title" tip=${tr('重新選擇同樣的檔案再上傳，就會從中斷的地方繼續。一週沒有動靜會自動清除。')}>${tr('未完成的上傳')}<//>
     <ul class="items">${groups.map((g) => html`<li key=${g.group}>
       <span class="grow"><span class="title">${tr('{files} 個檔案，已收到 {received} / {size}', { files: g.files, received: fmtBytes(g.received), size: fmtBytes(g.size) })}</span>
         <span class="sub">${g.elsewhere ? tr('正在另一個分頁上傳') : g.complete === g.files ? tr('已傳完，尚未匯入') : tr('上傳中斷')} · ${fmtMoment(g.updated_at)}</span></span>
@@ -229,7 +228,7 @@ export function Upload() {
   const busy = progress !== null;
   return html`<section>
     <${PageTitle} up=${['tasks', tr('任務')]}>${tr('上傳音樂')}<//>
-    <p class="hint">${tr('選擇資料夾時會保留資料夾結構，Disc 子資料夾、封面與掃描圖都會用來整理專輯。也可以上傳 ZIP 壓縮檔。上傳後會先列出要怎麼分成專輯，確認了才開始匯入。')}</p>
+    <${Tip} className="hint tip-line" tip=${tr('資料夾裡的 Disc 子資料夾、封面與掃描圖都會用來整理專輯。上傳後先確認怎麼分成專輯，才開始匯入。')}>${tr('可以選檔案、資料夾或 ZIP')}<//>
     <div class="actions">
       <${FilePick} label=${tr('選擇檔案')} icon="note" multiple disabled=${busy} onPick=${pick}
         accept="audio/*,.flac,.ape,.tak,.wv,.opus,.lrc,.cue,.log,.zip,application/zip" />
