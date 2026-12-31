@@ -554,8 +554,9 @@ export function MenuHost() {
   useEffect(() => {
     if (!menu) return;
     const items = () => [...ref.current.querySelectorAll('[role=menuitem]')];
-    items()[0]?.focus({ preventScroll: true });
+    if (ref.current) items()[0]?.focus({ preventScroll: true });
     const onKey = (e) => {
+      if (!ref.current) return; // closed, this listener not yet gone
       if (e.key === 'Escape') {
         e.preventDefault();
         return closeMenu(true);

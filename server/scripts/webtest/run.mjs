@@ -1765,7 +1765,15 @@ async function severalAtOnce(page, token) {
   const cards = [await card('Made-up feed'), await card('Other feed')];
   await page.evaluate(() => [...document.querySelectorAll('.source-list .task')].find((t) => t.textContent.includes('Other feed')).querySelector('[aria-label="更多"]').click());
   await page.waitForSelector('.menu [role=menuitem]');
-  await page.evaluate(() => [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent.includes('編輯')).click());
+  await page.evaluate(() => { // a key pressed as the menu goes, before what listened for it is gone, is not the menu's
+    const gone = new MutationObserver(() => {
+      if (document.querySelector('.menu')) return;
+      gone.disconnect();
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    });
+    gone.observe(document.body, { childList: true, subtree: true });
+    [...document.querySelectorAll('.menu [role=menuitem]')].find((b) => b.textContent.includes('編輯')).click();
+  });
   await page.waitForSelector('#source-form');
   const where = await page.evaluateHandle(() => [...document.querySelectorAll('#source-form .field')].find((l) => l.textContent.includes('站內搜尋網址')).querySelector('input'));
   await where.type('https://other.example.org/find/{keyword}/rss');
